@@ -1,0 +1,257 @@
+package me.champdev.weblock
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ModuleManagerScreen(
+    state: NexusControlUiState,
+    onInstallModule: (String) -> Unit,
+    onInstallAll: () -> Unit,
+    onCheckYtDlpUpdate: () -> Unit,
+    onUninstallModule: (String) -> Unit
+) {
+    val busy = state.activeModuleId != null
+    val allInstalled = state.modules.isNotEmpty() && state.modules.all { it.installed }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardElevated)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Memory,
+                                contentDescription = "Arquitectura modular",
+                                tint = NexusPalette.CyberCyan
+                            )
+                            Column {
+                                Text(
+                                    text = "Módulos Bajo Demanda",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = "APK base ligero · Descarga solo tu arquitectura (${state.primaryAbi})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NexusPalette.CyberCyan
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Python 3.12, yt-dlp (+1000 sitios) y FFmpeg ya no inflan el APK. Instálalos o elimínalos aquí cuando los necesites.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NexusPalette.TextMuted
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text("ABI: ${state.primaryAbi}", style = MaterialTheme.typography.labelMedium) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = NexusPalette.CardDark)
+                            )
+                            AssistChip(
+                                onClick = {},
+                                label = { Text("Uso en disco: ${state.installedDiskText}", style = MaterialTheme.typography.labelMedium) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = NexusPalette.CardDark)
+                            )
+                        }
+
+                        if (busy) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { (state.moduleProgress.coerceIn(0, 100)) / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("module_download_progress"),
+                                    color = NexusPalette.CyberCyan
+                                )
+                                Text(
+                                    text = "${state.moduleProgress}% · ${state.moduleProgressText}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NexusPalette.AmberWarn
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onInstallAll,
+                                enabled = !busy && !allInstalled,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("install_all_modules_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                                Spacer(Modifier.widthIn(min = 6.dp))
+                                Text(
+                                    text = if (allInstalled) "Todo Instalado ✓" else "Instalar Pack Completo",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckYtDlpUpdate,
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("update_ytdlp_btn")
+                            ) {
+                                Icon(Icons.Filled.SystemUpdate, contentDescription = "Actualizar yt-dlp")
+                                Spacer(Modifier.widthIn(min = 4.dp))
+                                Text("Actualizar")
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(state.modules, key = { it.id }) { mod ->
+                OutlinedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("module_card_${mod.id}"),
+                    colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
+                    border = BorderStroke(
+                        1.dp,
+                        if (mod.installed) NexusPalette.EmeraldOk.copy(alpha = 0.55f) else NexusPalette.OutlineSubtle
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mod.title,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "${mod.version} · ${if (mod.installed) "Instalado (${OnDemandModules.formatBytes(mod.diskBytes)})" else "~${OnDemandModules.formatBytes(mod.estimatedBytes)}"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (mod.installed) NexusPalette.EmeraldOk else NexusPalette.TextMuted
+                                )
+                            }
+                            if (mod.installed) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Módulo instalado",
+                                    tint = NexusPalette.EmeraldOk
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = mod.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NexusPalette.TextMuted
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onInstallModule(mod.id) },
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("install_module_${mod.id}"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (mod.installed) NexusPalette.CardElevated else NexusPalette.ElectricBlue
+                                )
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                                Spacer(Modifier.widthIn(min = 6.dp))
+                                Text(if (mod.installed) "Reinstalar / Actualizar" else "Descargar e Instalar")
+                            }
+
+                            if (mod.installed) {
+                                OutlinedButton(
+                                    onClick = { onUninstallModule(mod.id) },
+                                    enabled = !busy,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("uninstall_module_${mod.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Desinstalar ${mod.title}",
+                                        tint = NexusPalette.CoralRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS OS V1.0",
+  "description": "Any streaming site, a real player. TV-first, mobile and PC emulator streaming browser with native Media3 ExoPlayer and pre-configured sources.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

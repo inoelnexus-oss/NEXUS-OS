@@ -1,0 +1,177 @@
+package me.champdev.weblock;
+
+import android.app.Activity;
+import android.app.Application;
+import android.app.UiModeManager;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class App extends Application {
+    static App app;
+    static SharedPreferences prefs;
+    static final Handler main = new Handler(Looper.getMainLooper());
+    static final ExecutorService io = Executors.newFixedThreadPool(12);
+    static boolean tv;
+    static String flavor = "";   // "tv" or "android": which APK this is (updates fetch the same one)
+
+    static boolean slowNet() { return NetSpeedGuard.isUltraSlow(); }
+
+    /** UI text in the phone's or TV's language (res/values-xx/strings_*.xml, English otherwise), with format arguments. */
+    static String t(int id, Object... args) { return args.length == 0 ? app.getString(id) : app.getString(id, args); }
+
+    /**
+     * Active region selection mode in Settings ("-" = All countries / Global default,
+     * "auto" = detect viewer's country, or a 2-letter ISO country code like "ES", "JP").
+     */
+    static String regionMode() {
+        return prefs == null ? "-" : prefs.getString("region", "-");
+    }
+
+    /**
+     * The viewer's selected country ("IN"), or "" when All Countries (Global) is active.
+     * Auto-detection via network/SIM/timezone/locale only runs when regionMode() is "auto".
+     */
+    static String region() {
+        String set = regionMode();
+        if (set.isEmpty() || set.equals("-") || set.equalsIgnoreCase("all")) return "";
+        if (!set.equals("auto")) return set.toUpperCase(java.util.Locale.ROOT);
+        String c = "";
+        try {
+            android.telephony.TelephonyManager tm = app.getSystemService(android.telephony.TelephonyManager.class);
+            if (tm != null) c = tm.getNetworkCountryIso();
+            if ((c == null || c.isEmpty()) && tm != null) c = tm.getSimCountryIso();
+        } catch (RuntimeException ignored) { }
+        try {
+            if (c == null || c.isEmpty()) c = android.icu.util.TimeZone.getRegion(java.util.TimeZone.getDefault().getID());
+        } catch (RuntimeException ignored) { }   // a zone with no country (UTC)
+        if (c == null || c.length() != 2) c = java.util.Locale.getDefault().getCountry();
+        return c.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** The system is nearly out of memory, or we left the screen: decoded pictures go, they are on disk. */
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) Home.images.evictAll();
+    }
+
+    private static volatile boolean supportPromptPending;
+
+    static void recordVideoStarted() {
+        if (prefs == null) return;
+        int count = prefs.getInt("support_vid_count", 0) + 1;
+        int target = prefs.getInt("support_vid_target", 2);
+        prefs.edit().putInt("support_vid_count", count).apply();
+        if (count >= target) {
+            supportPromptPending = true;
+        }
+    }
+
+    static void recordInteraction() {
+        if (prefs == null) return;
+        int n = prefs.getInt("support_act_count", 0) + 1;
+        prefs.edit().putInt("support_act_count", n).apply();
+        long lastShown = prefs.getLong("support_prompt_ts", 0L);
+        long now = System.currentTimeMillis();
+        if (n >= 4 && now - lastShown >= 180_000L) {
+            supportPromptPending = true;
+        }
+    }
+
+    static boolean consumeSupportPromptDue() {
+        if (prefs == null) return false;
+        long lastShown = prefs.getLong("support_prompt_ts", 0L);
+        long now = System.currentTimeMillis();
+        if (supportPromptPending && now - lastShown >= 60_000L) {
+            supportPromptPending = false;
+            int nextTarget = prefs.getInt("support_vid_target", 2) == 2 ? 3 : 2;
+            prefs.edit()
+                .putInt("support_vid_count", 0)
+                .putInt("support_act_count", 0)
+                .putInt("support_vid_target", nextTarget)
+                .putLong("support_prompt_ts", now)
+                .apply();
+            return true;
+        }
+        return false;
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        app = this;
+        System.setProperty("http.keepAlive", "true");
+        System.setProperty("http.maxConnections", "12");
+        prefs = getSharedPreferences("fmhyplay", MODE_PRIVATE);   // the name from before the rename: changing it would wipe everyone's settings
+        Update.schedule(this, false);   // the hourly check, with the app closed too
+        // The TV and Android builds each carry a "flavor" asset; anything else (old builds) guesses from the device
+        try (java.io.InputStream in = getAssets().open("flavor")) { byte[] b = new byte[16]; flavor = new String(b, 0, Math.max(0, in.read(b))).trim(); } catch (java.io.IOException ignored) { }
+        // Phones and tablets (touchscreen, not in TV mode) are never "tv", whichever APK was installed
+        boolean looksLikeTv = getSystemService(UiModeManager.class).getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION
+            || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        tv = "tv".equals(flavor) || (!"android".equals(flavor) && looksLikeTv);
+
+        // WebLock kept one locked URL; carry it over as a favorite
+        String old = getSharedPreferences("weblock", MODE_PRIVATE).getString("url", null);
+        if (old != null && !prefs.getBoolean("migrated", false)) {
+            Sites.addCustom(old);
+            prefs.edit().putBoolean("migrated", true).apply();
+        }
+
+        // v2.1 makes the cursor the default way to browse a site: switch it on once for people updating from 2.0
+        if (!prefs.getBoolean("cursorDefault21", false)) prefs.edit().putBoolean("pointer", true).putBoolean("cursorDefault21", true).apply();
+
+        // Default to showing content from all countries globally unless user chooses otherwise afterwards
+        if (!prefs.getBoolean("globalRegionV1", false)) {
+            prefs.edit().putString("region", "-").putBoolean("globalRegionV1", true).apply();
+        }
+
+        Profiles.current();
+        Sources.seedDefaultSources();
+        StremioAddons.seedDefaultStreamAddons();
+        SeanimeExtensions.seedDefaultExtensions();
+        AddonRepos.seedDefaults();
+        AddonRepos.seedDefaultActiveBookmarks();
+
+        NetSpeedGuard.startMonitor(this);
+        if (Warp.isEnabled()) Warp.start();
+        io.execute(AdBlock::load);
+        // The TV listens for casts from phones (not in the WebView's sandboxed processes, which also start an App)
+        if (android.os.Build.VERSION.SDK_INT < 28 || getPackageName().equals(getProcessName())) {
+            YtDlpEngine.initAsync(this);
+            if (tv) Cast.start(this);
+            else Cast.discover(this, () -> main.post(() -> { if (PlayerActivity.current != null) PlayerActivity.current.refreshChips(); }));   // TVs to cast to, ready before the player opens
+        }
+
+        // Keep WARP alive continuously whenever enabled by the user (only manual toggle turns it off)
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            int visible;
+
+            @Override public void onActivityStarted(Activity a) {
+                visible++;
+                AppAudioEngine.setAppForeground(true);
+                if (Warp.isEnabled() && (Warp.state == Warp.State.OFF || Warp.state == Warp.State.FAILED)) {
+                    Warp.start();
+                }
+            }
+
+            @Override public void onActivityStopped(Activity a) {
+                if (--visible <= 0) {
+                    visible = 0;
+                    AppAudioEngine.setAppForeground(false);
+                }
+            }
+
+            @Override public void onActivityCreated(Activity a, Bundle b) { }
+            @Override public void onActivityResumed(Activity a) { }
+            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
+    }
+}

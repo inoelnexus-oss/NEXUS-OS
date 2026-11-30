@@ -1,0 +1,26 @@
+<resources>
+    <color name="icon_bg">#051429</color>
+    <color name="app_bg">#070B14</color>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:colorAccent">#2979FF</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
+        <item name="android:windowAnimationStyle">@style/ScreenAnim</item>
+    </style>
+    <!-- Every screen opens and closes with a short fade and a little zoom -->
+    <style name="ScreenAnim" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/fp_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/fp_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/fp_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/fp_close_exit</item>
+    </style>
+    <!-- Dialogs in the app's own dark slate-blue ink -->
+    <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#0F172A</item>
+        <item name="android:colorBackgroundFloating">#0F172A</item>
+        <item name="android:colorAccent">#38BDF8</item>
+        <item name="android:textColorPrimary">#F1F5F9</item>
+        <item name="android:textColorSecondary">#94A3B8</item>
+        <item name="android:dialogCornerRadius">20dp</item>
+    </style>
+</resources>

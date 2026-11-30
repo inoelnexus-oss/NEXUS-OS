@@ -1,0 +1,331 @@
+package me.champdev.weblock
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ExternalExtractorsScreen(
+    state: NexusControlUiState,
+    onSelectCategory: (String) -> Unit,
+    onToggleExtractor: (String, Boolean) -> Unit,
+    onSyncRepo: (String) -> Unit,
+    onTestUrl: (String) -> Unit,
+    onResetDefaults: () -> Unit
+) {
+    var showAddRepo by remember { mutableStateOf(false) }
+    var repoInput by remember { mutableStateOf("") }
+    var testUrlInput by remember { mutableStateOf("") }
+
+    val categories = remember(state.isKidProfile) {
+        buildList {
+            add(ExternalExtractors.CAT_ALL to "Todos")
+            add(ExternalExtractors.CAT_DORAMA to "Doramas")
+            add(ExternalExtractors.CAT_ANIME to "Anime")
+            add(ExternalExtractors.CAT_MANGA to "Manga")
+            add(ExternalExtractors.CAT_VIDEO to "Video")
+            if (!state.isKidProfile) {
+                add(ExternalExtractors.CAT_HENTAI to "+18")
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardElevated)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Extension,
+                                contentDescription = "Extractores externos JSON",
+                                tint = NexusPalette.RoseDorama
+                            )
+                            Column {
+                                Text(
+                                    text = "Extractores Externos Actualizables",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = "Reglas JSON remotas sin recompilar el APK · ${state.extractors.size} activos",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NexusPalette.CyberCyan
+                                )
+                            }
+                        }
+
+                        if (state.isSyncingRepo) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { showAddRepo = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_extractor_repo_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
+                            ) {
+                                Icon(Icons.Filled.AddLink, contentDescription = null)
+                                Spacer(Modifier.widthIn(min = 6.dp))
+                                Text("Añadir Repo JSON", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = onResetDefaults,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("reset_extractors_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "Restaurar catálogo base")
+                                Spacer(Modifier.widthIn(min = 4.dp))
+                                Text("Base")
+                            }
+                        }
+
+                        // Quick live URL tester
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = testUrlInput,
+                                onValueChange = { testUrlInput = it },
+                                label = { Text("Probar URL con extractores") },
+                                placeholder = { Text("https://doramaslatinox.com/...") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("test_extractor_url_input")
+                            )
+                            OutlinedButton(
+                                onClick = { onTestUrl(testUrlInput) },
+                                modifier = Modifier
+                                    .heightIn(min = 52.dp)
+                                    .testTag("run_test_extractor_btn")
+                            ) {
+                                Icon(Icons.Filled.BugReport, contentDescription = "Probar extractor")
+                            }
+                        }
+
+                        if (state.testResultText.isNotEmpty()) {
+                            Text(
+                                text = state.testResultText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NexusPalette.EmeraldOk
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Category Filter Chips
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { (key, label) ->
+                        FilterChip(
+                            selected = state.selectedCategory == key,
+                            onClick = { onSelectCategory(key) },
+                            label = { Text(label) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("ext_cat_$key"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NexusPalette.RoseDorama.copy(alpha = 0.22f),
+                                selectedLabelColor = NexusPalette.RoseDorama
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (state.repos.isNotEmpty()) {
+                items(state.repos, key = { "repo_${it.url}" }) { repo ->
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.SurfaceDark),
+                        border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(repo.name.ifEmpty { repo.url }, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${repo.extractorCount} reglas${if (repo.lastError.isNotEmpty()) " · Error: ${repo.lastError}" else ""}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (repo.lastError.isEmpty()) NexusPalette.EmeraldOk else NexusPalette.CoralRed
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onSyncRepo(repo.url) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Filled.Sync, contentDescription = "Sincronizar ${repo.name}")
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(state.extractors, key = { it.id }) { ext ->
+                OutlinedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("extractor_card_${ext.id}"),
+                    colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
+                    border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = ext.name,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "${ext.category.uppercase()} · ${ext.domains.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.CyberCyan
+                            )
+                            Text(
+                                text = "Fuente: ${ext.repoUrl}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NexusPalette.TextMuted
+                            )
+                        }
+                        Switch(
+                            checked = ext.enabled,
+                            onCheckedChange = { onToggleExtractor(ext.id, it) },
+                            modifier = Modifier.testTag("extractor_switch_${ext.id}")
+                        )
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    if (showAddRepo) {
+        AlertDialog(
+            onDismissRequest = { showAddRepo = false },
+            title = { Text("Sincronizar Repo JSON Externo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pega la URL de un repositorio JSON de extractores compatible con NEXUS OS para actualizar sitios sin reinstalar la app.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = { Text("URL JSON (https://...)") },
+                        singleLine = true,
+                        modifier = Modifier.testTag("repo_url_dialog_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSyncRepo(repoInput)
+                        showAddRepo = false
+                    },
+                    modifier = Modifier.testTag("confirm_sync_repo_btn")
+                ) {
+                    Text("Sincronizar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddRepo = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
