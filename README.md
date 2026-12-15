@@ -1,13 +1,15 @@
 <div align="center">
 
+<img src="./assets/nexus-icon.png" alt="Logo Nexus OS" width="120" />
+
 # ⚡ NEXUS OS — EL ECOSISTEMA MULTIMEDIA DEFINITIVO ⚡
 
 **7 meses de desarrollo en las sombras para redefinir el entretenimiento en Android y Android TV.**
 
 [![Estado](https://img.shields.io/badge/Estado-Versi%C3%B3n%20Beta-red?style=for-the-badge)](https://github.com)
+[![VIP](https://img.shields.io/badge/VIP-7%20USDT-gold?style=for-the-badge)](https://github.com)
 [![Plataforma](https://img.shields.io/badge/Plataforma-Android%20%7C%20Android%20TV-00E5FF?style=for-the-badge&logo=android&logoColor=white)](https://github.com)
-[![Calidad](https://img.shields.io/badge/Resoluci%C3%B3n-4K%20HDR%20%7C%2060FPS-blue?style=for-the-badge)](https://github.com)
-[![Sin Anuncios](https://img.shields.io/badge/Publicidad-0%25%20Bloqueada-success?style=for-the-badge)](https://github.com)
+[![Calidad](https://img.shields.io/badge/Calidad-4K%20VIP%20%7C%20HD%20Free-blue?style=for-the-badge)](https://github.com)
 [![YouTube](https://img.shields.io/badge/YouTube-@InoelNexus-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@InoelNexus)
 
 </div>
@@ -25,6 +27,32 @@
 **Nexus OS** es un ecosistema multimedia todo-en-uno de alto rendimiento diseñado para eliminar la fragmentación de aplicaciones, los anuncios invasivos y los límites de conectividad. Combina reproducción **4K HDR**, una red de **+25,000 proveedores con conmutación automática (Failover)**, **YouTube sin anuncios con descarga nativa**, **IPTV mundial con DVR**, **Torrents P2P / Debrid**, reproductor offline de video y música, y optimización de red para conexiones lentas.
 
 La interfaz se adapta dinámicamente tanto a **pantallas táctiles (smartphones y tablets)** mediante navegación por gestos y barra deslizable multifunciones, como a **Android TV / Control Remoto** con memoria de foco inteligente.
+
+---
+
+## 💎 Sistema VIP — 7 USDT
+
+Desbloquea todo el potencial sin restricciones con el pase **VIP de Nexus OS por solo 7 USDT**:
+
+| Característica | Versión Gratuita | Nexus OS VIP (7 USDT) |
+| :--- | :--- | :--- |
+| **Hilos de descarga simultáneos** | 2 hilos | **12 hilos** en paralelo |
+| **Calidad de reproducción** | HD | **4K** |
+| **Velocidad de descarga** | Limitada a **50 MB** de conexión | **Ilimitada** (máxima velocidad disponible) |
+| **Temas y personalización** | Estándar | **Temas premium + personalización visual de la interfaz** |
+| **Etiquetas y elementos** | Básicos | **Etiquetas y elementos premium ✅️** |
+
+---
+
+## 📸 Galería de la Plataforma
+
+<div align="center">
+
+| Inicio y Catálogo | TV Mundial / IPTV | Addons y Extensiones |
+| :---: | :---: | :---: |
+| <img src="./assets/screen-home.png" alt="Inicio Nexus OS" width="240" /> | <img src="./assets/screen-iptv.png" alt="IPTV Nexus OS" width="240" /> | <img src="./assets/screen-addons.png" alt="Addons Nexus OS" width="240" /> |
+
+</div>
 
 ---
 
