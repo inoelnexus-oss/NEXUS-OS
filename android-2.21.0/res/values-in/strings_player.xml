@@ -90,9 +90,9 @@
     <string name="cast_channel">Transmisi</string>
     <string name="cast_ready">Siap menerima transmisi dari ponselmu</string>
     <string name="cast_sending_video">Mengirim video ke TV-mu</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (Disarankan)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (Disarankan)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">TV tidak membukanya. Di TV: NEXUS OS V1.0, Setelan, Transmisikan ke TV ini, lalu izinkan</string>
+    <string name="cast_blocked">TV tidak membukanya. Di TV: Nexus OS, Setelan, Transmisikan ke TV ini, lalu izinkan</string>
     <string name="cast_tv_cant_open">TV tidak bisa membuka video ini</string>
     <string name="cast_volume_down">Volume −</string>
     <string name="cast_volume_up">Volume +</string>

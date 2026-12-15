@@ -69,18 +69,69 @@ public class DownloadsActivity extends Home {
         nearbyBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, NearbyShareActivity.class)));
         col.addView(nearbyBtn);
 
-        TextView linkDlBtn = text("🔗 Descargar Video o Música solo con Enlace · SendToKodi · Offlinio", sp(13, 12), 0xFF7DD3FC, true);
-        linkDlBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
-        linkDlBtn.setBackground(roundedCard(CARD_HI, ACCENT, dp(12)));
-        LinearLayout.LayoutParams ldlp = new LinearLayout.LayoutParams(-1, -2);
-        ldlp.bottomMargin = dp(12);
-        linkDlBtn.setLayoutParams(ldlp);
-        focusable(linkDlBtn, dp(12));
-        linkDlBtn.setOnClickListener(v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(new android.content.Intent(this, NexusPlayerActivity.class).putExtra("tab", 2));
+        boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
+        int maxThreads = Downloads.maxParallelDownloads();
+        int runningCount = 0;
+        for (Downloads.Item item : list) if ("running".equals(item.status)) runningCount++;
+
+        LinearLayout threadCard = new LinearLayout(this);
+        threadCard.setGravity(Gravity.CENTER_VERTICAL);
+        threadCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+        threadCard.setBackground(roundedCard(CARD_HI, vipUnlocked ? GREEN : AMBER, dp(12)));
+        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(-1, -2);
+        tclp.bottomMargin = dp(12);
+        threadCard.setLayoutParams(tclp);
+        focusable(threadCard, dp(12));
+
+        LinearLayout tInfo = new LinearLayout(this);
+        tInfo.setOrientation(LinearLayout.VERTICAL);
+        TextView tTitle = text(
+            (vipUnlocked ? "👑 " : "⚡ ") + "Hilos paralelos de descarga: " + runningCount + " / " + maxThreads,
+            sp(13, 12), vipUnlocked ? GREEN : AMBER, true
+        );
+        tInfo.addView(tTitle);
+        TextView tSub = text(
+            vipUnlocked
+                ? "Plan Nexus VIP activo · Toca para ajustar entre 3 y 12 hilos simultáneos"
+                : "Plan Free limitado a 2 hilos simultáneos · Nexus VIP desbloquea hasta 12 hilos (7 USDT/mes)",
+            sp(11, 10.5f), MUTED, false
+        );
+        tSub.setPadding(0, dp(2), 0, 0);
+        tInfo.addView(tSub);
+        threadCard.addView(tInfo, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView tAction = text(vipUnlocked ? "Ajustar" : "12 hilos 👑", sp(11.5f, 11), 0xFF0A0A0A, true);
+        tAction.setPadding(dp(10), dp(6), dp(10), dp(6));
+        tAction.setBackground(rounded(vipUnlocked ? GREEN : AMBER, dp(10)));
+        threadCard.addView(tAction);
+
+        threadCard.setOnClickListener(v -> {
+            if (!NexusVipEntitlements.isVipUnlocked(this)) {
+                NexusVipEntitlements.showVipUpgradeDialog(
+                    this,
+                    "El plan gratuito permite máximo 2 descargas simultáneas.\nCon Nexus VIP (7.00 USDT/mes) puedes descargar hasta 12 archivos al mismo tiempo."
+                );
+                return;
+            }
+            int[] choices = {3, 4, 6, 8, 10, 12};
+            String[] opts = new String[choices.length];
+            for (int i = 0; i < choices.length; i++) {
+                int cVal = choices[i];
+                opts[i] = cVal + " hilos simultáneos" + (cVal == 12 ? " (Máximo VIP)" : "") + (maxThreads == cVal ? " ✓" : "");
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("⚡ Hilos de descarga VIP (Nexus VIP)")
+                .setItems(opts, (d, idx) -> {
+                    int chosen = choices[idx];
+                    NexusVipEntitlements.setVipDownloadThreads(this, chosen);
+                    Downloads.pump();
+                    toast("✓ Límite actualizado a " + chosen + " descargas simultáneas");
+                    rebuild();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
         });
-        col.addView(linkDlBtn);
+        col.addView(threadCard);
 
         for (Downloads.Item it : list) col.addView(card(it));
         View first = firstCard;

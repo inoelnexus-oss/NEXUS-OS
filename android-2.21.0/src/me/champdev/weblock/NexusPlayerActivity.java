@@ -7,8 +7,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.media.AudioAttributes;
-import android.media.MediaPlayer;
 import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.Build;
@@ -44,8 +42,7 @@ import java.util.concurrent.Executors;
 /**
  * NEXUS Player — Reproductor Offline de Nivel PC (LibVLC + ExoPlayer),
  * Organizador Inteligente (Serie Reciente + Capítulos 1,2,3…, Carpetas, Fecha, Nombre, Tamaño),
- * Hub de Música en Línea/Offline (Stremio Crunch/Flix-Music, Kodi, CloudStream, YouTube Music, SoundCloud, Audius),
- * y Descargador Universal por Enlace (Offlinio, SendToKodi, yt-dlp_a_kodi, Invidious).
+ * y Hub de Música en Línea/Offline (Stremio Crunch/Flix-Music, Kodi, CloudStream, SoundCloud, Audius).
  */
 public class NexusPlayerActivity extends Home {
 
@@ -57,8 +54,11 @@ public class NexusPlayerActivity extends Home {
 
     private static final int TAB_VIDEOS = 0;
     private static final int TAB_MUSIC = 1;
-    private static final int TAB_LINKS = 2;
-    private static final int TAB_PC_PRO = 3;
+    private static final int TAB_PC_PRO = 2;
+
+    private static final int REQ_PICK_COVER = 4101;
+    private static final int REQ_IMPORT_LRC = 4102;
+    private static final int REQ_PICK_SAF_FOLDER = 4103;
 
     private int activeTab = TAB_VIDEOS;
     private int sortMode = NexusMediaOrganizer.SORT_SERIES_DATE_NAME;
@@ -70,40 +70,110 @@ public class NexusPlayerActivity extends Home {
 
     private final List<NexusMediaOrganizer.MediaItem> allVideos = new ArrayList<>();
     private final List<NexusMediaOrganizer.MediaItem> allLocalAudio = new ArrayList<>();
+    private final Map<String, LocalMediaMeta.TrackMetadata> localMetaCache = new HashMap<>();
     private boolean scanningMedia;
 
-    // Music Online State
+    // Music Online & Lark Library State
     private String musicQuery = "";
-    private String musicSourceFilter = "all"; // "all", "ytmusic", "crunch", "flix", "soundcloud", "audius", "local"
+    private String musicSourceFilter = "all"; // "all", "local", "favs", "playlists", "artists", "crunch", "flix", "soundcloud", "audius"
+    private String selectedArtistFilter = "";
+    private String selectedPlaylistId = "";
+    private int lastScannedDlVersion = -1;
     private boolean musicLoading;
     private String musicStatus = "";
     private final List<NexusMusicEngine.MusicTrack> onlineTracks = new ArrayList<>();
 
-    // Built-in Audio Player State
-    private MediaPlayer audioPlayer;
-    private NexusMusicEngine.MusicTrack playingTrack;
-    private List<NexusMusicEngine.MusicTrack> audioQueue = new ArrayList<>();
-    private int audioQueueIdx = -1;
-    private boolean audioPrepared;
-    private boolean audioLoopOne;
+    // Lark Stage + UI Sync to Background NexusMusicService
+    private LarkMusicSheet larkSheet;
+    private NexusMusicEngine.MusicTrack pendingPickerTrack;
+
     private SeekBar miniSeek;
-    private TextView miniTitle, miniTime, miniPlayBtn, miniLoopBtn;
+    private ImageView miniCover;
+    private TextView miniTitle, miniSub, miniTime, miniPlayBtn;
     private LinearLayout miniBarBox;
     private final Runnable miniTick = new Runnable() {
         @Override public void run() {
             updateMiniPlayerUi();
-            if (col != null) col.postDelayed(this, 600);
+            if (larkSheet != null) larkSheet.tick();
+            if (!scanningMedia && lastScannedDlVersion != Downloads.version) {
+                refreshLocalMedia();
+            }
+            if (col != null) col.postDelayed(this, 500);
         }
     };
 
-    // Link Downloader State
-    private String linkInputText = "";
-    private boolean linkAnalyzing;
-    private NexusLinkDownloader.ResolvedLink resolvedLink;
+    private final NexusMusicService.Listener musicServiceListener = new NexusMusicService.Listener() {
+        @Override public void onMusicStateChanged() {
+            if (isFinishing()) return;
+            updateMiniPlayerUi();
+            if (larkSheet != null) larkSheet.invalidateTrackVisuals();
+            if (miniBarBox == null && NexusMusicService.currentTrack() != null) {
+                build();
+            }
+        }
+        @Override public void onMusicToast(String msg) {
+            if (!isFinishing() && msg != null && !msg.isEmpty()) toast(msg);
+        }
+        @Override public void onFallbackExternalPlayer(NexusMusicEngine.MusicTrack track) {
+            if (isFinishing() || track == null) return;
+            startActivity(PlayerActivity.open(NexusPlayerActivity.this, track.directAudioUrl, false,
+                    new HashMap<>(), new ArrayList<>(), track.title)
+                .putExtra("mime", "audio/*")
+                .putExtra("forceEngine", "vlc"));
+        }
+    };
 
-    // Thumbnails Cache
+
+    // Thumbnails & Covers Cache
     private final LruCache<String, Bitmap> thumbCache = new LruCache<>(72);
+    private final LruCache<String, Bitmap> coverCache = new LruCache<>(80);
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(2);
+
+    private final LarkMusicSheet.Bridge larkBridge = new LarkMusicSheet.Bridge() {
+        @Override public NexusMusicEngine.MusicTrack currentTrack() { return NexusMusicService.currentTrack(); }
+        @Override public boolean isPlaying() { return NexusMusicService.isPlaying(); }
+        @Override public boolean isPrepared() { return NexusMusicService.isPrepared(); }
+        @Override public int currentPosMs() { return NexusMusicService.currentPosMs(); }
+        @Override public int durationMs() { return NexusMusicService.durationMs(); }
+        @Override public void seekToMs(int ms) { NexusMusicService.seekToMs(ms); }
+        @Override public void togglePlayPause() { NexusMusicService.togglePlayPause(NexusPlayerActivity.this); }
+        @Override public void playPrev() { NexusMusicService.playPrev(NexusPlayerActivity.this); }
+        @Override public void playNext() { NexusMusicService.playNext(NexusPlayerActivity.this, true); }
+        @Override public LocalAudioFx audioFx() { return NexusMusicService.audioFx(); }
+        @Override public float playbackSpeed() { return NexusMusicService.playbackSpeed(); }
+        @Override public void setPlaybackSpeed(float speed) { NexusMusicService.setPlaybackSpeed(speed); }
+        @Override public int repeatMode() { return NexusMusicService.repeatMode(); }
+        @Override public void cycleRepeatMode() { NexusMusicService.cycleRepeatMode(); }
+        @Override public boolean isShuffle() { return NexusMusicService.isShuffle(); }
+        @Override public void toggleShuffle() { NexusMusicService.toggleShuffle(); }
+        @Override public int abStartMs() { return NexusMusicService.abStartMs(); }
+        @Override public int abEndMs() { return NexusMusicService.abEndMs(); }
+        @Override public void handleAbTap() { NexusMusicService.cycleAbLoopPoint(); }
+        @Override public long sleepRemainingMs() { return NexusMusicService.sleepRemainingMs(); }
+        @Override public void openSleepTimerDialog() { showSleepTimerDialog(); }
+        @Override public List<NexusMusicEngine.MusicTrack> queue() { return NexusMusicService.queue(); }
+        @Override public int queueIndex() { return NexusMusicService.queueIndex(); }
+        @Override public void playQueueIndex(int idx) {
+            List<NexusMusicEngine.MusicTrack> q = NexusMusicService.queue();
+            if (idx >= 0 && idx < q.size()) playMusicTrack(q.get(idx), q, idx);
+        }
+        @Override public void pickCover(NexusMusicEngine.MusicTrack track) { launchCoverPicker(track); }
+        @Override public void importLyrics(NexusMusicEngine.MusicTrack track) { launchLyricsPicker(track); }
+        @Override public void searchOnlineLyrics(NexusMusicEngine.MusicTrack track) { fetchLyricsOnlineForTrack(track); }
+        @Override public void searchOnlineCover(NexusMusicEngine.MusicTrack track) { fetchCoverOnlineForTrack(track); }
+        @Override public void loadTrackCover(NexusMusicEngine.MusicTrack track, int maxDimPx, java.util.function.Consumer<Bitmap> cb) {
+            loadTrackCoverAsync(track, maxDimPx, cb);
+        }
+        @Override public boolean isLiveStream() { return NexusMusicService.isLiveStream(); }
+        @Override public List<NexusMusicEngine.AudioCandidate> activeCandidates() { return NexusMusicService.activeCandidates(); }
+        @Override public int activeCandidateIndex() { return NexusMusicService.activeCandidateIndex(); }
+        @Override public void switchCandidate(int idx) { NexusMusicService.switchCandidate(NexusPlayerActivity.this, idx); }
+        @Override public void onTrackMetaUpdated() { build(); }
+        @Override public void downloadCurrent() {
+            NexusMusicEngine.MusicTrack cur = NexusMusicService.currentTrack();
+            if (cur != null) downloadMusicTrack(cur);
+        }
+    };
 
     @Override boolean tabs() { return false; }
 
@@ -112,71 +182,178 @@ public class NexusPlayerActivity extends Home {
         folderView = App.prefs.getBoolean(PREF_VIEW_FOLDERS, false);
         preferredEngine = App.prefs.getString(PREF_ENGINE, "auto");
         activeTab = getIntent().getIntExtra("tab", TAB_VIDEOS);
-        String preUrl = getIntent().getStringExtra("linkUrl");
-        if (preUrl != null && !preUrl.isEmpty()) {
-            activeTab = TAB_LINKS;
-            linkInputText = preUrl;
-        }
+        if (activeTab < TAB_VIDEOS || activeTab > TAB_PC_PRO) activeTab = TAB_VIDEOS;
+        larkSheet = new LarkMusicSheet(this, larkBridge);
         super.onCreate(state);
         NexusMusicEngine.ensureMusicAddonsSeeded();
         refreshLocalMedia();
         if (activeTab == TAB_MUSIC && onlineTracks.isEmpty()) {
             loadTrendingMusicAsync();
         }
-        if (activeTab == TAB_LINKS && !linkInputText.isEmpty()) {
-            analyzeUrlAsync(linkInputText);
+        if (getIntent().getBooleanExtra("openLark", false) && NexusMusicService.currentTrack() != null) {
+            col.post(() -> larkSheet.showNowPlaying());
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra("tab")) {
+            activeTab = intent.getIntExtra("tab", activeTab);
+            if (activeTab < TAB_VIDEOS || activeTab > TAB_PC_PRO) activeTab = TAB_VIDEOS;
+            build();
+        }
+        if (intent != null && intent.getBooleanExtra("openLark", false) && NexusMusicService.currentTrack() != null && larkSheet != null) {
+            larkSheet.showNowPlaying();
         }
     }
 
     @Override protected void onResume() {
         super.onResume();
+        NexusMusicService.addListener(musicServiceListener);
         if (col != null) {
             col.removeCallbacks(miniTick);
             col.post(miniTick);
         }
-        if (activeTab == TAB_VIDEOS && !scanningMedia) {
+        if (!scanningMedia && (activeTab == TAB_VIDEOS || activeTab == TAB_MUSIC || lastScannedDlVersion != Downloads.version)) {
             refreshLocalMedia();
         }
     }
 
     @Override protected void onPause() {
+        NexusMusicService.removeListener(musicServiceListener);
         if (col != null) col.removeCallbacks(miniTick);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        releaseMiniAudio();
+        NexusMusicService.removeListener(musicServiceListener);
+        if (larkSheet != null) larkSheet.dismiss();
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) { }
         super.onDestroy();
     }
 
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri picked = data.getData();
+
+        if (req == REQ_PICK_SAF_FOLDER) {
+            int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+                flags |= Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            }
+            try {
+                getContentResolver().takePersistableUriPermission(picked, flags);
+                toast("✓ Carpeta vinculada; escaneando…");
+                refreshLocalMedia();
+            } catch (Throwable t) {
+                toast("No se pudo vincular la carpeta: " + t.getMessage());
+            }
+            return;
+        }
+
+        final NexusMusicEngine.MusicTrack target = pendingPickerTrack != null ? pendingPickerTrack : NexusMusicService.currentTrack();
+        pendingPickerTrack = null;
+        if (target == null) return;
+        final String trackKey = LocalMediaMeta.safeTrackKey(target);
+
+        if (req == REQ_PICK_COVER) {
+            toast("Guardando carátula personalizada…");
+            App.io.execute(() -> {
+                File saved = LocalMediaMeta.saveCustomCoverFromUri(this, trackKey, picked);
+                boolean embeddedMp3 = false;
+                if (saved != null && Id3TagWriter.isMp3Target(target.localPath, target.directExt)) {
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(saved)) {
+                        byte[] jpg = new byte[(int) saved.length()];
+                        int off = 0, r;
+                        while (off < jpg.length && (r = fis.read(jpg, off, jpg.length - off)) > 0) off += r;
+                        Id3TagWriter.TagPatch p = new Id3TagWriter.TagPatch();
+                        p.coverBytes = jpg;
+                        p.coverMime = "image/jpeg";
+                        embeddedMp3 = Id3TagWriter.writePatch(this, target.localPath, target.directAudioUrl, p);
+                    } catch (Throwable ignored) { }
+                }
+                final boolean didEmbed = embeddedMp3;
+                runOnUiThread(() -> {
+                    if (saved != null) {
+                        coverCache.remove(trackKey);
+                        coverCache.remove(trackKey + "@600");
+                        NexusMusicService.refreshArtworkAsync(this, target);
+                        toast(didEmbed ? "✓ Carátula guardada e incrustada en el MP3" : "✓ Carátula actualizada");
+                        if (larkSheet != null) larkSheet.invalidateTrackVisuals();
+                        build();
+                    } else {
+                        toast("No se pudo procesar la imagen");
+                    }
+                });
+            });
+        } else if (req == REQ_IMPORT_LRC) {
+            App.io.execute(() -> {
+                String text = LocalMediaMeta.readTextFromUri(this, picked);
+                if (text != null && !text.trim().isEmpty()) {
+                    LocalMediaMeta.saveCustomLyrics(trackKey, text);
+                    if (Id3TagWriter.isMp3Target(target.localPath, target.directExt)) {
+                        Id3TagWriter.TagPatch p = new Id3TagWriter.TagPatch();
+                        p.lyrics = text;
+                        Id3TagWriter.writePatch(this, target.localPath, target.directAudioUrl, p);
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (text != null && !text.trim().isEmpty()) {
+                        toast("✓ Letra importada correctamente");
+                        if (larkSheet != null) larkSheet.invalidateTrackVisuals();
+                    } else {
+                        toast("Archivo de letra vacío o ilegible");
+                    }
+                });
+            });
+        }
+    }
+
     private void refreshLocalMedia() {
         scanningMedia = true;
+        final int dlVer = Downloads.version;
         App.io.execute(() -> {
             List<NexusMediaOrganizer.MediaItem> vids = NexusMediaOrganizer.scanAllVideos(this);
             List<NexusMediaOrganizer.MediaItem> auds = NexusMediaOrganizer.scanAllAudio(this);
+            Map<String, LocalMediaMeta.TrackMetadata> metaMap = new HashMap<>();
+            for (NexusMediaOrganizer.MediaItem a : auds) {
+                LocalMediaMeta.TrackMetadata m = LocalMediaMeta.extractLocalMetadata(this, a.localPath, a.uriString, a.key, a.title);
+                metaMap.put(a.key, m);
+            }
             runOnUiThread(() -> {
                 scanningMedia = false;
+                lastScannedDlVersion = dlVer;
                 allVideos.clear();
                 allVideos.addAll(vids);
                 allLocalAudio.clear();
                 allLocalAudio.addAll(auds);
+                localMetaCache.clear();
+                localMetaCache.putAll(metaMap);
                 if (!isFinishing()) build();
             });
         });
     }
 
     private void loadTrendingMusicAsync() {
+        loadMoodOrRadioAsync("trending", "Tendencias musicales listas (Audio directo sin cortes)");
+    }
+
+    private void loadMoodOrRadioAsync(String moodKey, String doneLabel) {
         musicLoading = true;
-        musicStatus = "Cargando éxitos gratis de Audius y YouTube Music…";
+        musicStatus = "radio".equals(moodKey)
+            ? "Sintonizando emisoras de Radio 24/7 en vivo…"
+            : "Cargando música gratis de Audius y catálogo online…";
+        if (col != null) build();
         App.io.execute(() -> {
-            List<NexusMusicEngine.MusicTrack> list = NexusMusicEngine.fetchTrendingMusic();
+            List<NexusMusicEngine.MusicTrack> list = NexusMusicEngine.fetchMoodOrRadio(moodKey);
             runOnUiThread(() -> {
                 musicLoading = false;
                 onlineTracks.clear();
                 onlineTracks.addAll(list);
-                musicStatus = list.isEmpty() ? "Busca cualquier canción o artista arriba." : "Tendencias musicales listas (Audio M4A/MP3 directo)";
-                if (!isFinishing() && activeTab == TAB_MUSIC) build();
+                musicStatus = list.isEmpty() ? "Busca cualquier canción o artista arriba." : doneLabel;
+                if (col != null && !isFinishing() && activeTab == TAB_MUSIC) build();
             });
         });
     }
@@ -188,7 +365,7 @@ public class NexusPlayerActivity extends Home {
             return;
         }
         musicLoading = true;
-        musicStatus = "Buscando \"" + musicQuery + "\" en YT Music, Crunch, Flix-Music, SoundCloud y Audius…";
+        musicStatus = "Buscando \"" + musicQuery + "\" en Audius, SoundCloud, Crunch, Flix-Música y Archive…";
         build();
         App.io.execute(() -> {
             NexusMusicEngine.MusicSearchResult res = NexusMusicEngine.searchOnline(musicQuery, musicSourceFilter);
@@ -204,24 +381,6 @@ public class NexusPlayerActivity extends Home {
         });
     }
 
-    private void analyzeUrlAsync(String url) {
-        linkInputText = url == null ? "" : url.trim();
-        if (linkInputText.isEmpty()) {
-            toast("Pega un enlace primero");
-            return;
-        }
-        linkAnalyzing = true;
-        resolvedLink = null;
-        build();
-        App.io.execute(() -> {
-            NexusLinkDownloader.ResolvedLink r = NexusLinkDownloader.analyzeUrl(linkInputText);
-            runOnUiThread(() -> {
-                linkAnalyzing = false;
-                resolvedLink = r;
-                if (!isFinishing() && activeTab == TAB_LINKS) build();
-            });
-        });
-    }
 
     @Override void build() {
         col.removeAllViews();
@@ -262,7 +421,7 @@ public class NexusPlayerActivity extends Home {
         top.addView(engBtn);
         col.addView(top);
 
-        // 4 Main Tabs
+        // 3 Main Tabs
         HorizontalScrollView tabSc = new HorizontalScrollView(this);
         tabSc.setHorizontalScrollBarEnabled(false);
         tabSc.setPadding(0, 0, 0, dp(10));
@@ -270,7 +429,6 @@ public class NexusPlayerActivity extends Home {
         String[] tabNames = {
             "🎬 Videos (" + allVideos.size() + ")",
             "🎵 Música",
-            "🔗 Enlaces (Descargas)",
             "🧰 PC Pro & Addons"
         };
         for (int i = 0; i < tabNames.length; i++) {
@@ -297,10 +455,9 @@ public class NexusPlayerActivity extends Home {
 
         if (activeTab == TAB_VIDEOS) buildVideosTab();
         else if (activeTab == TAB_MUSIC) buildMusicTab();
-        else if (activeTab == TAB_LINKS) buildLinksTab();
         else buildPcProTab();
 
-        if (playingTrack != null) buildMiniPlayerCard();
+        if (NexusMusicService.currentTrack() != null) buildMiniPlayerCard();
 
         if (App.tv && firstCard != null && !skipFocus && !firstCard.requestFocus()) col.post(firstCard::requestFocus);
     }
@@ -401,6 +558,15 @@ public class NexusPlayerActivity extends Home {
         viewChip.setBackground(roundedCard(folderView ? ACCENT : CARD, BORDER, dp(18)));
         ctrlRow.addView(viewChip);
 
+        TextView safChip = chip(v -> {
+            AppAudioEngine.playTap(v);
+            launchSafFolderPicker();
+        });
+        safChip.setText("📁+ Carpeta");
+        safChip.setTextColor(ACCENT_LIGHT);
+        safChip.setBackground(roundedCard(CARD, ACCENT_LIGHT, dp(18)));
+        ctrlRow.addView(safChip);
+
         String[][] filters = {
             {"all", "Todos"},
             {"unwatched", "Sin ver"},
@@ -431,14 +597,9 @@ public class NexusPlayerActivity extends Home {
             empty.setPadding(dp(20), dp(30), dp(20), dp(30));
             empty.setBackground(roundedCard(CARD, BORDER, dp(16)));
             empty.addView(text(scanningMedia ? "Buscando videos en todo el teléfono…" : "No se encontraron videos con este filtro", 15f, TEXT, true));
-            TextView tip = text("Descarga series/videos desde NEXUS, activa 'Acceso a todos los archivos' o usa 🔗 Enlaces para bajar cualquier video por URL.", 12.5f, MUTED, false);
-            tip.setPadding(0, dp(6), 0, dp(12));
+            TextView tip = text("Descarga series/videos desde NEXUS, activa 'Acceso a todos los archivos' o selecciona una carpeta SAF.", 12.5f, MUTED, false);
+            tip.setPadding(0, dp(6), 0, dp(4));
             empty.addView(tip);
-            TextView goLink = chip(v -> { activeTab = TAB_LINKS; build(); });
-            goLink.setText("🔗 Descargar video con un enlace");
-            goLink.setTextColor(0xFF04101D);
-            goLink.setBackground(rounded(ACCENT_LIGHT, dp(16)));
-            empty.addView(goLink);
             col.addView(empty);
             return;
         }
@@ -827,7 +988,30 @@ public class NexusPlayerActivity extends Home {
         startActivity(in);
     }
 
-    // ==================== TAB 2: MÚSICA (ONLINE + LOCAL + ADDONS + MINI-PLAYER) ====================
+    // ==================== TAB 2: LARK-STYLE MUSIC HUB (LOCAL + ONLINE + EQ 300% + LYRICS + COVERS) ====================
+
+    private List<NexusMusicEngine.MusicTrack> buildLocalMusicQueue() {
+        List<NexusMusicEngine.MusicTrack> localQueue = new ArrayList<>();
+        for (NexusMediaOrganizer.MediaItem a : allLocalAudio) {
+            NexusMusicEngine.MusicTrack mt = new NexusMusicEngine.MusicTrack();
+            mt.id = a.key;
+            mt.localPath = a.localPath;
+            LocalMediaMeta.TrackMetadata meta = localMetaCache.get(a.key);
+            mt.title = (meta != null && !meta.title.isEmpty()) ? meta.title : a.title;
+            String rawArtist = (meta != null && !meta.artist.isEmpty()) ? meta.artist
+                : (a.artist != null && !a.artist.isEmpty() ? a.artist : "");
+            mt.artist = rawArtist.isEmpty() ? (a.folderName.isEmpty() ? "Interno" : a.folderName) : rawArtist;
+            mt.album = (meta != null && !meta.album.isEmpty()) ? meta.album : (a.album != null ? a.album : "");
+            mt.duration = NearbyMediaIndexer.formatDuration(a.durationMs);
+            String br = (meta != null && meta.bitrateKbps > 0) ? (" · " + meta.bitrateKbps + "kbps") : "";
+            mt.source = (a.ext.isEmpty() ? "AUDIO" : a.ext.toUpperCase(Locale.ROOT)) + br;
+            mt.directAudioUrl = a.playableUri();
+            mt.directExt = a.ext.isEmpty() ? "mp3" : a.ext;
+            LocalMediaMeta.applyOverridesToTrack(mt);
+            localQueue.add(mt);
+        }
+        return localQueue;
+    }
 
     private void buildMusicTab() {
         // Music Search Bar
@@ -835,24 +1019,36 @@ public class NexusPlayerActivity extends Home {
         sRow.setGravity(Gravity.CENTER_VERTICAL);
         sRow.setPadding(0, 0, 0, dp(8));
 
+        if ("ytmusic".equals(musicSourceFilter)) musicSourceFilter = "all";
         EditText qInput = new EditText(this);
-        qInput.setHint("Buscar canción, artista, Spotify, YouTube Music, SoundCloud…");
+        qInput.setHint("Buscar canción, artista, Spotify, SoundCloud o local…");
         qInput.setText(musicQuery);
         qInput.setTextColor(TEXT);
         qInput.setHintTextColor(MUTED);
         qInput.setTextSize(13.5f);
         qInput.setSingleLine(true);
         qInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        qInput.setBackground(roundedCard(CARD, BORDER, dp(12)));
+        qInput.setBackground(roundedCard(CARD, BORDER, dp(14)));
         qInput.setOnEditorActionListener((v, actionId, ev) -> {
-            searchMusicAsync(qInput.getText().toString());
+            if ("local".equals(musicSourceFilter) || "favs".equals(musicSourceFilter)) {
+                musicQuery = qInput.getText().toString().trim();
+                build();
+            } else {
+                searchMusicAsync(qInput.getText().toString());
+            }
             return true;
         });
         sRow.addView(qInput, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView goBtn = chip(v -> {
             AppAudioEngine.playTap(v);
-            searchMusicAsync(qInput.getText().toString());
+            String q = qInput.getText().toString().trim();
+            if ("local".equals(musicSourceFilter) || "favs".equals(musicSourceFilter)) {
+                musicQuery = q;
+                build();
+            } else {
+                searchMusicAsync(q);
+            }
         });
         goBtn.setText("🔍 Buscar");
         goBtn.setTextColor(0xFF042F2E);
@@ -862,37 +1058,177 @@ public class NexusPlayerActivity extends Home {
         sRow.addView(goBtn, glp);
         col.addView(sRow);
 
-        // Source Filter Chips
+        List<NexusMusicEngine.MusicTrack> favs = LocalMediaMeta.favoriteTracks();
+        List<LocalMediaMeta.Playlist> pls = LocalMediaMeta.playlists();
+
+        // Source & Lark Library Filter Chips
         HorizontalScrollView srcSc = new HorizontalScrollView(this);
         srcSc.setHorizontalScrollBarEnabled(false);
         srcSc.setPadding(0, 0, 0, dp(8));
         LinearLayout srcRow = new LinearLayout(this);
         String[][] sources = {
-            {"all", "🌐 Todos"},
-            {"ytmusic", "▶ YouTube Music"},
-            {"crunch", "⚡ Crunch (Stremio)"},
-            {"flix", "🎧 Flix-Música"},
-            {"soundcloud", "☁ SoundCloud"},
+            {"all", "🌐 Online"},
+            {"local", "📱 Mi Música (" + allLocalAudio.size() + ")"},
+            {"favs", "❤ Favoritos (" + favs.size() + ")"},
+            {"playlists", "📂 Playlists (" + pls.size() + ")"},
+            {"artists", "🎤 Artistas"},
             {"audius", "🎵 Audius"},
-            {"local", "📱 Mi Música (" + allLocalAudio.size() + ")"}
+            {"soundcloud", "☁ SoundCloud"},
+            {"archive", "🏛 Archive.org"},
+            {"crunch", "⚡ Crunch"},
+            {"flix", "🎧 Flix-Música"}
         };
         for (String[] s : sources) {
             TextView c = chip(v -> {
                 AppAudioEngine.playTap(v);
                 musicSourceFilter = s[0];
-                if (!"local".equals(s[0]) && !musicQuery.isEmpty()) searchMusicAsync(musicQuery);
-                else build();
+                selectedArtistFilter = "";
+                selectedPlaylistId = "";
+                if ("local".equals(s[0]) && lastScannedDlVersion != Downloads.version && !scanningMedia) {
+                    refreshLocalMedia();
+                } else if (!"local".equals(s[0]) && !"favs".equals(s[0]) && !"playlists".equals(s[0]) && !"artists".equals(s[0]) && !musicQuery.isEmpty()) {
+                    searchMusicAsync(musicQuery);
+                } else {
+                    build();
+                }
             });
             boolean act = musicSourceFilter.equals(s[0]);
             c.setText(s[1]);
             c.setTextColor(act ? Color.WHITE : TEXT);
-            c.setBackground(roundedCard(act ? ACCENT : CARD, BORDER, dp(18)));
+            c.setBackground(roundedCard(act ? ACCENT : CARD, act ? ACCENT_LIGHT : BORDER, dp(18)));
             srcRow.addView(c);
         }
         srcSc.addView(srcRow);
         col.addView(srcSc);
 
-        // Quick Addons Banner inside Music section
+        if ("all".equals(musicSourceFilter) || "audius".equals(musicSourceFilter)) {
+            HorizontalScrollView moodSc = new HorizontalScrollView(this);
+            moodSc.setHorizontalScrollBarEnabled(false);
+            moodSc.setPadding(0, 0, 0, dp(8));
+            LinearLayout moodRow = new LinearLayout(this);
+            String[][] moods = {
+                {"trending", "🔥 Éxitos"},
+                {"radio", "📻 Radio 24/7"},
+                {"lofi", "🎧 Lo-Fi"},
+                {"urbano", "💃 Urbano"},
+                {"rock", "🎸 Rock"},
+                {"anime", "🌸 Anime"},
+                {"phonk", "⚡ Phonk"}
+            };
+            for (String[] m : moods) {
+                TextView mc = chip(v -> {
+                    AppAudioEngine.playTap(v);
+                    musicQuery = "";
+                    musicSourceFilter = "all";
+                    loadMoodOrRadioAsync(m[0], m[1] + " · Listo para reproducir");
+                });
+                mc.setText(m[1]);
+                mc.setTextColor(TEXT);
+                mc.setBackground(roundedCard(CARD_HI, BORDER, dp(16)));
+                moodRow.addView(mc);
+            }
+            moodSc.addView(moodRow);
+            col.addView(moodSc);
+        }
+
+        // Lark Pro Action Strip (Shuffle Mix + EQ 300% + Full Screen Player)
+        HorizontalScrollView larkBarSc = new HorizontalScrollView(this);
+        larkBarSc.setHorizontalScrollBarEnabled(false);
+        larkBarSc.setPadding(0, 0, 0, dp(10));
+        LinearLayout larkBar = new LinearLayout(this);
+
+        TextView eqQuick = chip(v -> LarkMusicSheet.showAudioFxDialog(this, NexusMusicService.audioFx(), () -> {
+            updateMiniPlayerUi();
+            if (larkSheet != null) larkSheet.tick();
+        }));
+        LocalAudioFx fx = NexusMusicService.audioFx();
+        eqQuick.setText("🔊 Vol " + fx.getVolumePercent() + "% · 🎚 EQ (" + LocalAudioFx.PRESET_NAMES[fx.getPresetIndex()] + ")");
+        eqQuick.setTextColor(0xFF042F2E);
+        eqQuick.setBackground(rounded(GREEN, dp(16)));
+        larkBar.addView(eqQuick);
+
+        TextView safMusicBtn = chip(v -> {
+            AppAudioEngine.playTap(v);
+            launchSafFolderPicker();
+        });
+        safMusicBtn.setText("📁+ Carpeta");
+        safMusicBtn.setTextColor(TEXT);
+        safMusicBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(16)));
+        larkBar.addView(safMusicBtn);
+
+        if (!allLocalAudio.isEmpty()) {
+            TextView shufMix = chip(v -> {
+                List<NexusMusicEngine.MusicTrack> q = buildLocalMusicQueue();
+                if (!q.isEmpty()) {
+                    if (!NexusMusicService.isShuffle()) NexusMusicService.toggleShuffle();
+                    int r = new java.util.Random().nextInt(q.size());
+                    playMusicTrack(q.get(r), q, r);
+                    larkSheet.showNowPlaying();
+                }
+            });
+            shufMix.setText("🔀 Mix Local");
+            shufMix.setTextColor(Color.WHITE);
+            shufMix.setBackground(roundedCard(CARD_HI, BORDER, dp(16)));
+            larkBar.addView(shufMix);
+        }
+
+        if (NexusMusicService.currentTrack() != null) {
+            TextView openStage = chip(v -> larkSheet.showNowPlaying());
+            openStage.setText("💿 Pantalla Completa");
+            openStage.setTextColor(ACCENT_LIGHT);
+            openStage.setBackground(roundedCard(CARD_HI, ACCENT_LIGHT, dp(16)));
+            larkBar.addView(openStage);
+        }
+        larkBarSc.addView(larkBar);
+        col.addView(larkBarSc);
+
+        // Library Views: Local / Favorites / Playlists / Artists
+        if ("local".equals(musicSourceFilter)) {
+            List<NexusMusicEngine.MusicTrack> localQueue = buildLocalMusicQueue();
+            String qLow = musicQuery.toLowerCase(Locale.ROOT);
+            List<NexusMusicEngine.MusicTrack> shown = new ArrayList<>();
+            for (NexusMusicEngine.MusicTrack mt : localQueue) {
+                if (qLow.isEmpty() || mt.title.toLowerCase(Locale.ROOT).contains(qLow)
+                    || mt.artist.toLowerCase(Locale.ROOT).contains(qLow)
+                    || mt.album.toLowerCase(Locale.ROOT).contains(qLow)) {
+                    shown.add(mt);
+                }
+            }
+            if (shown.isEmpty()) {
+                col.addView(text("No hay canciones locales aún. Activa 'Acceso a todos los archivos' o descarga música con ⬇ Gratis.", 13f, MUTED, false));
+                return;
+            }
+            for (int i = 0; i < shown.size(); i++) {
+                col.addView(musicTrackCard(shown.get(i), shown, i, true, null));
+            }
+            return;
+        }
+
+        if ("favs".equals(musicSourceFilter)) {
+            if (favs.isEmpty()) {
+                col.addView(text("Aún no tienes canciones favoritas. Toca el corazón 🤍 en cualquier canción para guardarla aquí.", 13f, MUTED, false));
+                return;
+            }
+            for (int i = 0; i < favs.size(); i++) {
+                NexusMusicEngine.MusicTrack t = favs.get(i);
+                LocalMediaMeta.applyOverridesToTrack(t);
+                boolean isLoc = !t.localPath.isEmpty() || t.directAudioUrl.startsWith("file://") || t.directAudioUrl.startsWith("content://");
+                col.addView(musicTrackCard(t, favs, i, isLoc, null));
+            }
+            return;
+        }
+
+        if ("playlists".equals(musicSourceFilter)) {
+            buildPlaylistsView(pls);
+            return;
+        }
+
+        if ("artists".equals(musicSourceFilter)) {
+            buildArtistsView();
+            return;
+        }
+
+        // Quick Addons Banner inside Online Music section
         HorizontalScrollView addonSc = new HorizontalScrollView(this);
         addonSc.setHorizontalScrollBarEnabled(false);
         addonSc.setPadding(0, 0, 0, dp(10));
@@ -915,29 +1251,6 @@ public class NexusPlayerActivity extends Home {
         addonSc.addView(addonRow);
         col.addView(addonSc);
 
-        if ("local".equals(musicSourceFilter)) {
-            if (allLocalAudio.isEmpty()) {
-                col.addView(text("No hay canciones descargadas aún. Busca música arriba y toca ⬇ para descargarla gratis.", 13f, MUTED, false));
-                return;
-            }
-            List<NexusMusicEngine.MusicTrack> localQueue = new ArrayList<>();
-            for (NexusMediaOrganizer.MediaItem a : allLocalAudio) {
-                NexusMusicEngine.MusicTrack mt = new NexusMusicEngine.MusicTrack();
-                mt.id = a.key;
-                mt.title = a.title;
-                mt.artist = a.folderName + " · " + a.ext.toUpperCase(Locale.ROOT);
-                mt.duration = NearbyMediaIndexer.formatDuration(a.durationMs);
-                mt.source = "Local";
-                mt.directAudioUrl = a.playableUri();
-                mt.directExt = a.ext.isEmpty() ? "mp3" : a.ext;
-                localQueue.add(mt);
-            }
-            for (int i = 0; i < localQueue.size(); i++) {
-                col.addView(musicTrackCard(localQueue.get(i), localQueue, i, true));
-            }
-            return;
-        }
-
         if (!musicStatus.isEmpty()) {
             TextView st = text(musicLoading ? "⏳ " + musicStatus : musicStatus, 12f, musicLoading ? ACCENT_LIGHT : MUTED, false);
             st.setPadding(0, 0, 0, dp(8));
@@ -950,67 +1263,309 @@ public class NexusPlayerActivity extends Home {
         }
 
         for (int i = 0; i < onlineTracks.size(); i++) {
-            col.addView(musicTrackCard(onlineTracks.get(i), onlineTracks, i, false));
+            NexusMusicEngine.MusicTrack t = onlineTracks.get(i);
+            LocalMediaMeta.applyOverridesToTrack(t);
+            col.addView(musicTrackCard(t, onlineTracks, i, false, null));
         }
     }
 
-    private View musicTrackCard(NexusMusicEngine.MusicTrack t, List<NexusMusicEngine.MusicTrack> queue, int idx, boolean isLocal) {
+    private void buildPlaylistsView(List<LocalMediaMeta.Playlist> pls) {
+        if (!selectedPlaylistId.isEmpty()) {
+            LocalMediaMeta.Playlist chosen = null;
+            for (LocalMediaMeta.Playlist p : pls) if (p.id.equals(selectedPlaylistId)) { chosen = p; break; }
+            if (chosen == null) {
+                selectedPlaylistId = "";
+            } else {
+                LinearLayout nav = new LinearLayout(this);
+                nav.setGravity(Gravity.CENTER_VERTICAL);
+                nav.setPadding(dp(10), dp(8), dp(10), dp(10));
+                nav.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+                nlp.bottomMargin = dp(8);
+                nav.addView(chip(v -> { selectedPlaylistId = ""; build(); }), -2, -2);
+                ((TextView) nav.getChildAt(0)).setText("← Listas");
+                nav.addView(text("📂 " + chosen.name + " (" + chosen.tracks.size() + ")", 14f, TEXT, true),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+                if (!chosen.tracks.isEmpty()) {
+                    final LocalMediaMeta.Playlist plRef = chosen;
+                    TextView playAll = chip(v -> {
+                        playMusicTrack(plRef.tracks.get(0), plRef.tracks, 0);
+                        larkSheet.showNowPlaying();
+                    });
+                    playAll.setText("▶ Todo");
+                    playAll.setTextColor(0xFF042F2E);
+                    playAll.setBackground(rounded(GREEN, dp(14)));
+                    nav.addView(playAll);
+                }
+                col.addView(nav, nlp);
+                for (int i = 0; i < chosen.tracks.size(); i++) {
+                    NexusMusicEngine.MusicTrack t = chosen.tracks.get(i);
+                    boolean isLoc = !t.localPath.isEmpty() || t.directAudioUrl.startsWith("file://") || t.directAudioUrl.startsWith("content://");
+                    col.addView(musicTrackCard(t, chosen.tracks, i, isLoc, chosen.id));
+                }
+                return;
+            }
+        }
+
+        TextView newPlBtn = chip(v -> {
+            EditText input = new EditText(this);
+            input.setHint("Nombre de la playlist");
+            new AlertDialog.Builder(this)
+                .setTitle("➕ Nueva Lista de Reproducción")
+                .setView(input)
+                .setPositiveButton("Crear", (d, w) -> {
+                    if (LocalMediaMeta.createPlaylist(input.getText().toString()) != null) {
+                        toast("✓ Lista creada");
+                        build();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+        });
+        newPlBtn.setText("➕ Crear Playlist");
+        newPlBtn.setTextColor(0xFF042F2E);
+        newPlBtn.setBackground(rounded(GREEN, dp(16)));
+        LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(-2, -2);
+        nblp.bottomMargin = dp(8);
+        col.addView(newPlBtn, nblp);
+
+        if (pls.isEmpty()) {
+            col.addView(text("No has creado listas aún. Crea una o toca ⋮ en cualquier canción → Añadir a Playlist.", 13f, MUTED, false));
+            return;
+        }
+        for (LocalMediaMeta.Playlist p : pls) {
+            LinearLayout card = new LinearLayout(this);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(12), dp(12), dp(10), dp(12));
+            card.setBackground(roundedCard(CARD, BORDER, dp(12)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(6);
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.addView(text("📂 " + p.name, 14.5f, TEXT, true));
+            info.addView(text(p.tracks.size() + " canciones", 11.5f, MUTED, false));
+            card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView del = chip(v -> confirm("Eliminar lista", "¿Borrar la lista \"" + p.name + "\"?", "Eliminar", () -> {
+                LocalMediaMeta.deletePlaylist(p.id);
+                build();
+            }));
+            del.setText("🗑");
+            card.addView(del);
+            card.setOnClickListener(v -> { selectedPlaylistId = p.id; build(); });
+            col.addView(card, lp);
+        }
+    }
+
+    private void buildArtistsView() {
+        List<NexusMusicEngine.MusicTrack> localQueue = buildLocalMusicQueue();
+        java.util.LinkedHashMap<String, List<NexusMusicEngine.MusicTrack>> byArtist = new java.util.LinkedHashMap<>();
+        for (NexusMusicEngine.MusicTrack mt : localQueue) {
+            String artist = mt.artist == null || mt.artist.trim().isEmpty() ? "Artista Desconocido" : mt.artist.trim();
+            byArtist.computeIfAbsent(artist, k -> new ArrayList<>()).add(mt);
+        }
+        if (!selectedArtistFilter.isEmpty() && byArtist.containsKey(selectedArtistFilter)) {
+            List<NexusMusicEngine.MusicTrack> songs = byArtist.get(selectedArtistFilter);
+            LinearLayout nav = new LinearLayout(this);
+            nav.setGravity(Gravity.CENTER_VERTICAL);
+            nav.setPadding(dp(10), dp(8), dp(10), dp(10));
+            nav.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+            nlp.bottomMargin = dp(8);
+            TextView back = chip(v -> { selectedArtistFilter = ""; build(); });
+            back.setText("← Artistas");
+            nav.addView(back);
+            nav.addView(text("🎤 " + selectedArtistFilter + " (" + songs.size() + ")", 14f, TEXT, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView playAll = chip(v -> {
+                playMusicTrack(songs.get(0), songs, 0);
+                larkSheet.showNowPlaying();
+            });
+            playAll.setText("▶ Todo");
+            playAll.setTextColor(0xFF042F2E);
+            playAll.setBackground(rounded(GREEN, dp(14)));
+            nav.addView(playAll);
+            col.addView(nav, nlp);
+            for (int i = 0; i < songs.size(); i++) {
+                col.addView(musicTrackCard(songs.get(i), songs, i, true, null));
+            }
+            return;
+        }
+        if (byArtist.isEmpty()) {
+            col.addView(text("No se detectaron canciones locales para agrupar por artista.", 13f, MUTED, false));
+            return;
+        }
+        for (Map.Entry<String, List<NexusMusicEngine.MusicTrack>> e : byArtist.entrySet()) {
+            LinearLayout card = new LinearLayout(this);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(12), dp(12), dp(10), dp(12));
+            card.setBackground(roundedCard(CARD, BORDER, dp(12)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(6);
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.addView(text("🎤 " + e.getKey(), 14.5f, TEXT, true));
+            info.addView(text(e.getValue().size() + " canción(es)", 11.5f, MUTED, false));
+            card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView pBtn = chip(v -> {
+                playMusicTrack(e.getValue().get(0), e.getValue(), 0);
+                larkSheet.showNowPlaying();
+            });
+            pBtn.setText("▶");
+            pBtn.setTextColor(0xFF042F2E);
+            pBtn.setBackground(rounded(GREEN, dp(14)));
+            card.addView(pBtn);
+            card.setOnClickListener(v -> { selectedArtistFilter = e.getKey(); build(); });
+            col.addView(card, lp);
+        }
+    }
+
+    private View musicTrackCard(NexusMusicEngine.MusicTrack t, List<NexusMusicEngine.MusicTrack> queue, int idx, boolean isLocal, String fromPlaylistId) {
+        String key = LocalMediaMeta.safeTrackKey(t);
         LinearLayout card = new LinearLayout(this);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(10), dp(9), dp(10), dp(9));
-        boolean isCurrent = playingTrack != null && playingTrack.id.equals(t.id);
-        card.setBackground(roundedCard(isCurrent ? 0x2810B981 : CARD, isCurrent ? GREEN : BORDER, dp(12)));
+        card.setPadding(dp(10), dp(9), dp(6), dp(9));
+        NexusMusicEngine.MusicTrack cur = NexusMusicService.currentTrack();
+        boolean isCurrent = cur != null && LocalMediaMeta.safeTrackKey(cur).equals(key);
+        card.setBackground(roundedCard(isCurrent ? 0x2610B981 : CARD, isCurrent ? GREEN : BORDER, dp(14)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(6);
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(isCurrent ? R.drawable.ic_pb_pause : R.drawable.ic_p_volume);
-        icon.setColorFilter(isCurrent ? GREEN : ACCENT_LIGHT);
-        icon.setPadding(dp(8), dp(8), dp(8), dp(8));
-        icon.setBackground(rounded(0x1FFFFFFF, dp(18)));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        // Album Cover Art Thumbnail
+        android.widget.FrameLayout artWrap = new android.widget.FrameLayout(this);
+        artWrap.setBackground(rounded(isCurrent ? 0x3310B981 : 0xFF1A2540, dp(10)));
+        artWrap.setClipToOutline(true);
+        TextView noteFallback = text(isCurrent ? "⏸" : "♪", 18f, isCurrent ? GREEN : ACCENT_LIGHT, true);
+        noteFallback.setGravity(Gravity.CENTER);
+        artWrap.addView(noteFallback, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        ImageView coverIv = new ImageView(this);
+        coverIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        coverIv.setTag(key);
+        artWrap.addView(coverIv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        loadTrackCoverAsync(t, 160, bmp -> {
+            if (bmp != null && !bmp.isRecycled() && key.equals(coverIv.getTag())) {
+                coverIv.setImageBitmap(bmp);
+                noteFallback.setVisibility(View.GONE);
+            }
+        });
+
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(48), dp(48));
         ilp.rightMargin = dp(10);
-        card.addView(icon, ilp);
+        card.addView(artWrap, ilp);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text(t.title, 13.5f, TEXT, true);
+        TextView title = text(t.title, 13.5f, isCurrent ? GREEN : TEXT, true);
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(title);
-        String subTxt = (t.artist.isEmpty() ? t.source : t.artist + " · " + t.source)
+        String subTxt = (t.artist.isEmpty() ? t.source : t.artist + (t.album.isEmpty() ? "" : " · " + t.album) + " · " + t.source)
             + (t.duration.isEmpty() ? "" : " · " + t.duration);
-        TextView sub = text(subTxt, 11.5f, MUTED, false);
+        TextView sub = text(subTxt, 11f, MUTED, false);
         sub.setMaxLines(1);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(sub);
         card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView playBtn = chip(v -> playMusicTrack(t, queue, idx));
-        playBtn.setText(isCurrent ? "⏸" : "▶");
-        playBtn.setTextColor(0xFF042F2E);
-        playBtn.setBackground(rounded(GREEN, dp(14)));
-        card.addView(playBtn);
+        boolean fav = LocalMediaMeta.isFavorite(key);
+        TextView favBtn = chip(v -> {
+            AppAudioEngine.playTap(v);
+            boolean added = LocalMediaMeta.toggleFavorite(t);
+            toast(added ? "❤ Añadida a Favoritos" : "Quitada de Favoritos");
+            build();
+        });
+        favBtn.setText(fav ? "❤️" : "🤍");
+        favBtn.setBackground(rounded(0, dp(14)));
+        card.addView(favBtn);
 
         if (!isLocal) {
             TextView dlBtn = chip(v -> downloadMusicTrack(t));
-            dlBtn.setText("⬇ Gratis");
+            dlBtn.setText("⬇");
             dlBtn.setTextColor(0xFF04101D);
             dlBtn.setBackground(rounded(ACCENT_LIGHT, dp(14)));
             card.addView(dlBtn);
-        } else {
-            TextView vlcBtn = chip(v -> {
-                startActivity(PlayerActivity.open(this, t.directAudioUrl, false, new HashMap<>(), new ArrayList<>(), t.title)
-                    .putExtra("mime", "audio/*")
-                    .putExtra("localFile", true)
-                    .putExtra("forceEngine", "vlc"));
-            });
-            vlcBtn.setText("LibVLC");
-            card.addView(vlcBtn);
         }
 
-        card.setOnClickListener(v -> playMusicTrack(t, queue, idx));
+        TextView moreBtn = chip(v -> showTrackOptionsDialog(t, queue, idx, isLocal, fromPlaylistId));
+        moreBtn.setText("⋮");
+        moreBtn.setBackground(rounded(0, dp(14)));
+        card.addView(moreBtn);
+
+        card.setOnClickListener(v -> {
+            if (isCurrent) {
+                larkSheet.showNowPlaying();
+            } else {
+                playMusicTrack(t, queue, idx);
+            }
+        });
+        card.setOnLongClickListener(v -> {
+            showTrackOptionsDialog(t, queue, idx, isLocal, fromPlaylistId);
+            return true;
+        });
         return card;
+    }
+
+    private void showTrackOptionsDialog(NexusMusicEngine.MusicTrack t, List<NexusMusicEngine.MusicTrack> queue, int idx, boolean isLocal, String fromPlaylistId) {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+
+        labels.add("💿 Reproducir en Pantalla Completa (Lark)");
+        actions.add(() -> {
+            NexusMusicEngine.MusicTrack cur = NexusMusicService.currentTrack();
+            if (cur == null || !LocalMediaMeta.safeTrackKey(cur).equals(LocalMediaMeta.safeTrackKey(t))) {
+                playMusicTrack(t, queue, idx);
+            }
+            larkSheet.showNowPlaying();
+        });
+
+        boolean fav = LocalMediaMeta.isFavorite(LocalMediaMeta.safeTrackKey(t));
+        labels.add(fav ? "💔 Quitar de Favoritos" : "❤ Añadir a Favoritos");
+        actions.add(() -> { LocalMediaMeta.toggleFavorite(t); build(); });
+
+        labels.add("📂 Añadir a Playlist…");
+        actions.add(() -> LarkMusicSheet.showAddToPlaylistDialog(this, t, this::build));
+
+        labels.add("🖼 Añadir / Cambiar Carátula");
+        actions.add(() -> larkSheet.showCoverOptionsDialog(t));
+
+        labels.add("📜 Ver / Añadir / Editar Letra (.lrc)");
+        actions.add(() -> larkSheet.showLyricsEditorDialog(t));
+
+        labels.add("🌐 Buscar letra y carátula online");
+        actions.add(() -> {
+            fetchLyricsOnlineForTrack(t);
+            fetchCoverOnlineForTrack(t);
+        });
+
+        labels.add("✏ Editar Título / Artista / Álbum");
+        actions.add(() -> larkSheet.showEditMetadataDialog(t));
+
+        labels.add("🎚 Ecualizador y Volumen 300%");
+        actions.add(() -> LarkMusicSheet.showAudioFxDialog(this, NexusMusicService.audioFx(), this::updateMiniPlayerUi));
+
+        if (!isLocal) {
+            labels.add("⬇ Descargar canción gratis");
+            actions.add(() -> downloadMusicTrack(t));
+        } else {
+            labels.add("🟠 Abrir en LibVLC Pro");
+            actions.add(() -> startActivity(PlayerActivity.open(this, t.directAudioUrl, false, new HashMap<>(), new ArrayList<>(), t.title)
+                .putExtra("mime", "audio/*")
+                .putExtra("localFile", true)
+                .putExtra("forceEngine", "vlc")));
+        }
+
+        if (fromPlaylistId != null && !fromPlaylistId.isEmpty()) {
+            labels.add("➖ Quitar de esta Playlist");
+            actions.add(() -> {
+                LocalMediaMeta.removeFromPlaylist(fromPlaylistId, LocalMediaMeta.safeTrackKey(t));
+                build();
+            });
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle(t.title)
+            .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+            .show();
     }
 
     private void showMusicAddonDialog(NexusMusicEngine.MusicAddonInfo info) {
@@ -1045,119 +1600,156 @@ public class NexusPlayerActivity extends Home {
         b.show();
     }
 
-    private void playMusicTrack(NexusMusicEngine.MusicTrack t, List<NexusMusicEngine.MusicTrack> queue, int idx) {
-        if (playingTrack != null && playingTrack.id.equals(t.id) && audioPlayer != null && audioPrepared) {
-            if (audioPlayer.isPlaying()) {
-                audioPlayer.pause();
-                AppAudioEngine.setPlaybackActive("nexus_music", false);
-            } else {
-                AppAudioEngine.setPlaybackActive("nexus_music", true);
-                audioPlayer.start();
-            }
-            build();
+    private void loadTrackCoverAsync(NexusMusicEngine.MusicTrack t, int maxDimPx, java.util.function.Consumer<Bitmap> cb) {
+        if (t == null || cb == null) return;
+        String baseKey = LocalMediaMeta.safeTrackKey(t);
+        String cacheKey = maxDimPx > 250 ? (baseKey + "@600") : baseKey;
+        Bitmap cached = coverCache.get(cacheKey);
+        if (cached != null && !cached.isRecycled()) {
+            cb.accept(cached);
             return;
         }
-        audioQueue = new ArrayList<>(queue);
-        audioQueueIdx = idx;
-        playingTrack = t;
-        audioPrepared = false;
-        toast("Preparando audio: " + t.title + "…");
-        build();
-
-        App.io.execute(() -> {
-            NexusMusicEngine.MusicTrack resolved = NexusMusicEngine.resolveAudioStream(t);
-            runOnUiThread(() -> {
-                if (isFinishing() || resolved == null || resolved.directAudioUrl == null || resolved.directAudioUrl.isEmpty()) {
-                    toast("No se pudo obtener el audio directo; prueba otro resultado.");
-                    return;
-                }
-                startMiniAudioUri(resolved);
-            });
+        thumbPool.execute(() -> {
+            Bitmap bmp = LocalMediaMeta.loadCoverBitmap(this, t, t.localPath, maxDimPx);
+            if (bmp != null) coverCache.put(cacheKey, bmp);
+            runOnUiThread(() -> cb.accept(bmp));
         });
     }
 
-    private void startMiniAudioUri(NexusMusicEngine.MusicTrack t) {
-        releaseMiniAudio();
-        try {
-            AppAudioEngine.setPlaybackActive("nexus_music", true);
-            audioPlayer = new MediaPlayer();
-            audioPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build());
-            if (t.directAudioUrl.startsWith("file://") || t.directAudioUrl.startsWith("content://")) {
-                audioPlayer.setDataSource(this, Uri.parse(t.directAudioUrl));
-            } else {
-                audioPlayer.setDataSource(t.directAudioUrl);
+    private void launchCoverPicker(NexusMusicEngine.MusicTrack track) {
+        pendingPickerTrack = track;
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 33) {
+            i = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+            i.setType("image/*");
+            if (i.resolveActivity(getPackageManager()) == null) {
+                i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
             }
-            audioPlayer.setOnPreparedListener(mp -> {
-                audioPrepared = true;
-                mp.start();
-                updateMiniPlayerUi();
-            });
-            audioPlayer.setOnCompletionListener(mp -> {
-                if (audioLoopOne) {
-                    mp.seekTo(0);
-                    mp.start();
-                } else if (audioQueueIdx + 1 < audioQueue.size()) {
-                    playMusicTrack(audioQueue.get(audioQueueIdx + 1), audioQueue, audioQueueIdx + 1);
-                } else {
-                    AppAudioEngine.setPlaybackActive("nexus_music", false);
-                    updateMiniPlayerUi();
-                }
-            });
-            audioPlayer.setOnErrorListener((mp, what, extra) -> {
-                // Fallback to LibVLC/ExoPlayer PlayerActivity if MediaPlayer cannot decode WebM/HLS audio!
-                AppAudioEngine.setPlaybackActive("nexus_music", false);
-                toast("Abriendo en motor LibVLC/ExoPlayer…");
-                startActivity(PlayerActivity.open(this, t.directAudioUrl, false, new HashMap<>(), new ArrayList<>(), t.title)
-                    .putExtra("mime", "audio/*")
-                    .putExtra("forceEngine", "vlc"));
-                return true;
-            });
-            audioPlayer.prepareAsync();
-        } catch (Throwable ex) {
-            toast("Error de reproducción: " + ex.getMessage());
+        } else {
+            i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        }
+        try {
+            startActivityForResult(i, REQ_PICK_COVER);
+        } catch (Exception e) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_PICK_COVER);
+            } catch (Exception ex) {
+                toast("No hay selector de imágenes disponible");
+            }
         }
     }
 
-    private void releaseMiniAudio() {
-        AppAudioEngine.setPlaybackActive("nexus_music", false);
-        audioPrepared = false;
-        if (audioPlayer != null) {
-            try { audioPlayer.stop(); } catch (Throwable ignored) { }
-            try { audioPlayer.release(); } catch (Throwable ignored) { }
-            audioPlayer = null;
+    private void launchLyricsPicker(NexusMusicEngine.MusicTrack track) {
+        pendingPickerTrack = track;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*");
+        try {
+            startActivityForResult(i, REQ_IMPORT_LRC);
+        } catch (Exception e) {
+            toast("No hay selector de archivos disponible");
         }
+    }
+
+    private void showSleepTimerDialog() {
+        String[] opts = {"Desactivar temporizador", "15 minutos", "30 minutos", "45 minutos", "60 minutos", "90 minutos"};
+        int[] mins = {0, 15, 30, 45, 60, 90};
+        new AlertDialog.Builder(this)
+            .setTitle("⏱ Temporizador de Apagado")
+            .setItems(opts, (d, w) -> {
+                NexusMusicService.setSleepTimerMinutes(mins[w]);
+                if (larkSheet != null) larkSheet.tick();
+            }).show();
+    }
+
+    private void playMusicTrack(NexusMusicEngine.MusicTrack t, List<NexusMusicEngine.MusicTrack> queue, int idx) {
+        NexusMusicService.playTrack(this, t, queue, idx);
+        build();
+        if (larkSheet != null) larkSheet.invalidateTrackVisuals();
     }
 
     private void buildMiniPlayerCard() {
+        NexusMusicEngine.MusicTrack track = NexusMusicService.currentTrack();
+        if (track == null) return;
+        String key = LocalMediaMeta.safeTrackKey(track);
         miniBarBox = new LinearLayout(this);
         miniBarBox.setOrientation(LinearLayout.VERTICAL);
-        miniBarBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        miniBarBox.setBackground(roundedCard(0xFF0E1B33, GREEN, dp(14)));
+        miniBarBox.setPadding(dp(10), dp(9), dp(10), dp(9));
+        miniBarBox.setBackground(roundedCard(0xFF0E1B33, GREEN, dp(16)));
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
         mlp.topMargin = dp(10);
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        miniTitle = text("🎵 " + playingTrack.title + (playingTrack.artist.isEmpty() ? "" : " · " + playingTrack.artist), 13f, Color.WHITE, true);
+
+        android.widget.FrameLayout artWrap = new android.widget.FrameLayout(this);
+        artWrap.setBackground(rounded(0xFF1A2540, dp(10)));
+        artWrap.setClipToOutline(true);
+        TextView noteFallback = text("♪", 18f, GREEN, true);
+        noteFallback.setGravity(Gravity.CENTER);
+        artWrap.addView(noteFallback, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        miniCover = new ImageView(this);
+        miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniCover.setTag(key);
+        artWrap.addView(miniCover, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        loadTrackCoverAsync(track, 160, bmp -> {
+            if (bmp != null && !bmp.isRecycled() && key.equals(miniCover.getTag())) {
+                miniCover.setImageBitmap(bmp);
+                noteFallback.setVisibility(View.GONE);
+            }
+        });
+        LinearLayout.LayoutParams aclp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        aclp.rightMargin = dp(10);
+        top.addView(artWrap, aclp);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        miniTitle = text(track.title, 13.5f, Color.WHITE, true);
         miniTitle.setSingleLine(true);
         miniTitle.setEllipsize(TextUtils.TruncateAt.END);
-        top.addView(miniTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        textCol.addView(miniTitle);
 
-        miniTime = text("0:00 / 0:00", 11f, MUTED, false);
-        miniTime.setPadding(dp(8), 0, 0, 0);
-        top.addView(miniTime);
+        miniSub = text((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir Lark Player", 11f, ACCENT_LIGHT, false);
+        miniSub.setSingleLine(true);
+        miniSub.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(miniSub);
+
+        miniTime = text("0:00 / 0:00", 10.5f, MUTED, false);
+        textCol.addView(miniTime);
+        top.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        miniPlayBtn = chip(v -> NexusMusicService.togglePlayPause(this));
+        miniPlayBtn.setTextColor(0xFF042F2E);
+        miniPlayBtn.setBackground(rounded(GREEN, dp(16)));
+        top.addView(miniPlayBtn);
+
+        TextView nextB = chip(v -> NexusMusicService.playNext(this, true));
+        nextB.setText("⏭");
+        top.addView(nextB);
+
+        TextView eqB = chip(v -> LarkMusicSheet.showAudioFxDialog(this, NexusMusicService.audioFx(), this::updateMiniPlayerUi));
+        eqB.setText("🎚 " + NexusMusicService.audioFx().getVolumePercent() + "%");
+        top.addView(eqB);
+
+        TextView closeB = chip(v -> {
+            NexusMusicService.stopAndClear(this);
+            if (larkSheet != null) larkSheet.dismiss();
+            miniBarBox = null;
+            build();
+        });
+        closeB.setText("✕");
+        top.addView(closeB);
+
+        top.setOnClickListener(v -> larkSheet.showNowPlaying());
         miniBarBox.addView(top);
 
         miniSeek = new SeekBar(this);
         miniSeek.setMax(1000);
         miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser && audioPlayer != null && audioPrepared) {
-                    int dur = audioPlayer.getDuration();
-                    if (dur > 0) audioPlayer.seekTo((int) (dur * (progress / 1000f)));
+                if (fromUser && NexusMusicService.isPrepared()) {
+                    int dur = NexusMusicService.durationMs();
+                    if (dur > 0) NexusMusicService.seekToMs((int) (dur * (progress / 1000f)));
                 }
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
@@ -1165,91 +1757,52 @@ public class NexusPlayerActivity extends Home {
         });
         miniBarBox.addView(miniSeek);
 
-        LinearLayout btns = new LinearLayout(this);
-        btns.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView prevB = chip(v -> {
-            if (audioQueueIdx > 0 && audioQueueIdx - 1 < audioQueue.size()) {
-                playMusicTrack(audioQueue.get(audioQueueIdx - 1), audioQueue, audioQueueIdx - 1);
-            }
-        });
-        prevB.setText("⏮");
-        btns.addView(prevB);
-
-        miniPlayBtn = chip(v -> {
-            if (audioPlayer != null && audioPrepared) {
-                if (audioPlayer.isPlaying()) {
-                    audioPlayer.pause();
-                    AppAudioEngine.setPlaybackActive("nexus_music", false);
-                } else {
-                    AppAudioEngine.setPlaybackActive("nexus_music", true);
-                    audioPlayer.start();
-                }
-                updateMiniPlayerUi();
-            }
-        });
-        miniPlayBtn.setTextColor(0xFF042F2E);
-        miniPlayBtn.setBackground(rounded(GREEN, dp(14)));
-        btns.addView(miniPlayBtn);
-
-        TextView nextB = chip(v -> {
-            if (audioQueueIdx + 1 < audioQueue.size()) {
-                playMusicTrack(audioQueue.get(audioQueueIdx + 1), audioQueue, audioQueueIdx + 1);
-            }
-        });
-        nextB.setText("⏭");
-        btns.addView(nextB);
-
-        miniLoopBtn = chip(v -> {
-            audioLoopOne = !audioLoopOne;
-            updateMiniPlayerUi();
-        });
-        btns.addView(miniLoopBtn);
-
-        TextView proBtn = chip(v -> {
-            if (playingTrack != null && !playingTrack.directAudioUrl.isEmpty()) {
-                releaseMiniAudio();
-                startActivity(PlayerActivity.open(this, playingTrack.directAudioUrl, false, new HashMap<>(), new ArrayList<>(), playingTrack.title)
-                    .putExtra("mime", "audio/*"));
-            }
-        });
-        proBtn.setText("🎚 Ecualizador / 300%");
-        btns.addView(proBtn);
-
-        TextView closeB = chip(v -> {
-            playingTrack = null;
-            releaseMiniAudio();
-            build();
-        });
-        closeB.setText("✕");
-        btns.addView(closeB);
-
-        miniBarBox.addView(btns);
         col.addView(miniBarBox, mlp);
         updateMiniPlayerUi();
     }
 
     private void updateMiniPlayerUi() {
-        if (miniBarBox == null || playingTrack == null) return;
-        boolean playing = audioPlayer != null && audioPrepared && audioPlayer.isPlaying();
-        if (miniPlayBtn != null) miniPlayBtn.setText(playing ? "⏸ Pausar" : (audioPrepared ? "▶ Sonar" : "⏳…"));
-        if (miniLoopBtn != null) miniLoopBtn.setText(audioLoopOne ? "🔂 Bucle ON" : "🔁 Bucle");
-        if (audioPlayer != null && audioPrepared) {
-            try {
-                int pos = audioPlayer.getCurrentPosition();
-                int dur = audioPlayer.getDuration();
-                if (dur > 0 && miniSeek != null) miniSeek.setProgress(Math.min(1000, Math.round((pos * 1000f) / dur)));
-                if (miniTime != null) {
-                    miniTime.setText(NearbyMediaIndexer.formatDuration(pos) + " / " + NearbyMediaIndexer.formatDuration(dur));
-                }
-            } catch (Throwable ignored) { }
+        NexusMusicEngine.MusicTrack track = NexusMusicService.currentTrack();
+        if (miniBarBox == null || track == null) return;
+        boolean prepared = NexusMusicService.isPrepared();
+        boolean playing = NexusMusicService.isPlaying();
+        if (miniPlayBtn != null) miniPlayBtn.setText(playing ? "⏸" : (prepared ? "▶" : "⏳"));
+        if (miniTitle != null) miniTitle.setText(track.title);
+        if (miniSub != null) {
+            miniSub.setText((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir Lark Player");
+        }
+        if (NexusMusicService.isLiveStream()) {
+            if (miniSeek != null) miniSeek.setProgress(1000);
+            if (miniTime != null) {
+                miniTime.setText("🔴 EN VIVO  ·  Vol " + NexusMusicService.audioFx().getVolumePercent() + "%");
+            }
+        } else if (prepared) {
+            int pos = NexusMusicService.currentPosMs();
+            int dur = NexusMusicService.durationMs();
+            if (dur > 0 && miniSeek != null) miniSeek.setProgress(Math.min(1000, Math.round((pos * 1000f) / dur)));
+            if (miniTime != null) {
+                miniTime.setText(NearbyMediaIndexer.formatDuration(pos) + " / " + NearbyMediaIndexer.formatDuration(dur)
+                    + "  ·  Vol " + NexusMusicService.audioFx().getVolumePercent() + "%");
+            }
         }
     }
 
     private void downloadMusicTrack(NexusMusicEngine.MusicTrack t) {
+        if (t != null && t.isLive) {
+            toast("Las emisoras en vivo no son archivos descargables");
+            return;
+        }
         toast("Preparando descarga de audio: " + t.title + "…");
         App.io.execute(() -> {
-            NexusMusicEngine.MusicTrack res = NexusMusicEngine.resolveAudioStream(t);
+            NexusMusicEngine.MusicTrack res = NexusMusicEngine.resolveAudioStream(t, this);
+            long sizeBytes = 0L;
+            if (res != null && !res.candidates.isEmpty()) {
+                sizeBytes = res.candidates.get(0).sizeBytes;
+            }
+            if (sizeBytes <= 0L && res != null && !res.directAudioUrl.isEmpty() && !res.directAudioUrl.contains(".m3u8")) {
+                sizeBytes = Downloads.probeContentLength(res.directAudioUrl, res.headersJson);
+            }
+            final long finalSize = sizeBytes;
             runOnUiThread(() -> {
                 if (res == null || res.directAudioUrl == null || res.directAudioUrl.isEmpty()) {
                     toast("No se encontró enlace de descarga para esta canción");
@@ -1258,189 +1811,17 @@ public class NexusPlayerActivity extends Home {
                 Downloads.Plan p = new Downloads.Plan();
                 p.kind = res.directAudioUrl.contains(".m3u8") ? "hls" : "file";
                 p.ext = res.directExt.isEmpty() ? "m4a" : res.directExt;
+                p.audioOnly = true;
+                if (finalSize > 0L) p.total = finalSize;
                 String cleanName = res.title + (res.artist.isEmpty() ? "" : " - " + res.artist);
                 Downloads.Item it = Downloads.enqueue(res.directAudioUrl, res.headersJson, cleanName, false, p);
-                toast("⬇ Descargando música: " + it.name + "." + it.ext);
+                String szTxt = finalSize > 0L ? (" · " + Downloads.formatSize(finalSize)) : "";
+                toast("⬇ Descargando música: " + it.name + "." + it.ext + szTxt);
             });
         });
     }
 
-    // ==================== TAB 3: DESCARGAR VIDEO/MÚSICA SOLO CON ENLACE ====================
-
-    private void buildLinksTab() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(12), dp(12), dp(12));
-        box.setBackground(roundedCard(CARD_HI, ACCENT, dp(14)));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.bottomMargin = dp(10);
-
-        box.addView(text("🔗 Descargar Video o Música solo con el Enlace", 15.5f, TEXT, true));
-        TextView desc = text(
-            "Pega cualquier URL de YouTube, YouTube Music, SoundCloud, TikTok, Vimeo, Bandcamp, HLS (.m3u8), MP4/MKV/MP3 o magnet/torrent (compatible con SendToKodi, yt-dlp_a_kodi, Offlinio e Invidious).",
-            12f, MUTED, false);
-        desc.setPadding(0, dp(4), 0, dp(10));
-        box.addView(desc);
-
-        EditText urlBox = new EditText(this);
-        urlBox.setHint("https://youtu.be/... o soundcloud.com/... o .mp4 / magnet:");
-        urlBox.setText(linkInputText);
-        urlBox.setTextColor(TEXT);
-        urlBox.setHintTextColor(MUTED);
-        urlBox.setTextSize(13.5f);
-        urlBox.setMaxLines(3);
-        urlBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        urlBox.setBackground(roundedCard(BG, BORDER, dp(12)));
-        urlBox.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
-            @Override public void afterTextChanged(Editable s) { linkInputText = s.toString(); }
-        });
-        box.addView(urlBox);
-
-        LinearLayout rowBtns = new LinearLayout(this);
-        rowBtns.setPadding(0, dp(8), 0, 0);
-
-        TextView pasteBtn = chip(v -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
-                CharSequence txt = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
-                if (txt != null) {
-                    linkInputText = txt.toString();
-                    urlBox.setText(linkInputText);
-                    toast("✓ Enlace pegado");
-                }
-            }
-        });
-        pasteBtn.setText("📋 Pegar");
-        rowBtns.addView(pasteBtn);
-
-        TextView goBtn = chip(v -> {
-            AppAudioEngine.playBoost(v);
-            analyzeUrlAsync(urlBox.getText().toString());
-        });
-        goBtn.setText(linkAnalyzing ? "⏳ Analizando…" : "⚡ Analizar y Descargar");
-        goBtn.setTextColor(0xFF042F2E);
-        goBtn.setBackground(rounded(GREEN, dp(14)));
-        rowBtns.addView(goBtn);
-
-        TextView dlScreenBtn = chip(v -> startActivity(new Intent(this, DownloadsActivity.class)));
-        dlScreenBtn.setText("📥 Cola");
-        rowBtns.addView(dlScreenBtn);
-
-        box.addView(rowBtns);
-        col.addView(box, blp);
-
-        // Resolved Result Card
-        if (linkAnalyzing) {
-            col.addView(text("⏳ Extrayendo calidades, audio M4A/MP3 y streams directos…", 13f, ACCENT_LIGHT, true));
-        } else if (resolvedLink != null) {
-            LinearLayout resCard = new LinearLayout(this);
-            resCard.setOrientation(LinearLayout.VERTICAL);
-            resCard.setPadding(dp(12), dp(12), dp(12), dp(12));
-            resCard.setBackground(roundedCard(CARD, GREEN, dp(14)));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-            rlp.bottomMargin = dp(12);
-
-            resCard.addView(text(resolvedLink.title.isEmpty() ? "Resultado" : resolvedLink.title, 15f, TEXT, true));
-            resCard.addView(text("Extractor: " + resolvedLink.extractor, 11.5f, ACCENT_LIGHT, false));
-
-            if (!resolvedLink.error.isEmpty()) {
-                TextView errTv = text("⚠ " + resolvedLink.error, 12.5f, 0xFFFCA5A5, false);
-                errTv.setPadding(0, dp(6), 0, 0);
-                resCard.addView(errTv);
-            } else {
-                for (NexusLinkDownloader.DownloadOption opt : resolvedLink.streams) {
-                    LinearLayout row = new LinearLayout(this);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(dp(10), dp(8), dp(8), dp(8));
-                    row.setBackground(roundedCard(BG, BORDER, dp(10)));
-                    LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, -2);
-                    olp.topMargin = dp(6);
-
-                    TextView lbl = text((opt.isAudioOnly ? "🎵 " : opt.isTorrent ? "🧲 " : "🎬 ") + opt.label, 12.5f, TEXT, true);
-                    row.addView(lbl, new LinearLayout.LayoutParams(0, -2, 1f));
-
-                    if (!opt.isTorrent) {
-                        TextView playOpt = chip(v -> {
-                            Intent pin = PlayerActivity.open(this, opt.url, opt.isDash, new HashMap<>(), new ArrayList<>(), resolvedLink.title);
-                            if (opt.audioUrl != null && !opt.audioUrl.isEmpty()) pin.putExtra("ytAudioUrl", opt.audioUrl);
-                            if (opt.isAudioOnly) pin.putExtra("mime", "audio/*");
-                            startActivity(pin);
-                        });
-                        playOpt.setText("▶");
-                        row.addView(playOpt);
-                    }
-
-                    TextView dlOpt = chip(v -> enqueueResolvedOption(resolvedLink.title, opt));
-                    dlOpt.setText("⬇ Descargar");
-                    dlOpt.setTextColor(0xFF042F2E);
-                    dlOpt.setBackground(rounded(GREEN, dp(12)));
-                    row.addView(dlOpt);
-
-                    resCard.addView(row, olp);
-                }
-            }
-            col.addView(resCard, rlp);
-        }
-
-        // Link Addons Directory Cards
-        TextView addHead = text("🧩 Addons Integrados para Descargar por Enlace (Stremio · Kodi · CloudStream)", 14f, ACCENT_LIGHT, true);
-        addHead.setPadding(0, dp(6), 0, dp(8));
-        col.addView(addHead);
-
-        for (NexusLinkDownloader.LinkAddonInfo la : NexusLinkDownloader.LINK_ADDON_CATALOG) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(12), dp(10), dp(12), dp(10));
-            card.setBackground(roundedCard(CARD, BORDER, dp(12)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(8);
-
-            card.addView(text(la.platform + " · " + la.name, 14f, TEXT, true));
-            card.addView(text(la.description, 12f, MUTED, false));
-            TextView urlTv = text(la.pageUrl, 11f, ACCENT_LIGHT, false);
-            urlTv.setPadding(0, dp(4), 0, dp(4));
-            card.addView(urlTv);
-            card.addView(text(la.note, 11f, GREEN, false));
-
-            LinearLayout actRow = new LinearLayout(this);
-            actRow.setPadding(0, dp(6), 0, 0);
-            TextView copyB = chip(v -> {
-                copyText(la.pageUrl);
-                toast("✓ Enlace copiado");
-            });
-            copyB.setText("📋 Copiar enlace");
-            actRow.addView(copyB);
-
-            TextView openB = chip(v -> openExternalUrl(la.extraUrl));
-            openB.setText("🌐 Abrir");
-            actRow.addView(openB);
-            card.addView(actRow);
-            col.addView(card, lp);
-        }
-    }
-
-    private void enqueueResolvedOption(String title, NexusLinkDownloader.DownloadOption opt) {
-        String name = (title == null || title.isEmpty()) ? "NEXUS_Descarga" : title;
-        if (opt.isTorrent) {
-            Downloads.Item it = Downloads.enqueueTorrent(name, opt.url, opt.infoHash, 0);
-            toast("🧲 Torrent iniciado: " + it.name);
-        } else if (opt.audioUrl != null && !opt.audioUrl.isEmpty()) {
-            Downloads.Item it = Downloads.enqueueAv(opt.url, opt.audioUrl, opt.headersJson, name, opt.height, opt.ext);
-            toast("⬇ Descargando Video+Audio: " + it.name + "." + it.ext);
-        } else {
-            Downloads.Plan p = new Downloads.Plan();
-            p.kind = opt.isDash ? "dash" : (opt.url.toLowerCase(Locale.ROOT).contains(".m3u8") ? "hls" : "file");
-            p.ext = opt.ext.isEmpty() ? "mp4" : opt.ext;
-            p.height = opt.height;
-            Downloads.Item it = Downloads.enqueue(opt.url, opt.headersJson, name, opt.isDash, p);
-            toast("⬇ Agregado a Descargas: " + it.name + "." + it.ext);
-        }
-        AppAudioEngine.playUnlock(col);
-    }
-
-    // ==================== TAB 4: PC PRO OPTIONS & FULL ADDONS ====================
+    // ==================== TAB 3: PC PRO OPTIONS & FULL ADDONS ====================
 
     private void buildPcProTab() {
         col.addView(text("🧰 Opciones Avanzadas de Reproductor de PC", 16f, TEXT, true));
@@ -1469,6 +1850,11 @@ public class NexusPlayerActivity extends Home {
                 build();
             });
 
+        int safCount = NexusMediaOrganizer.persistedSafFolders(this).size();
+        addToggleCard("📁 Vincular Carpeta Local (SAF / Tarjeta SD)",
+            "Autoriza acceso persistente a cualquier carpeta o SD sin permisos amplios (" + safCount + " vinculada(s)).",
+            safCount > 0 ? (safCount + " + Añadir") : "Elegir carpeta", this::launchSafFolderPicker);
+
         boolean hasAllFiles = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
         addToggleCard("🔓 Acceso a todos los archivos (MANAGE_EXTERNAL_STORAGE)",
             "Permite indexar todas las carpetas, series descargadas y subtítulos en memoria interna y SD.",
@@ -1481,6 +1867,12 @@ public class NexusPlayerActivity extends Home {
         addToggleCard("📡 Enviar Videos/Música por Wi-Fi & Bluetooth (3x Turbo)",
             "Comparte carpetas o capítulos completos con otros dispositivos.",
             "Abrir Envío →", () -> startActivity(new Intent(this, NearbyShareActivity.class)));
+
+        LocalAudioFx proFx = NexusMusicService.audioFx();
+        addToggleCard("🎚 Audio Pro Lark (Volumen 300% · Ecualizador · Bajos · 3D)",
+            "Configura el amplificador anti-distorsión hasta 300% y perfiles de sonido para música y audios locales.",
+            proFx.getVolumePercent() + "% · " + LocalAudioFx.PRESET_NAMES[proFx.getPresetIndex()],
+            () -> LarkMusicSheet.showAudioFxDialog(this, proFx, this::build));
 
         TextView mHead = text("🎵 Catálogo Completo de Addons Musicales (Stremio · Kodi · CloudStream · Aniyomi/Metrolist)", 14.5f, ACCENT_LIGHT, true);
         mHead.setPadding(0, dp(12), 0, dp(8));
@@ -1547,5 +1939,78 @@ public class NexusPlayerActivity extends Home {
     private void openExternalUrl(String url) {
         if (url == null || url.isEmpty()) return;
         startActivity(WebActivity.open(this, "NEXUS Web", url, url).putExtra("showUrlBar", true));
+    }
+
+    private void launchSafFolderPicker() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_PICK_SAF_FOLDER);
+        } catch (Throwable t) {
+            toast("Selector de carpetas no disponible en este dispositivo");
+        }
+    }
+
+    private void fetchLyricsOnlineForTrack(NexusMusicEngine.MusicTrack t) {
+        if (t == null) return;
+        toast("🌐 Buscando letra sincronizada (.lrc) en LRCLIB…");
+        App.io.execute(() -> {
+            long durSec = OnlineMediaMeta.parseDurationSeconds(t.duration);
+            String lyrics = OnlineMediaMeta.fetchOnlineLyrics(t.title, t.artist, t.album, durSec);
+            String key = LocalMediaMeta.safeTrackKey(t);
+            boolean embedded = false;
+            if (!lyrics.isEmpty()) {
+                LocalMediaMeta.saveCustomLyrics(key, lyrics);
+                if (Id3TagWriter.isMp3Target(t.localPath, t.directExt)) {
+                    Id3TagWriter.TagPatch p = new Id3TagWriter.TagPatch();
+                    p.lyrics = lyrics;
+                    embedded = Id3TagWriter.writePatch(this, t.localPath, t.directAudioUrl, p);
+                }
+            }
+            final boolean didEmbed = embedded;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (!lyrics.isEmpty()) {
+                    toast(didEmbed ? "✓ Letra encontrada e incrustada en el MP3" : "✓ Letra .lrc descargada y guardada");
+                    if (larkSheet != null) larkSheet.invalidateTrackVisuals();
+                } else {
+                    toast("No se encontró letra en línea para \"" + t.title + "\"");
+                }
+            });
+        });
+    }
+
+    private void fetchCoverOnlineForTrack(NexusMusicEngine.MusicTrack t) {
+        if (t == null) return;
+        toast("🌐 Buscando carátula HD…");
+        App.io.execute(() -> {
+            String key = LocalMediaMeta.safeTrackKey(t);
+            byte[] artBytes = OnlineMediaMeta.fetchAndCacheOnlineCover(this, key, t.title, t.artist, t.thumbnail);
+            boolean embedded = false;
+            if (artBytes != null && artBytes.length > 0 && Id3TagWriter.isMp3Target(t.localPath, t.directExt)) {
+                Id3TagWriter.TagPatch p = new Id3TagWriter.TagPatch();
+                p.coverBytes = artBytes;
+                p.coverMime = "image/jpeg";
+                embedded = Id3TagWriter.writePatch(this, t.localPath, t.directAudioUrl, p);
+            }
+            final boolean didEmbed = embedded;
+            final boolean ok = artBytes != null && artBytes.length > 0;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (ok) {
+                    coverCache.remove(key);
+                    coverCache.remove(key + "@600");
+                    NexusMusicService.refreshArtworkAsync(this, t);
+                    toast(didEmbed ? "✓ Carátula HD descargada e incrustada en el MP3" : "✓ Carátula HD guardada");
+                    if (larkSheet != null) larkSheet.invalidateTrackVisuals();
+                    build();
+                } else {
+                    toast("No se encontró carátula HD para \"" + t.title + "\"");
+                }
+            });
+        });
     }
 }

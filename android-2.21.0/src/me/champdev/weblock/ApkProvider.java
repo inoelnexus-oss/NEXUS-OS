@@ -18,7 +18,7 @@ import java.io.FileNotFoundException;
  */
 public class ApkProvider extends ContentProvider {
     static final String AUTHORITY = "me.champdev.weblock.apkprovider";
-    static final String APK_FILE_NAME = "NEXUS_OS_V1.0.apk";
+    static final String APK_FILE_NAME = "Nexus_OS.apk";
 
     static Uri apkUri() {
         return Uri.parse("content://" + AUTHORITY + "/" + APK_FILE_NAME);

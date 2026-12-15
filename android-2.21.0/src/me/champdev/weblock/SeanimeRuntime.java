@@ -46,6 +46,99 @@ final class SeanimeRuntime {
     private static final AtomicInteger seq = new AtomicInteger(1);
     private static final ConcurrentHashMap<Integer, CompletableFuture<String>> pendingCalls = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, ArrayDeque<String>> logs = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> cookieJar = new ConcurrentHashMap<>();
+
+    static void clearCookies() {
+        cookieJar.clear();
+    }
+
+    static void storeCookiesFromHeaders(String urlStr, Map<String, List<String>> hdrs) {
+        if (urlStr == null || hdrs == null) return;
+        try {
+            String host = new URL(urlStr).getHost();
+            if (host == null || host.isEmpty()) return;
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            for (Map.Entry<String, List<String>> e : hdrs.entrySet()) {
+                if (e.getKey() == null || !"Set-Cookie".equalsIgnoreCase(e.getKey()) || e.getValue() == null) continue;
+                ConcurrentHashMap<String, String> hostMap = cookieJar.computeIfAbsent(host, k -> new ConcurrentHashMap<>());
+                for (String raw : e.getValue()) {
+                    if (raw == null || raw.isEmpty()) continue;
+                    int semi = raw.indexOf(';');
+                    String nv = (semi >= 0 ? raw.substring(0, semi) : raw).trim();
+                    int eq = nv.indexOf('=');
+                    if (eq > 0) {
+                        String name = nv.substring(0, eq).trim();
+                        String val = nv.substring(eq + 1).trim();
+                        if (val.isEmpty() || "deleted".equalsIgnoreCase(val)) hostMap.remove(name);
+                        else hostMap.put(name, val);
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    static String cookieHeaderForUrl(String urlStr) {
+        if (urlStr == null) return "";
+        try {
+            String host = new URL(urlStr).getHost();
+            if (host == null || host.isEmpty()) return "";
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            ConcurrentHashMap<String, String> hostMap = cookieJar.get(host);
+            if (hostMap == null || hostMap.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, String> e : hostMap.entrySet()) {
+                if (sb.length() > 0) sb.append("; ");
+                sb.append(e.getKey()).append('=').append(e.getValue());
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** De-obfuscates Dean Edwards P.A.C.K.E.R. JS snippets (`eval(function(p,a,c,k,e,d){...})`). */
+    static String unpackPacker(String packedSource) {
+        if (packedSource == null || packedSource.isEmpty()) return "";
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "\\}\\('(.*?)',\\s*(\\d+),\\s*(\\d+),\\s*'([^']*)'\\.split\\('\\|'\\)",
+                java.util.regex.Pattern.DOTALL).matcher(packedSource);
+            if (!m.find()) return "";
+            String payload = m.group(1).replace("\\'", "'").replace("\\\\", "\\");
+            int radix = Integer.parseInt(m.group(2));
+            int count = Integer.parseInt(m.group(3));
+            String[] sym = m.group(4).split("\\|", -1);
+            if (radix <= 1 || count <= 0) return payload;
+            java.util.regex.Matcher wordM = java.util.regex.Pattern.compile("\\b\\w+\\b").matcher(payload);
+            StringBuffer out = new StringBuffer();
+            while (wordM.find()) {
+                String token = wordM.group();
+                int idx = parseBaseN(token, radix);
+                String rep = (idx >= 0 && idx < sym.length && idx < count && !sym[idx].isEmpty()) ? sym[idx] : token;
+                wordM.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(rep));
+            }
+            wordM.appendTail(out);
+            return out.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static int parseBaseN(String s, int radix) {
+        if (s == null || s.isEmpty()) return -1;
+        int val = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            int d;
+            if (ch >= '0' && ch <= '9') d = ch - '0';
+            else if (ch >= 'a' && ch <= 'z') d = 10 + (ch - 'a');
+            else if (ch >= 'A' && ch <= 'Z') d = 36 + (ch - 'A');
+            else return -1;
+            if (d >= radix) return -1;
+            val = val * radix + d;
+        }
+        return val;
+    }
 
     static List<String> logsFor(String extId) {
         ArrayDeque<String> q = logs.get(extId);
@@ -330,17 +423,20 @@ final class SeanimeRuntime {
                         MangaDexApi.throttle();
                     }
                     String curUrl = urlStr;
+                    String curMethod = (method == null || method.isEmpty()) ? "GET" : method.toUpperCase(java.util.Locale.ROOT);
+                    String curBody = body;
                     HttpURLConnection c = null;
                     int code = 0;
-                    // Follow redirects manually too (handles http <-> https redirects)
+                    // Follow redirects manually too (handles http <-> https redirects + cookie jar)
                     for (int hops = 0; hops < 6; hops++) {
                         Proxy proxy = Proxy.NO_PROXY;
                         c = (HttpURLConnection) new URL(curUrl).openConnection(proxy);
                         c.setInstanceFollowRedirects(false);
                         c.setConnectTimeout(Math.min(effTimeout, 15000));
                         c.setReadTimeout(effTimeout);
-                        c.setRequestMethod(method == null || method.isEmpty() ? "GET" : method.toUpperCase(java.util.Locale.ROOT));
+                        c.setRequestMethod(curMethod);
                         boolean hasUa = false;
+                        boolean hasCookie = false;
                         if (headersJson != null && !headersJson.isEmpty()) {
                             JSONObject h = new JSONObject(headersJson);
                             for (Iterator<String> it = h.keys(); it.hasNext(); ) {
@@ -348,33 +444,47 @@ final class SeanimeRuntime {
                                 String v = h.optString(k);
                                 if ("Authorization".equalsIgnoreCase(k) && !MangaDexApi.isAuthAllowedHost(curUrl)) continue;
                                 if (k.equalsIgnoreCase("User-Agent")) hasUa = true;
+                                if (k.equalsIgnoreCase("Cookie")) hasCookie = true;
                                 c.setRequestProperty(k, v);
                             }
+                        }
+                        if (!hasCookie) {
+                            String jarCookie = cookieHeaderForUrl(curUrl);
+                            if (!jarCookie.isEmpty()) c.setRequestProperty("Cookie", jarCookie);
                         }
                         if (!hasUa) {
                             if (curUrl != null && curUrl.contains("mangadex.org")) {
                                 c.setRequestProperty("User-Agent", MangaDexApi.USER_AGENT);
                             } else {
-                                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+                                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
                             }
                         }
-                        if (body != null && !body.isEmpty() && !"GET".equalsIgnoreCase(c.getRequestMethod()) && !"HEAD".equalsIgnoreCase(c.getRequestMethod())) {
+                        c.setRequestProperty("Accept-Encoding", "gzip");
+                        if (curBody != null && !curBody.isEmpty() && !"GET".equalsIgnoreCase(curMethod) && !"HEAD".equalsIgnoreCase(curMethod)) {
                             c.setDoOutput(true);
                             try (OutputStream os = c.getOutputStream()) {
-                                os.write(body.getBytes(StandardCharsets.UTF_8));
+                                os.write(curBody.getBytes(StandardCharsets.UTF_8));
                             }
                         }
                         code = c.getResponseCode();
+                        storeCookiesFromHeaders(curUrl, c.getHeaderFields());
                         if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                             String loc = c.getHeaderField("Location");
                             if (loc == null || loc.isEmpty()) break;
                             curUrl = new URL(new URL(curUrl), loc).toString();
+                            if (code == 301 || code == 302 || code == 303) {
+                                curMethod = "GET";
+                                curBody = null;
+                            }
                             c.disconnect();
                             continue;
                         }
                         break;
                     }
-                    InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    InputStream rawIs = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    String ce = c.getHeaderField("Content-Encoding");
+                    InputStream is = (rawIs != null && ce != null && ce.toLowerCase(java.util.Locale.ROOT).contains("gzip"))
+                        ? new GZIPInputStream(rawIs) : rawIs;
                     byte[] rawBytes = is == null ? new byte[0] : readBytes(is);
                     String b64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP);
                     JSONObject hdrs = new JSONObject();
@@ -597,17 +707,26 @@ final class SeanimeRuntime {
             + "  Sel.prototype.parents = function(q){ var res = []; this._els.forEach(function(e){ var p = e.parentElement; while(p){ if ((!q || p.matches(q)) && res.indexOf(p)<0) res.push(p); p=p.parentElement; } }); return new Sel(res); };\n"
             + "  Sel.prototype.closest = function(q){ var res = []; this._els.forEach(function(e){ var c = e.closest ? e.closest(q) : null; if (c && res.indexOf(c) < 0) res.push(c); }); return new Sel(res); };\n"
             + "  Sel.prototype.next = function(){ var res = []; this._els.forEach(function(e){ if (e.nextElementSibling) res.push(e.nextElementSibling); }); return new Sel(res); };\n"
+            + "  Sel.prototype.nextAll = function(q){ var res = []; this._els.forEach(function(e){ var n=e.nextElementSibling; while(n){ if((!q || (n.matches && n.matches(q))) && res.indexOf(n)<0) res.push(n); n=n.nextElementSibling; } }); return new Sel(res); };\n"
             + "  Sel.prototype.prev = function(){ var res = []; this._els.forEach(function(e){ if (e.previousElementSibling) res.push(e.previousElementSibling); }); return new Sel(res); };\n"
+            + "  Sel.prototype.prevAll = function(q){ var res = []; this._els.forEach(function(e){ var p=e.previousElementSibling; while(p){ if((!q || (p.matches && p.matches(q))) && res.indexOf(p)<0) res.push(p); p=p.previousElementSibling; } }); return new Sel(res); };\n"
             + "  Sel.prototype.siblings = function(){ var res = []; this._els.forEach(function(e){ if (!e.parentElement) return; Array.prototype.forEach.call(e.parentElement.children, function(c){ if (c !== e && res.indexOf(c) < 0) res.push(c); }); }); return new Sel(res); };\n"
             + "  Sel.prototype.filter = function(fn){ if (typeof fn === 'string') return new Sel(this._els.filter(function(e){ return e.matches && e.matches(fn); })); return new Sel(this._els.filter(function(e, i){ return fn(i, new Sel([e])); })); };\n"
             + "  Sel.prototype.not = function(q){ if (typeof q === 'string') return new Sel(this._els.filter(function(e){ return !(e.matches && e.matches(q)); })); return this; };\n"
             + "  Sel.prototype.is = function(q){ return this._els.some(function(e){ return e.matches && e.matches(q); }); };\n"
             + "  Sel.prototype.has = function(q){ return new Sel(this._els.filter(function(e){ return querySel(e, q).length > 0; })); };\n"
             + "  Sel.prototype.hasClass = function(c){ return this._els.some(function(e){ return e.classList && e.classList.contains(c); }); };\n"
+            + "  Sel.prototype.addClass = function(c){ this._els.forEach(function(e){ if(e.classList && c) c.split(/\\s+/).forEach(function(k){ if(k) e.classList.add(k); }); }); return this; };\n"
+            + "  Sel.prototype.removeClass = function(c){ this._els.forEach(function(e){ if(e.classList && c) c.split(/\\s+/).forEach(function(k){ if(k) e.classList.remove(k); }); }); return this; };\n"
+            + "  Sel.prototype.empty = function(){ this._els.forEach(function(e){ e.innerHTML=''; }); return this; };\n"
+            + "  Sel.prototype.append = function(h){ this._els.forEach(function(e){ e.insertAdjacentHTML('beforeend', typeof h==='string'?h:(h&&h.outerHtml?h.outerHtml():'')); }); return this; };\n"
+            + "  Sel.prototype.prepend = function(h){ this._els.forEach(function(e){ e.insertAdjacentHTML('afterbegin', typeof h==='string'?h:(h&&h.outerHtml?h.outerHtml():'')); }); return this; };\n"
+            + "  Sel.prototype.textNodes = function(){ var out=[]; this._els.forEach(function(e){ Array.prototype.forEach.call(e.childNodes||[], function(n){ if(n.nodeType===3 && (n.nodeValue||'').trim()) out.push(n.nodeValue.trim()); }); }); return out; };\n"
             + "  Sel.prototype.text = function(){ return this._els.map(function(e){ return e.textContent || ''; }).join(''); };\n"
             + "  Sel.prototype.html = function(){ return this._els.length ? (this._els[0].innerHTML || '') : ''; };\n"
             + "  Sel.prototype.outerHtml = function(){ return this._els.length ? (this._els[0].outerHTML || '') : ''; };\n"
-            + "  Sel.prototype.attr = function(k){ return this._els.length && this._els[0].getAttribute ? (this._els[0].getAttribute(k) || '') : ''; };\n"
+            + "  Sel.prototype.attr = function(k, v){ if(v!==undefined){ this._els.forEach(function(e){ if(e.setAttribute) e.setAttribute(k, String(v)); }); return this; } return this._els.length && this._els[0].getAttribute ? (this._els[0].getAttribute(k) || '') : ''; };\n"
+            + "  Sel.prototype.prop = function(k){ return this.attr(k); };\n"
             + "  Sel.prototype.attrs = function(){ var o = {}; if (this._els.length && this._els[0].attributes) Array.prototype.forEach.call(this._els[0].attributes, function(a){ o[a.name] = a.value; }); return o; };\n"
             + "  Sel.prototype.data = function(k){ return k ? this.attr('data-' + k) : ''; };\n"
             + "  Sel.prototype.val = function(){ return this._els.length ? (this._els[0].value || this.attr('value')) : ''; };\n"
@@ -708,7 +827,22 @@ final class SeanimeRuntime {
             + "    }\n"
             + "  };\n"
             + "};\n"
-            // Nuvio JS scrapers (cheerio-without-node-native / crypto-js / getStreams)
+            // Nuvio / CloudStream JS scrapers (cheerio / crypto-js / P.A.C.K.E.R. unpacker / getStreams)
+            + "window.process = window.process || { env: {} };\n"
+            + "if (typeof window.AbortController === 'undefined') {\n"
+            + "  window.AbortController = function(){ this.signal = { aborted: false, addEventListener: function(){}, removeEventListener: function(){} }; this.abort = function(){ this.signal.aborted = true; }; };\n"
+            + "}\n"
+            + "window.__snUnpack = function(packed) {\n"
+            + "  try {\n"
+            + "    var m = /\\}\\('([\\s\\S]*?)',\\s*(\\d+),\\s*(\\d+),\\s*'([^']*)'\\.split\\('\\|'\\)/.exec(String(packed || ''));\n"
+            + "    if (!m) return '';\n"
+            + "    var p = m[1].replace(/\\\\'/g, \"'\").replace(/\\\\\\\\/g, '\\\\');\n"
+            + "    var a = parseInt(m[2], 10), c = parseInt(m[3], 10), k = m[4].split('|');\n"
+            + "    var e = function(v){ return (v < a ? '' : e(parseInt(v / a))) + ((v = v % a) > 35 ? String.fromCharCode(v + 29) : v.toString(36)); };\n"
+            + "    var d = {}; while (c--) d[e(c)] = k[c] || e(c);\n"
+            + "    return p.replace(/\\b\\w+\\b/g, function(w){ return d[w] !== undefined ? d[w] : w; });\n"
+            + "  } catch(err) { return ''; }\n"
+            + "};\n"
             + "window.__snCheerio = { load: function(html){ return window.LoadDoc(html); } };\n"
             + "window.require = function(name) {\n"
             + "  var n = String(name || '').toLowerCase();\n"
@@ -731,5 +865,9 @@ final class SeanimeRuntime {
             + "    }\n"
             + "  };\n"
             + "};\n";
+    }
+
+    static String getShimJsForTest() {
+        return buildShimJs();
     }
 }

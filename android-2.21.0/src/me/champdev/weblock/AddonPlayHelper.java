@@ -66,10 +66,65 @@ final class AddonPlayHelper {
         CachedTorrents(long ts, List<TitleTorrent> list) { this.ts = ts; this.list = list; }
     }
 
+    private static final int MAX_MEM_CACHE = 30;
+    private static final java.util.regex.Pattern CLEAN_SEP_PAT = java.util.regex.Pattern.compile("[:/\\|]+");
+    private static final java.util.regex.Pattern MULTI_SPACE_PAT = java.util.regex.Pattern.compile("\\s+");
+    private static final java.util.regex.Pattern SIZE_PAT = java.util.regex.Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(GB|GiB|MB|MiB)", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SEEDERS_PAT = java.util.regex.Pattern.compile("(?:👤|seeds?:?|seeders?:?)\\s*(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     private static final java.util.concurrent.ConcurrentHashMap<String, CachedStreams> STREAM_CACHE =
         new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, CachedTorrents> TORRENT_CACHE =
         new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void putStreamCache(String key, CachedStreams val) {
+        long now = System.currentTimeMillis();
+        STREAM_CACHE.entrySet().removeIf(e -> now - e.getValue().ts >= CACHE_TTL);
+        while (STREAM_CACHE.size() >= MAX_MEM_CACHE) {
+            String oldestKey = null;
+            long oldestTs = Long.MAX_VALUE;
+            for (Map.Entry<String, CachedStreams> e : STREAM_CACHE.entrySet()) {
+                if (e.getValue().ts < oldestTs) {
+                    oldestTs = e.getValue().ts;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (oldestKey == null) break;
+            STREAM_CACHE.remove(oldestKey);
+        }
+        STREAM_CACHE.put(key, val);
+    }
+
+    private static void putTorrentCache(String key, CachedTorrents val) {
+        long now = System.currentTimeMillis();
+        TORRENT_CACHE.entrySet().removeIf(e -> now - e.getValue().ts >= CACHE_TTL);
+        while (TORRENT_CACHE.size() >= MAX_MEM_CACHE) {
+            String oldestKey = null;
+            long oldestTs = Long.MAX_VALUE;
+            for (Map.Entry<String, CachedTorrents> e : TORRENT_CACHE.entrySet()) {
+                if (e.getValue().ts < oldestTs) {
+                    oldestTs = e.getValue().ts;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (oldestKey == null) break;
+            TORRENT_CACHE.remove(oldestKey);
+        }
+        TORRENT_CACHE.put(key, val);
+    }
+
+    private static String headersToJson(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) return "{}";
+        try {
+            JSONObject obj = new JSONObject();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) obj.put(e.getKey(), e.getValue());
+            }
+            return obj.toString();
+        } catch (Exception ignored) {
+            return "{}";
+        }
+    }
 
     static void showStreamsForTitle(Activity a, Catalog.Title t, int season, int episode) {
         if (t == null) return;
@@ -105,6 +160,8 @@ final class AddonPlayHelper {
         status.setTextSize(13);
         status.setPadding(Home.dp(a, 12), 0, Home.dp(a, 8), 0);
         statusRow.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView cancelPill = pillBtn(a, "✕ Cancelar", 0xFFDC2626, null);
+        statusRow.addView(cancelPill);
         TextView retryPill = pillBtn(a, "↻ " + App.t(R.string.torrent_retry), Home.CARD_HI, null);
         retryPill.setVisibility(View.GONE);
         statusRow.addView(retryPill);
@@ -117,12 +174,17 @@ final class AddonPlayHelper {
         sc.addView(list);
         root.addView(sc, new LinearLayout.LayoutParams(-1, Home.dp(a, 370)));
 
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
         AlertDialog dlg = new AlertDialog.Builder(a)
             .setTitle(App.t(R.string.addons_streams_title, displayTitle))
             .setView(root)
             .setNeutralButton("⚙ Addons", (d, w) -> a.startActivity(new Intent(a, AddonsActivity.class)))
             .setNegativeButton(App.t(R.string.home_close), null)
             .create();
+        final Runnable[] timeoutTask = {null};
+        dlg.setOnDismissListener(d -> {
+            if (timeoutTask[0] != null) App.main.removeCallbacks(timeoutTask[0]);
+        });
         dlg.show();
 
         final String[] selectedAddon = {"ALL"};
@@ -137,15 +199,36 @@ final class AddonPlayHelper {
             }
         }
         final int[] runGen = {0};
+        final boolean[] searchCanceled = {false};
+        cancelPill.setOnClickListener(v -> {
+            runGen[0]++;
+            searchCanceled[0] = true;
+            if (timeoutTask[0] != null) {
+                App.main.removeCallbacks(timeoutTask[0]);
+                timeoutTask[0] = null;
+            }
+            spin.setVisibility(View.GONE);
+            cancelPill.setVisibility(View.GONE);
+            retryPill.setVisibility(View.VISIBLE);
+            status.setText("⏹ Búsqueda cancelada (resultados parciales listos)");
+        });
 
         Runnable[] render = new Runnable[1];
         render[0] = () -> {
-            if (a.isFinishing() || !dlg.isShowing()) return;
+            if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
             list.removeAllViews();
             filterBar.removeAllViews();
 
             List<StremioAddons.StreamItem> stremioSnap;
             synchronized (loadedStreams) { stremioSnap = new ArrayList<>(loadedStreams); }
+            final String userLang = NexusVipEntitlements.detectedUserLanguageCode();
+            stremioSnap.sort((s1, s2) -> {
+                String d1 = (s1.addonName == null ? "" : s1.addonName) + " " + (s1.name == null ? "" : s1.name) + " " + s1.displayTitle();
+                String d2 = (s2.addonName == null ? "" : s2.addonName) + " " + (s2.name == null ? "" : s2.name) + " " + s2.displayTitle();
+                int l1 = NexusVipEntitlements.languageMatchScore(d1, userLang);
+                int l2 = NexusVipEntitlements.languageMatchScore(d2, userLang);
+                return Integer.compare(l2, l1);
+            });
             List<OnlineMatch> onlineSnap;
             synchronized (loadedOnline) { onlineSnap = new ArrayList<>(loadedOnline); }
             List<TorrentMatch> torSnap;
@@ -217,18 +300,42 @@ final class AddonPlayHelper {
                 if (!filteredStremio.isEmpty()) {
                     shownCount[0] += filteredStremio.size();
                     list.addView(sectionHeader(a, "Stremio / Nuvio Streams (" + filteredStremio.size() + ")"));
+                    boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(a);
                     for (StremioAddons.StreamItem s : filteredStremio) {
-                        String badge = s.isDirectPlayable() ? "▶ VER" : s.isTorrent() ? "⬇ TORRENT" : s.isYoutube() ? "YOUTUBE" : "ENLACE";
-                        String sub = s.addonName + (s.name.isEmpty() ? "" : " · " + s.name.replace('\n', ' '));
+                        String sName = s.name == null ? "" : s.name;
+                        String sAddon = s.addonName == null ? "" : s.addonName;
+                        String rawDisp = s.displayTitle();
+                        String disp = rawDisp == null ? "" : rawDisp.replace('\n', ' ');
+                        String sub = sAddon + (sName.isEmpty() ? "" : " · " + sName.replace('\n', ' '));
+                        boolean is4kLocked = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, 0, disp + " " + sub);
+                        String badge = is4kLocked
+                            ? "👑 4K VIP"
+                            : (s.isDirectPlayable() ? "▶ VER" : s.isTorrent() ? "⬇ TORRENT" : s.isYoutube() ? "YOUTUBE" : "ENLACE");
+                        int badgeColor = is4kLocked
+                            ? Home.AMBER
+                            : (s.isDirectPlayable() ? Home.GREEN : s.isTorrent() ? Home.ACCENT_LIGHT : Home.AMBER);
                         View.OnClickListener dlAct = s.isDirectPlayable() ? v -> {
+                            if (is4kLocked) {
+                                NexusVipEntitlements.showVipUpgradeDialog(
+                                    a,
+                                    "Descargar contenido en 4K / UHD requiere Nexus VIP (7 USDT/mes). En plan gratis el máximo es HD 1080p."
+                                );
+                                return;
+                            }
                             dlg.dismiss();
                             downloadDirectStream(a, displayTitle, s.url, s.isDash(), s.headers);
                         } : null;
-                        list.addView(resultRowWithDownload(a, s.displayTitle().replace('\n', ' '), sub, badge,
-                            s.isDirectPlayable() ? Home.GREEN : s.isTorrent() ? Home.ACCENT_LIGHT : Home.AMBER,
+                        list.addView(resultRowWithDownload(a, disp, sub, badge, badgeColor,
                             v -> {
+                                if (is4kLocked) {
+                                    NexusVipEntitlements.showVipUpgradeDialog(
+                                        a,
+                                        "Los streams y torrents en 4K / UHD / 1440p+ son exclusivos de Nexus VIP (7 USDT/mes). En plan Free puedes reproducir hasta HD 1080p."
+                                    );
+                                    return;
+                                }
                                 dlg.dismiss();
-                                openStremioStream(a, t, season, episode, s);
+                                openStremioStream(a, t, season, episode, s, stremioSnap);
                             }, dlAct));
                     }
                 }
@@ -241,15 +348,26 @@ final class AddonPlayHelper {
                     shownCount[0] += p2pSnap.size();
                     list.addView(sectionHeader(a, App.t(R.string.addons_p2p_sources) + " (" + p2pSnap.size() + ")"));
                     int lim = Math.min(20, p2pSnap.size());
+                    boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(a);
                     for (int i = 0; i < lim; i++) {
                         TitleTorrent tt = p2pSnap.get(i);
+                        boolean is4kLocked = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, 0, tt.quality + " " + tt.title);
                         String meta = tt.source + " · " + tt.quality
                             + (tt.size.isEmpty() ? "" : " · " + tt.size)
                             + (tt.seeders > 0 ? " · S:" + tt.seeders : "");
-                        list.addView(resultRow(a, tt.title, meta, "⬇ TORRENT", Home.ACCENT_LIGHT, v -> {
-                            String dlName = t.name + (t.series() && episode > 0 ? " T" + Math.max(1, season) + " E" + episode : "") + " [" + tt.quality + "]";
-                            showTorrentChoiceDialog(a, dlName, tt.magnet, tt.infoHash, episode, () -> { });
-                        }));
+                        list.addView(resultRow(a, tt.title, meta,
+                            is4kLocked ? "👑 4K VIP" : "⬇ TORRENT",
+                            is4kLocked ? Home.AMBER : Home.ACCENT_LIGHT, v -> {
+                                if (is4kLocked) {
+                                    NexusVipEntitlements.showVipUpgradeDialog(
+                                        a,
+                                        "Este torrent en " + tt.quality + " requiere Nexus VIP (7 USDT/mes). Los usuarios gratis pueden usar torrents hasta HD 1080p."
+                                    );
+                                    return;
+                                }
+                                String dlName = t.name + (t.series() && episode > 0 ? " T" + Math.max(1, season) + " E" + episode : "") + " [" + tt.quality + "]";
+                                showTorrentChoiceDialog(a, dlName, tt.magnet, tt.infoHash, episode, () -> { });
+                            }));
                     }
                 }
             };
@@ -290,18 +408,29 @@ final class AddonPlayHelper {
                     shownCount[0] += tm.results.size();
                     list.addView(sectionHeader(a, "Torrents Seanime · " + tm.ext.name));
                     int limit = Math.min(20, tm.results.size());
+                    boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(a);
                     for (int i = 0; i < limit; i++) {
                         SeanimeExtensions.TorrentResult tr = tm.results.get(i);
+                        boolean is4kLocked = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, 0, tr.resolution + " " + tr.name);
                         String meta = tm.ext.name + (tr.resolution.isEmpty() ? "" : " · " + tr.resolution)
                             + (tr.size.isEmpty() ? "" : " · " + tr.size)
                             + " · S:" + tr.seeders;
-                        list.addView(resultRow(a, tr.name, meta, "⬇ TORRENT", Home.ACCENT_LIGHT, v -> {
-                            Toast.makeText(a, "Preparando torrent…", Toast.LENGTH_SHORT).show();
-                            App.io.execute(() -> {
-                                String mag = SeanimeExtensions.resolveTorrentMagnet(tm.ext, tr);
-                                a.runOnUiThread(() -> showMagnetActions(a, tr.name, mag, tr.infoHash, episode));
-                            });
-                        }));
+                        list.addView(resultRow(a, tr.name, meta,
+                            is4kLocked ? "👑 4K VIP" : "⬇ TORRENT",
+                            is4kLocked ? Home.AMBER : Home.ACCENT_LIGHT, v -> {
+                                if (is4kLocked) {
+                                    NexusVipEntitlements.showVipUpgradeDialog(
+                                        a,
+                                        "Los torrents en calidad 4K/UHD requieren Nexus VIP (7 USDT/mes)."
+                                    );
+                                    return;
+                                }
+                                Toast.makeText(a, "Preparando torrent…", Toast.LENGTH_SHORT).show();
+                                App.io.execute(() -> {
+                                    String mag = SeanimeExtensions.resolveTorrentMagnet(tm.ext, tr);
+                                    a.runOnUiThread(() -> showMagnetActions(a, tr.name, mag, tr.infoHash, episode));
+                                });
+                            }));
                     }
                 }
             };
@@ -319,15 +448,18 @@ final class AddonPlayHelper {
             }
 
             if (spin.getVisibility() == View.GONE) {
+                cancelPill.setVisibility(View.GONE);
                 retryPill.setVisibility(View.VISIBLE);
-                if (shownCount[0] == 0) {
-                    status.setText(App.t(R.string.addons_streams_none));
-                    list.addView(sectionHeader(a, App.t(R.string.addons_try_other_chip)));
-                } else {
-                    status.setText(shownCount[0] + " streams / torrents listos");
+                if (!searchCanceled[0]) {
+                    if (shownCount[0] == 0) {
+                        status.setText(App.t(R.string.addons_streams_none));
+                        list.addView(sectionHeader(a, App.t(R.string.addons_try_other_chip)));
+                    } else {
+                        status.setText(shownCount[0] + " streams / torrents listos (idioma " + userLang.toUpperCase(Locale.ROOT) + ")");
+                    }
                 }
             } else if (shownCount[0] > 0) {
-                status.setText(shownCount[0] + " encontrados · cargando poco a poco…");
+                status.setText(shownCount[0] + " encontrados (" + userLang.toUpperCase(Locale.ROOT) + ") · cargando…");
             }
         };
 
@@ -335,6 +467,11 @@ final class AddonPlayHelper {
         Runnable[] startLoad = new Runnable[1];
         startLoad[0] = () -> {
             final int gen = ++runGen[0];
+            searchCanceled[0] = false;
+            if (timeoutTask[0] != null) {
+                App.main.removeCallbacks(timeoutTask[0]);
+                timeoutTask[0] = null;
+            }
             loadedStreams.clear();
             loadedOnline.clear();
             loadedTorrents.clear();
@@ -348,12 +485,14 @@ final class AddonPlayHelper {
                     loadedTorrents.addAll(cached.torrents);
                     if (cached.p2p != null) loadedP2p.addAll(cached.p2p);
                     spin.setVisibility(View.GONE);
+                    cancelPill.setVisibility(View.GONE);
                     retryPill.setVisibility(View.VISIBLE);
                     render[0].run();
                     return;
                 }
             }
-            final boolean[] liveAdded = {false};
+            final java.util.concurrent.atomic.AtomicBoolean liveAdded = new java.util.concurrent.atomic.AtomicBoolean(false);
+            final java.util.concurrent.atomic.AtomicBoolean savedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
             if (!bypassCache[0]) {
                 String stType = t.series() ? "series" : t.type;
                 List<StremioAddons.StreamItem> diskStremio = OfflineCache.loadStremioStreams(stType + ":" + videoId);
@@ -364,6 +503,7 @@ final class AddonPlayHelper {
             }
             bypassCache[0] = false;
             spin.setVisibility(View.VISIBLE);
+            cancelPill.setVisibility(View.VISIBLE);
             retryPill.setVisibility(View.GONE);
             status.setText(!loadedStreams.isEmpty() || !loadedP2p.isEmpty()
                 ? "📦 Caché offline lista · actualizando en red…"
@@ -385,21 +525,26 @@ final class AddonPlayHelper {
             java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger(totalJobs);
 
             Runnable maybeSaveCache = () -> {
-                if (!liveAdded[0]) return;
-                if (!loadedStreams.isEmpty() || !loadedOnline.isEmpty() || !loadedTorrents.isEmpty() || !loadedP2p.isEmpty()) {
-                    List<StremioAddons.StreamItem> stSnap;
-                    synchronized (loadedStreams) { stSnap = new ArrayList<>(loadedStreams); }
-                    List<TitleTorrent> p2pSnap = mergeAndSortTorrents(loadedP2p, isAnime || isDorama);
-                    STREAM_CACHE.put(cacheKey, new CachedStreams(System.currentTimeMillis(),
-                        stSnap, new ArrayList<>(loadedOnline), new ArrayList<>(loadedTorrents), p2pSnap));
-                    String stType = t.series() ? "series" : t.type;
-                    if (!stSnap.isEmpty()) OfflineCache.saveStremioStreams(stType + ":" + videoId, stSnap);
-                    if (!p2pSnap.isEmpty()) OfflineCache.saveTorrents(cacheKey, p2pSnap);
+                if (!liveAdded.get() || !savedOnce.compareAndSet(false, true)) return;
+                final List<StremioAddons.StreamItem> stSnap;
+                synchronized (loadedStreams) { stSnap = new ArrayList<>(loadedStreams); }
+                final List<OnlineMatch> onSnap;
+                synchronized (loadedOnline) { onSnap = new ArrayList<>(loadedOnline); }
+                final List<TorrentMatch> torSnap;
+                synchronized (loadedTorrents) { torSnap = new ArrayList<>(loadedTorrents); }
+                final List<TitleTorrent> p2pSnap = mergeAndSortTorrents(loadedP2p, isAnime || isDorama);
+                if (!stSnap.isEmpty() || !onSnap.isEmpty() || !torSnap.isEmpty() || !p2pSnap.isEmpty()) {
+                    putStreamCache(cacheKey, new CachedStreams(System.currentTimeMillis(), stSnap, onSnap, torSnap, p2pSnap));
+                    final String stType = t.series() ? "series" : t.type;
+                    App.io.execute(() -> {
+                        if (!stSnap.isEmpty()) OfflineCache.saveStremioStreams(stType + ":" + videoId, stSnap);
+                        if (!p2pSnap.isEmpty()) OfflineCache.saveTorrents(cacheKey, p2pSnap);
+                    });
                 }
             };
 
             Runnable uiRefresh = () -> a.runOnUiThread(() -> {
-                if (gen != runGen[0] || a.isFinishing() || !dlg.isShowing()) return;
+                if (gen != runGen[0] || a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                 render[0].run();
             });
 
@@ -407,8 +552,14 @@ final class AddonPlayHelper {
                 boolean allDone = pending.decrementAndGet() <= 0;
                 if (allDone) maybeSaveCache.run();
                 a.runOnUiThread(() -> {
-                    if (gen != runGen[0] || a.isFinishing() || !dlg.isShowing()) return;
-                    if (allDone) spin.setVisibility(View.GONE);
+                    if (gen != runGen[0] || a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
+                    if (allDone) {
+                        if (timeoutTask[0] != null) {
+                            App.main.removeCallbacks(timeoutTask[0]);
+                            timeoutTask[0] = null;
+                        }
+                        spin.setVisibility(View.GONE);
+                    }
                     render[0].run();
                 });
             };
@@ -429,7 +580,7 @@ final class AddonPlayHelper {
                                     if (!dup) loadedStreams.add(si);
                                 }
                             }
-                            if (!"offline_cache".equals(ad.id)) liveAdded[0] = true;
+                            if (!"offline_cache".equals(ad.id)) liveAdded.set(true);
                             uiRefresh.run();
                         }
                     }, null);
@@ -437,7 +588,7 @@ final class AddonPlayHelper {
                         StremioAddons.fetchStreamsProgressive("anime", videoId, (ad, items) -> {
                             if (items != null && !items.isEmpty()) {
                                 synchronized (loadedStreams) { loadedStreams.addAll(items); }
-                                if (!"offline_cache".equals(ad.id)) liveAdded[0] = true;
+                                if (!"offline_cache".equals(ad.id)) liveAdded.set(true);
                                 uiRefresh.run();
                             }
                         }, null);
@@ -451,14 +602,14 @@ final class AddonPlayHelper {
                             StremioAddons.fetchStreamsProgressive("series", kv, (ad, items) -> {
                                 if (items != null && !items.isEmpty()) {
                                     synchronized (loadedStreams) { loadedStreams.addAll(items); }
-                                    liveAdded[0] = true;
+                                    liveAdded.set(true);
                                     uiRefresh.run();
                                 }
                             }, null);
                             StremioAddons.fetchStreamsProgressive("anime", kv, (ad, items) -> {
                                 if (items != null && !items.isEmpty()) {
                                     synchronized (loadedStreams) { loadedStreams.addAll(items); }
-                                    liveAdded[0] = true;
+                                    liveAdded.set(true);
                                     uiRefresh.run();
                                 }
                             }, null);
@@ -468,7 +619,7 @@ final class AddonPlayHelper {
                         List<StremioAddons.StreamItem> iaStreams = ApiDeposuProviders.resolveArchiveStreams(t.id, t.name);
                         if (!iaStreams.isEmpty()) {
                             synchronized (loadedStreams) { loadedStreams.addAll(iaStreams); }
-                            liveAdded[0] = true;
+                            liveAdded.set(true);
                             uiRefresh.run();
                         }
                     }
@@ -519,7 +670,7 @@ final class AddonPlayHelper {
                                         }
                                         if (!found.isEmpty()) {
                                             synchronized (loadedStreams) { loadedStreams.addAll(found); }
-                                            liveAdded[0] = true;
+                                            liveAdded.set(true);
                                             uiRefresh.run();
                                         }
                                     } catch (Exception ignored) { }
@@ -557,7 +708,7 @@ final class AddonPlayHelper {
                         tt.exactEpisode = isSeriesEp && tt.epScore >= 2;
                         loadedP2p.add(tt);
                     }
-                    if (!hits.isEmpty()) liveAdded[0] = true;
+                    if (!hits.isEmpty()) liveAdded.set(true);
                 } catch (Exception ignored) {
                 } finally {
                     onStepDone.run();
@@ -574,7 +725,7 @@ final class AddonPlayHelper {
                         tt.epScore = episodeMatchScore(tt.title, effSeason, episode);
                         tt.exactEpisode = isSeriesEp && tt.epScore >= 2;
                     }
-                    if (!csv.isEmpty()) { loadedP2p.addAll(csv); liveAdded[0] = true; }
+                    if (!csv.isEmpty()) { loadedP2p.addAll(csv); liveAdded.set(true); }
                 } catch (Exception ignored) {
                 } finally {
                     onStepDone.run();
@@ -590,7 +741,7 @@ final class AddonPlayHelper {
                         tt.epScore = episodeMatchScore(tt.title, effSeason, episode);
                         tt.exactEpisode = isSeriesEp && tt.epScore >= 2;
                     }
-                    if (!api.isEmpty()) { loadedP2p.addAll(api); liveAdded[0] = true; }
+                    if (!api.isEmpty()) { loadedP2p.addAll(api); liveAdded.set(true); }
                 } catch (Exception ignored) {
                 } finally {
                     onStepDone.run();
@@ -602,7 +753,7 @@ final class AddonPlayHelper {
                 try {
                     if (!t.series() && !isAnime && !isDorama) {
                         List<TitleTorrent> yts = searchYtsTorrents(t.id != null && t.id.startsWith("tt") ? t.id : baseTitle, t.name);
-                        if (!yts.isEmpty()) { loadedP2p.addAll(yts); liveAdded[0] = true; }
+                        if (!yts.isEmpty()) { loadedP2p.addAll(yts); liveAdded.set(true); }
                     } else {
                         List<SeanimeExtensions.TorrentResult> ny = new ArrayList<>(searchPublicTorrents(baseTitle + (episode > 0 ? " " + String.format(Locale.ROOT, "%02d", episode) : "")));
                         if (isDorama && ny.size() < 3) ny.addAll(searchPublicTorrents(baseTitle));
@@ -620,7 +771,7 @@ final class AddonPlayHelper {
                             tt.exactEpisode = isSeriesEp && tt.epScore >= 2;
                             loadedP2p.add(tt);
                         }
-                        if (!ny.isEmpty()) liveAdded[0] = true;
+                        if (!ny.isEmpty()) liveAdded.set(true);
                     }
                 } catch (Exception ignored) {
                 } finally {
@@ -638,7 +789,7 @@ final class AddonPlayHelper {
                     catch (Exception e) { om.error = e.getMessage(); }
                     return om;
                 }, App.io).whenComplete((om, err) -> {
-                    if (om != null && !om.results.isEmpty()) { loadedOnline.add(om); liveAdded[0] = true; }
+                    if (om != null && !om.results.isEmpty()) { loadedOnline.add(om); liveAdded.set(true); }
                     onStepDone.run();
                 });
             }
@@ -658,19 +809,20 @@ final class AddonPlayHelper {
                     } catch (Exception e) { tm.error = e.getMessage(); }
                     return tm;
                 }, App.io).whenComplete((tm, err) -> {
-                    if (tm != null && !tm.results.isEmpty()) { loadedTorrents.add(tm); liveAdded[0] = true; }
+                    if (tm != null && !tm.results.isEmpty()) { loadedTorrents.add(tm); liveAdded.set(true); }
                     onStepDone.run();
                 });
             }
 
-            App.main.postDelayed(() -> {
-                if (gen != runGen[0] || a.isFinishing() || !dlg.isShowing()) return;
+            timeoutTask[0] = () -> {
+                if (gen != runGen[0] || a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                 if (spin.getVisibility() == View.VISIBLE) {
                     maybeSaveCache.run();
                     spin.setVisibility(View.GONE);
                     render[0].run();
                 }
-            }, 9000L);
+            };
+            App.main.postDelayed(timeoutTask[0], 9000L);
         };
 
         retryPill.setOnClickListener(v -> {
@@ -772,16 +924,49 @@ final class AddonPlayHelper {
     }
 
     static void openStremioStream(Activity a, Catalog.Title t, int season, int episode, StremioAddons.StreamItem s) {
+        openStremioStream(a, t, season, episode, s, null);
+    }
+
+    static void openStremioStream(Activity a, Catalog.Title t, int season, int episode, StremioAddons.StreamItem s, List<StremioAddons.StreamItem> alternatives) {
+        if (s != null && NexusVipEntitlements.isQualityRequiresVip(a, 0, (s.displayTitle() == null ? "" : s.displayTitle()) + " " + (s.name == null ? "" : s.name))) {
+            NexusVipEntitlements.showVipUpgradeDialog(
+                a,
+                "El contenido en 4K / UHD / >1080p es exclusivo de Nexus VIP (7 USDT/mes). En plan gratis solo está disponible hasta HD (1080p)."
+            );
+            return;
+        }
         if (s.isDirectPlayable()) {
             List<String> subUrls = new ArrayList<>();
             for (StremioAddons.SubEntry se : s.subtitles) subUrls.add(se.url);
             String title = t != null ? t.name + (t.series() && episode > 0 ? " · T" + Math.max(1, season) + " E" + episode : "") : s.displayTitle();
+            List<PlaybackFailoverManager.SourceCandidate> cands = new ArrayList<>();
+            PlaybackFailoverManager.SourceCandidate primary = PlaybackFailoverManager.candidateFromStremio(s);
+            if (primary != null) cands.add(primary);
+            if (alternatives != null) {
+                for (StremioAddons.StreamItem alt : alternatives) {
+                    PlaybackFailoverManager.SourceCandidate ac = PlaybackFailoverManager.candidateFromStremio(alt);
+                    if (ac != null) cands.add(ac);
+                }
+            }
+            PlaybackFailoverManager.FailoverSession fs = PlaybackFailoverManager.registerSession(
+                title,
+                t != null ? t.id : "",
+                t != null ? t.tmdb : "",
+                t != null && t.series(),
+                season,
+                episode,
+                t != null && t.anime,
+                t != null && t.dorama,
+                "",
+                cands
+            );
             Intent in = PlayerActivity.open(a, s.url, s.isDash(), s.headers, subUrls, title)
                 .putExtra("pageTitle", title)
-                .putExtra("site", s.addonName);
+                .putExtra("site", s.addonName)
+                .putExtra("failoverId", fs.id);
             if (t != null) {
                 in.putExtra("imdb", t.id).putExtra("series", t.series()).putExtra("season", season).putExtra("episode", episode)
-                    .putExtra("image", t.poster).putExtra("tmdb", t.tmdb).putExtra("anime", t.anime);
+                    .putExtra("image", t.poster).putExtra("tmdb", t.tmdb).putExtra("anime", t.anime).putExtra("dorama", t.dorama);
             }
             a.startActivity(in);
         } else if (s.isTorrent()) {
@@ -871,10 +1056,17 @@ final class AddonPlayHelper {
                     return;
                 }
                 Toast.makeText(a, "⚡ " + r.provider + " listo", Toast.LENGTH_SHORT).show();
+                PlaybackFailoverManager.SourceCandidate dc = new PlaybackFailoverManager.SourceCandidate();
+                dc.url = r.directUrl;
+                dc.providerName = r.provider;
+                PlaybackFailoverManager.FailoverSession fs = PlaybackFailoverManager.registerSession(
+                    title == null || title.isEmpty() ? r.filename : title, "", "", false, 0, 0, false, false, "",
+                    Collections.singletonList(dc));
                 Intent in = PlayerActivity.open(a, r.directUrl, false, new java.util.HashMap<>(), new ArrayList<>(),
                     title == null || title.isEmpty() ? r.filename : title);
                 in.putExtra("pageTitle", title == null || title.isEmpty() ? r.filename : title);
                 in.putExtra("site", r.provider);
+                in.putExtra("failoverId", fs.id);
                 a.startActivity(in);
             });
         });
@@ -883,6 +1075,13 @@ final class AddonPlayHelper {
     /** Clean two-option modal asking: watch while downloading OR download in background for later. */
     static void showTorrentChoiceDialog(Activity a, String title, String magnet, String infoHash, int episodeHint, Runnable onStarted) {
         if (a == null || a.isFinishing()) return;
+        if (NexusVipEntitlements.isQualityRequiresVip(a, 0, title)) {
+            NexusVipEntitlements.showVipUpgradeDialog(
+                a,
+                "Los torrents en 4K / UHD / >1080p están desbloqueados solo en Nexus VIP (7 USDT/mes). Sin suscripción el límite es HD (1080p)."
+            );
+            return;
+        }
         Downloads.Item existing = Downloads.findTorrent(magnet, infoHash);
         if (existing != null && "done".equals(existing.status) && !existing.out.isEmpty()) {
             playDownloadedItem(a, existing);
@@ -996,6 +1195,13 @@ final class AddonPlayHelper {
     }
 
     static Downloads.Item startTorrentDownload(Activity a, String name, String magnetOrUrl, String infoHash, int episodeHint) {
+        if (NexusVipEntitlements.isQualityRequiresVip(a, 0, name)) {
+            NexusVipEntitlements.showVipUpgradeDialog(
+                a,
+                "Descargar torrents en 4K / UHD / >1080p requiere Nexus VIP (7 USDT/mes)."
+            );
+            return null;
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33 && !App.tv
             && a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 77);
@@ -1017,6 +1223,13 @@ final class AddonPlayHelper {
     /** Starts or reuses a P2P torrent download and simultaneously streams it live inside PlayerActivity via TorrentStreamServer. */
     static Downloads.Item streamAndDownloadTorrent(Activity a, String name, String magnetOrUrl, String infoHash, int episodeHint) {
         if (a == null || a.isFinishing()) return null;
+        if (NexusVipEntitlements.isQualityRequiresVip(a, 0, name)) {
+            NexusVipEntitlements.showVipUpgradeDialog(
+                a,
+                "Reproducir torrents en 4K / UHD / >1080p requiere Nexus VIP (7 USDT/mes)."
+            );
+            return null;
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33 && !App.tv
             && a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 77);
@@ -1129,7 +1342,7 @@ final class AddonPlayHelper {
                         boolean dash = "dash".equalsIgnoreCase(vs.type) || vs.url.toLowerCase(Locale.ROOT).contains(".mpd");
                         list.addView(resultRowWithDownload(a, lbl, sub, "▶ VER", Home.GREEN, v -> {
                             srcDlg.dismiss();
-                            playSeanimeSource(a, ext, showTitle, ep, res.headers, vs, t, season);
+                            playSeanimeSource(a, ext, showTitle, ep, res.headers, vs, res.videoSources, t, season);
                         }, v -> {
                             srcDlg.dismiss();
                             downloadDirectStream(a, epName + (vs.quality.isEmpty() ? "" : " " + vs.quality), vs.url, dash, res.headers);
@@ -1144,19 +1357,62 @@ final class AddonPlayHelper {
     }
 
     static void playSeanimeSource(Activity a, SeanimeExtensions.Extension ext, String showTitle, SeanimeExtensions.OnlineEpisode ep,
-                                      Map<String, String> headers, SeanimeExtensions.VideoSource vs, Catalog.Title t, int season) {
+                                      Map<String, String> headers, SeanimeExtensions.VideoSource vs,
+                                      Catalog.Title t, int season) {
+        playSeanimeSource(a, ext, showTitle, ep, headers, vs, null, t, season);
+    }
+
+    static void playSeanimeSource(Activity a, SeanimeExtensions.Extension ext, String showTitle, SeanimeExtensions.OnlineEpisode ep,
+                                      Map<String, String> headers, SeanimeExtensions.VideoSource vs,
+                                      List<SeanimeExtensions.VideoSource> allSources, Catalog.Title t, int season) {
         List<String> subUrls = new ArrayList<>();
         for (SeanimeExtensions.SubTrack st : vs.subtitles) subUrls.add(st.url);
         String title = showTitle + " · Ep. " + ep.number;
         boolean dash = "dash".equalsIgnoreCase(vs.type) || vs.url.toLowerCase(Locale.ROOT).contains(".mpd");
+        List<PlaybackFailoverManager.SourceCandidate> cands = new ArrayList<>();
+        String hJson = headersToJson(headers);
+        PlaybackFailoverManager.SourceCandidate pCand = new PlaybackFailoverManager.SourceCandidate();
+        pCand.url = vs.url;
+        pCand.isDash = dash;
+        pCand.headersJson = hJson;
+        pCand.providerName = ext.name;
+        pCand.addonId = ext.id;
+        pCand.subs.addAll(subUrls);
+        cands.add(pCand);
+        if (allSources != null) {
+            for (SeanimeExtensions.VideoSource alt : allSources) {
+                if (alt == null || alt.url.isEmpty() || alt.url.equals(vs.url)) continue;
+                PlaybackFailoverManager.SourceCandidate ac = new PlaybackFailoverManager.SourceCandidate();
+                ac.url = alt.url;
+                ac.isDash = "dash".equalsIgnoreCase(alt.type) || alt.url.toLowerCase(Locale.ROOT).contains(".mpd");
+                ac.headersJson = hJson;
+                ac.providerName = ext.name + " · " + alt.label;
+                ac.addonId = ext.id;
+                for (SeanimeExtensions.SubTrack st : alt.subtitles) ac.subs.add(st.url);
+                cands.add(ac);
+            }
+        }
+        PlaybackFailoverManager.FailoverSession fs = PlaybackFailoverManager.registerSession(
+            showTitle,
+            t != null ? t.id : "",
+            t != null ? t.tmdb : "",
+            true,
+            Math.max(1, season),
+            ep.number,
+            t != null && t.anime,
+            t != null && t.dorama,
+            "",
+            cands
+        );
         Intent in = PlayerActivity.open(a, vs.url, dash, headers, subUrls, title)
             .putExtra("pageTitle", showTitle)
             .putExtra("site", ext.name)
             .putExtra("season", Math.max(1, season))
             .putExtra("episode", ep.number)
-            .putExtra("series", true);
+            .putExtra("series", true)
+            .putExtra("failoverId", fs.id);
         if (t != null) {
-            in.putExtra("imdb", t.id).putExtra("image", t.poster).putExtra("tmdb", t.tmdb).putExtra("anime", t.anime);
+            in.putExtra("imdb", t.id).putExtra("image", t.poster).putExtra("tmdb", t.tmdb).putExtra("anime", t.anime).putExtra("dorama", t.dorama);
         }
         a.startActivity(in);
     }
@@ -1415,10 +1671,12 @@ final class AddonPlayHelper {
         bar.addView(runBtn);
         box.addView(bar);
 
+        final TextView latestBtn;
         if (SeanimeExtensions.TYPE_TORRENT.equals(ext.type)) {
-            TextView latestBtn = pillBtn(a, "Ver últimos Torrents (getLatest)", Home.CARD_HI, null);
+            latestBtn = pillBtn(a, "Ver últimos Torrents (getLatest)", Home.CARD_HI, null);
             box.addView(latestBtn);
-            latestBtn.setTag("latest");
+        } else {
+            latestBtn = null;
         }
 
         ProgressBar spin = new ProgressBar(a);
@@ -1431,6 +1689,7 @@ final class AddonPlayHelper {
         sc.addView(results);
         box.addView(sc, new LinearLayout.LayoutParams(-1, Home.dp(a, 380)));
 
+        if (a.isFinishing() || a.isDestroyed()) return;
         AlertDialog dlg = new AlertDialog.Builder(a)
             .setTitle(ext.name + " · " + ext.typeLabel())
             .setView(box)
@@ -1452,6 +1711,7 @@ final class AddonPlayHelper {
                         case SeanimeExtensions.TYPE_ONLINESTREAM: {
                             List<SeanimeExtensions.OnlineResult> hits = SeanimeExtensions.searchOnline(ext, q, false, 0);
                             a.runOnUiThread(() -> {
+                                if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                                 spin.setVisibility(View.GONE);
                                 if (hits.isEmpty()) { results.addView(sectionHeader(a, "Sin resultados")); return; }
                                 for (SeanimeExtensions.OnlineResult r : hits) {
@@ -1468,6 +1728,7 @@ final class AddonPlayHelper {
                                 ? SeanimeExtensions.getLatestTorrents(ext)
                                 : SeanimeExtensions.searchTorrents(ext, q, -1, "");
                             a.runOnUiThread(() -> {
+                                if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                                 spin.setVisibility(View.GONE);
                                 if (hits.isEmpty()) { results.addView(sectionHeader(a, "Sin torrents")); return; }
                                 for (SeanimeExtensions.TorrentResult tr : hits) {
@@ -1476,7 +1737,9 @@ final class AddonPlayHelper {
                                         Toast.makeText(a, "Resolviendo magnet…", Toast.LENGTH_SHORT).show();
                                         App.io.execute(() -> {
                                             String mag = SeanimeExtensions.resolveTorrentMagnet(ext, tr);
-                                            a.runOnUiThread(() -> showMagnetActions(a, tr.name, mag, tr.infoHash));
+                                            a.runOnUiThread(() -> {
+                                                if (!a.isFinishing() && !a.isDestroyed()) showMagnetActions(a, tr.name, mag, tr.infoHash);
+                                            });
                                         });
                                     }));
                                 }
@@ -1486,6 +1749,7 @@ final class AddonPlayHelper {
                         case SeanimeExtensions.TYPE_MANGA: {
                             List<SeanimeExtensions.MangaResult> hits = SeanimeExtensions.searchManga(ext, q);
                             a.runOnUiThread(() -> {
+                                if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                                 spin.setVisibility(View.GONE);
                                 if (hits.isEmpty()) { results.addView(sectionHeader(a, "Sin resultados de manga")); return; }
                                 for (SeanimeExtensions.MangaResult m : hits) {
@@ -1501,6 +1765,7 @@ final class AddonPlayHelper {
                             boolean isMangaExt = ext.id.toLowerCase(Locale.ROOT).contains("manga");
                             List<Catalog.Title> hits = SeanimeExtensions.listCustomSource(ext, isMangaExt, q, 1);
                             a.runOnUiThread(() -> {
+                                if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                                 spin.setVisibility(View.GONE);
                                 if (hits.isEmpty()) { results.addView(sectionHeader(a, "Sin resultados")); return; }
                                 for (Catalog.Title t : hits) {
@@ -1521,6 +1786,7 @@ final class AddonPlayHelper {
                     }
                 } catch (Exception e) {
                     a.runOnUiThread(() -> {
+                        if (a.isFinishing() || a.isDestroyed() || !dlg.isShowing()) return;
                         spin.setVisibility(View.GONE);
                         results.addView(sectionHeader(a, "Error: " + e.getMessage()));
                     });
@@ -1529,8 +1795,7 @@ final class AddonPlayHelper {
         };
 
         runBtn.setOnClickListener(v -> execute.accept(false));
-        View lat = box.findViewWithTag("latest");
-        if (lat != null) lat.setOnClickListener(v -> execute.accept(true));
+        if (latestBtn != null) latestBtn.setOnClickListener(v -> execute.accept(true));
         if (SeanimeExtensions.TYPE_CUSTOM.equals(ext.type)) execute.accept(false);
     }
 
@@ -1655,6 +1920,7 @@ final class AddonPlayHelper {
             Toast.makeText(a, now ? R.string.home_added_fav_manga : R.string.home_removed_fav_manga, Toast.LENGTH_SHORT).show();
         });
 
+        if (a.isFinishing() || a.isDestroyed()) return;
         AlertDialog dlg = new AlertDialog.Builder(a)
             .setTitle(manga.title)
             .setView(root)
@@ -1662,7 +1928,12 @@ final class AddonPlayHelper {
             .create();
         dlg.setOnDismissListener(d -> MangaManager.removeDlListener(dlListener));
         MangaManager.addDlListener(dlListener);
-        dlg.show();
+        try {
+            dlg.show();
+        } catch (Throwable err) {
+            MangaManager.removeDlListener(dlListener);
+            return;
+        }
 
         final Runnable[] retryAction = new Runnable[1];
         renderRows[0] = () -> {
@@ -2050,11 +2321,15 @@ final class AddonPlayHelper {
             Toast.makeText(a, "Solo se pueden descargar enlaces HTTP/HTTPS directos", Toast.LENGTH_SHORT).show();
             return;
         }
-        String headersJson = headers == null || headers.isEmpty() ? "{}" : new JSONObject(headers).toString();
+        String headersJson = headersToJson(headers);
         Toast.makeText(a, App.t(R.string.dl_checking), Toast.LENGTH_SHORT).show();
         App.io.execute(() -> {
             Downloads.Plan plan = Downloads.plan(url, headersJson, dash);
-            a.runOnUiThread(() -> showAddonDownloadConfirm(a, title, url, headersJson, dash, plan, null));
+            a.runOnUiThread(() -> {
+                if (!a.isFinishing() && !a.isDestroyed()) {
+                    showAddonDownloadConfirm(a, title, url, headersJson, dash, plan, null);
+                }
+            });
         });
     }
 
@@ -2071,19 +2346,34 @@ final class AddonPlayHelper {
             Toast.makeText(a, App.t(R.string.dl_added, it.name + "." + it.ext), Toast.LENGTH_SHORT).show();
         };
         if (plan.qualities.size() > 1) {
+            boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(a);
             Downloads.Plan.QualityOption curQ = plan.qualities.get(Math.max(0, Math.min(plan.selectedQuality, plan.qualities.size() - 1)));
+            long qBytes = curQ.sizeBytes > 0L ? curQ.sizeBytes : plan.total;
+            String qSizeNote = qBytes > 0L ? "  (" + Downloads.formatSize(qBytes) + ")" : "";
             Runnable[] edits = {
                 () -> Subs.pickName(a, name, n -> showAddonDownloadConfirm(a, baseTitle, url, headersJson, dash, plan, n)),
                 () -> {
                     String[] qLabels = new String[plan.qualities.size()];
-                    for (int i = 0; i < plan.qualities.size(); i++) qLabels[i] = plan.qualities.get(i).label;
+                    for (int i = 0; i < plan.qualities.size(); i++) {
+                        Downloads.Plan.QualityOption qo = plan.qualities.get(i);
+                        boolean qVip = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, qo.height, qo.label);
+                        qLabels[i] = qo.label + (qVip ? "  👑 4K VIP" : "");
+                    }
                     new AlertDialog.Builder(a)
                         .setTitle(App.t(R.string.dl_quality))
                         .setItems(qLabels, (d, i) -> {
-                            plan.selectedQuality = i;
                             Downloads.Plan.QualityOption chosen = plan.qualities.get(i);
+                            if (NexusVipEntitlements.isQualityRequiresVip(a, chosen.height, chosen.label)) {
+                                NexusVipEntitlements.showVipUpgradeDialog(
+                                    a,
+                                    "Descargar en calidad " + chosen.label + " requiere Nexus VIP (7 USDT/mes). En plan Free puedes elegir hasta HD 1080p."
+                                );
+                                return;
+                            }
+                            plan.selectedQuality = i;
                             if (chosen.height > 0) plan.height = chosen.height;
                             if (!chosen.ext.isEmpty()) plan.ext = chosen.ext;
+                            if (chosen.sizeBytes > 0L) plan.total = chosen.sizeBytes;
                             showAddonDownloadConfirm(a, baseTitle, url, headersJson, dash, plan, custom);
                         })
                         .setNegativeButton(android.R.string.cancel, (d, w) -> showAddonDownloadConfirm(a, baseTitle, url, headersJson, dash, plan, custom))
@@ -2094,17 +2384,25 @@ final class AddonPlayHelper {
             };
             Subs.ask(a, App.t(R.string.dl_confirm_title),
                 new int[]{R.drawable.ic_movie, R.drawable.ic_p_quality, R.drawable.ic_folder},
-                new String[]{name + "." + plan.ext, App.t(R.string.dl_quality) + ": " + curQ.label, Downloads.folderPath()},
+                new String[]{name + "." + plan.ext + qSizeNote, App.t(R.string.dl_quality) + ": " + curQ.label, Downloads.folderPath()},
                 R.drawable.ic_download, App.t(R.string.player_download), startQueue,
                 edits, new String[]{App.t(R.string.dl_name_change), App.t(R.string.dl_quality_change), App.t(R.string.dl_folder_change)});
             return;
         }
+        if (NexusVipEntitlements.isQualityRequiresVip(a, plan.height, baseTitle)) {
+            NexusVipEntitlements.showVipUpgradeDialog(
+                a,
+                "La descarga en calidad superior a HD 1080p requiere Nexus VIP (7 USDT/mes)."
+            );
+            return;
+        }
+        String singleSz = plan.total > 0L ? "  (" + Downloads.formatSize(plan.total) + ")" : "";
         Runnable[] edits = {
             () -> Subs.pickName(a, name, n -> showAddonDownloadConfirm(a, baseTitle, url, headersJson, dash, plan, n)),
             () -> Subs.pickFolder(a, () -> showAddonDownloadConfirm(a, baseTitle, url, headersJson, dash, plan, custom))
         };
         Subs.ask(a, App.t(R.string.dl_confirm_title), new int[]{R.drawable.ic_movie, R.drawable.ic_folder},
-            new String[]{name + "." + plan.ext, Downloads.folderPath()},
+            new String[]{name + "." + plan.ext + singleSz, Downloads.folderPath()},
             R.drawable.ic_download, App.t(R.string.player_download), startQueue,
             edits, new String[]{App.t(R.string.dl_name_change), App.t(R.string.dl_folder_change)});
     }
@@ -2135,7 +2433,8 @@ final class AddonPlayHelper {
 
     private static String cleanQueryTitle(String raw) {
         if (raw == null) return "";
-        return raw.replaceAll("[:/\\|]+", " ").replaceAll("\\s+", " ").trim();
+        String clean = CLEAN_SEP_PAT.matcher(raw).replaceAll(" ");
+        return MULTI_SPACE_PAT.matcher(clean).replaceAll(" ").trim();
     }
 
     private static int episodeMatchScore(String name, int season, int episode) {
@@ -2182,9 +2481,14 @@ final class AddonPlayHelper {
             }
         }
         List<TitleTorrent> out = new ArrayList<>(dedup.values());
+        final String userLang = NexusVipEntitlements.detectedUserLanguageCode();
         out.sort((a, b) -> {
             int epCmp = Integer.compare(b.epScore, a.epScore);
             if (epCmp != 0) return epCmp;
+            int langA = NexusVipEntitlements.languageMatchScore(a.title + " " + a.source, userLang);
+            int langB = NexusVipEntitlements.languageMatchScore(b.title + " " + b.source, userLang);
+            int langCmp = Integer.compare(langB, langA);
+            if (langCmp != 0) return langCmp;
             int tierA = isAnimeSource(a.source) ? (preferAnimeSources ? 0 : 1) : (preferAnimeSources ? 1 : 0);
             int tierB = isAnimeSource(b.source) ? (preferAnimeSources ? 0 : 1) : (preferAnimeSources ? 1 : 0);
             int tierCmp = Integer.compare(tierA, tierB);
@@ -2222,7 +2526,7 @@ final class AddonPlayHelper {
             if (!diskTorrents.isEmpty()) {
                 if (onPartial != null) onPartial.accept(diskTorrents);
                 if (System.currentTimeMillis() - diskTs < CACHE_TTL) {
-                    TORRENT_CACHE.put(cacheKey, new CachedTorrents(diskTs, diskTorrents));
+                    putTorrentCache(cacheKey, new CachedTorrents(diskTs, diskTorrents));
                     return diskTorrents;
                 }
             }
@@ -2416,7 +2720,7 @@ final class AddonPlayHelper {
         finished.set(true);
         List<TitleTorrent> out = mergeAndSortTorrents(combined, isAnime || isDorama);
         if (!out.isEmpty()) {
-            TORRENT_CACHE.put(cacheKey, new CachedTorrents(System.currentTimeMillis(), out));
+            putTorrentCache(cacheKey, new CachedTorrents(System.currentTimeMillis(), out));
             OfflineCache.saveTorrents(cacheKey, out);
             if (!isSeriesEp) OfflineCache.saveTorrents("q:" + baseTitle.toLowerCase(Locale.ROOT), out);
         } else if (!diskTorrents.isEmpty()) {
@@ -2804,13 +3108,13 @@ final class AddonPlayHelper {
 
     private static String parseSize(String raw) {
         if (raw == null) return "";
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(GB|GiB|MB|MiB)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
+        java.util.regex.Matcher m = SIZE_PAT.matcher(raw);
         return m.find() ? m.group(1).replace(',', '.') + " " + m.group(2).toUpperCase(Locale.ROOT).replace("GIB", "GB").replace("MIB", "MB") : "";
     }
 
     private static int parseSeeders(String raw) {
         if (raw == null) return 0;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:👤|seeds?:?|seeders?:?)\\s*(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
+        java.util.regex.Matcher m = SEEDERS_PAT.matcher(raw);
         if (m.find()) try { return Integer.parseInt(m.group(1)); } catch (Exception ignored) { }
         return 0;
     }

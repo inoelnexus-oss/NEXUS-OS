@@ -18,26 +18,27 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Multi-engine resilient translator for NEXUS OS V1.0:
+ * Multi-engine resilient translator for NEXUS OS:
  * - Target language matches the device/app default locale automatically (es, en, pt, fr, etc.)
  * - Supports On-Device ML Kit Language Pack Downloads directly onto the phone (zero request limits!)
  * - Also supports Hybrid & Web fallbacks (GTX, Clients5, Lingva, MyMemory) + optional GPU Server URL
@@ -54,17 +55,22 @@ final class TextTranslator {
     };
 
     private static final int MAX_MEM_CACHE = 4000;
-    private static final ConcurrentHashMap<String, String> MEM = new ConcurrentHashMap<>();
-    private static final Set<String> WARMING_MODELS = Collections.synchronizedSet(new HashSet<>());
+    private static final Map<String, String> MEM = Collections.synchronizedMap(
+        new LinkedHashMap<String, String>(256, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > MAX_MEM_CACHE;
+            }
+        }
+    );
     private static final Map<String, Translator> CLIENTS = new LinkedHashMap<String, Translator>(8, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Translator> eldest) {
-            if (size() > 6) {
-                try { eldest.getValue().close(); } catch (Throwable ignored) { }
-                return true;
-            }
-            return false;
+            return size() > 6;
         }
     };
+
+    private static final long MLKIT_PACK_CACHE_TTL_MS = 60_000L;
+    private static volatile Set<String> cachedMlKitPacks = null;
+    private static volatile long cachedMlKitPacksAt = 0L;
 
     private static volatile long gtxCooldownUntil = 0L;
     private static volatile long clients5CooldownUntil = 0L;
@@ -83,6 +89,13 @@ final class TextTranslator {
         lingvaCooldownUntil = 0L;
         MEM.clear();
         loadedCacheLang = "";
+        cachedMlKitPacks = null;
+        cachedMlKitPacksAt = 0L;
+    }
+
+    static void invalidateMlKitPackCache() {
+        cachedMlKitPacks = null;
+        cachedMlKitPacksAt = 0L;
     }
 
     static String mangaEngineMode() {
@@ -97,13 +110,13 @@ final class TextTranslator {
     }
 
     static String mangaServerUrl() {
-        return App.prefs.getString("manga_gpu_server_url", "").trim();
+        return App.prefs != null ? App.prefs.getString("manga_gpu_server_url", "").trim() : "";
     }
 
     static void setMangaServerUrl(String url) {
         String clean = url == null ? "" : url.trim();
         while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
-        App.prefs.edit().putString("manga_gpu_server_url", clean).apply();
+        if (App.prefs != null) App.prefs.edit().putString("manga_gpu_server_url", clean).apply();
     }
 
     static String engineModeLabel(String mode) {
@@ -153,15 +166,21 @@ final class TextTranslator {
     }
 
     static Set<String> listDownloadedMlKitPacks() {
+        Set<String> cached = cachedMlKitPacks;
+        if (cached != null && (System.currentTimeMillis() - cachedMlKitPacksAt) < MLKIT_PACK_CACHE_TTL_MS) {
+            return new LinkedHashSet<>(cached);
+        }
         Set<String> out = new LinkedHashSet<>();
         try {
             RemoteModelManager mgr = RemoteModelManager.getInstance();
-            Set<TranslateRemoteModel> models = Tasks.await(mgr.getDownloadedModels(TranslateRemoteModel.class), 3, TimeUnit.SECONDS);
+            Set<TranslateRemoteModel> models = Tasks.await(mgr.getDownloadedModels(TranslateRemoteModel.class), 1500, TimeUnit.MILLISECONDS);
             if (models != null) {
                 for (TranslateRemoteModel m : models) {
                     if (m.getLanguage() != null) out.add(m.getLanguage());
                 }
             }
+            cachedMlKitPacks = Collections.unmodifiableSet(new LinkedHashSet<>(out));
+            cachedMlKitPacksAt = System.currentTimeMillis();
         } catch (Throwable t) {
             Log.w(TAG, "listDownloadedMlKitPacks failed: " + t.getMessage());
         }
@@ -172,12 +191,7 @@ final class TextTranslator {
         if (langTag == null || langTag.isEmpty() || "auto".equalsIgnoreCase(langTag)) return false;
         String ml = TranslateLanguage.fromLanguageTag(langTag.toLowerCase(Locale.ROOT));
         if (ml == null) return false;
-        try {
-            RemoteModelManager mgr = RemoteModelManager.getInstance();
-            return Boolean.TRUE.equals(Tasks.await(mgr.isModelDownloaded(new TranslateRemoteModel.Builder(ml).build()), 800, TimeUnit.MILLISECONDS));
-        } catch (Throwable t) {
-            return false;
-        }
+        return listDownloadedMlKitPacks().contains(ml);
     }
 
     static void downloadMlKitPack(String langTag, Consumer<Boolean> onDone) {
@@ -194,6 +208,7 @@ final class TextTranslator {
                 DownloadConditions cond = new DownloadConditions.Builder().build();
                 Tasks.await(mgr.download(model, cond), 120, TimeUnit.SECONDS);
                 ok = true;
+                invalidateMlKitPackCache();
             } catch (Throwable t) {
                 Log.w(TAG, "downloadMlKitPack failed for " + ml + ": " + t.getMessage());
             }
@@ -225,6 +240,7 @@ final class TextTranslator {
                     allOk = false;
                 }
             }
+            invalidateMlKitPackCache();
             if (onDone != null) onDone.accept(allOk);
         });
     }
@@ -239,6 +255,7 @@ final class TextTranslator {
             try {
                 RemoteModelManager mgr = RemoteModelManager.getInstance();
                 Tasks.await(mgr.deleteDownloadedModel(new TranslateRemoteModel.Builder(ml).build()), 15, TimeUnit.SECONDS);
+                invalidateMlKitPackCache();
             } catch (Throwable t) {
                 Log.w(TAG, "deleteMlKitPack failed: " + t.getMessage());
             }
@@ -290,25 +307,36 @@ final class TextTranslator {
         }
         if (cyr > 1) return TranslateLanguage.RUSSIAN;
         if (arab > 1) return TranslateLanguage.ARABIC;
-        if (lat > 0 && "en".equals(deviceTargetLang())) {
+        if (lat > 0) {
             String low = " " + text.toLowerCase(Locale.ROOT) + " ";
-            if (low.contains("ñ") || low.contains("¿") || low.contains("¡") || low.contains(" que ") || low.contains(" los ") || low.contains(" pero ")) {
+            if (low.contains("ã") || low.contains("õ") || low.contains(" não ") || low.contains(" você ") || low.contains(" também ")) {
+                return TranslateLanguage.PORTUGUESE;
+            }
+            if (low.contains("ñ") || low.contains("¿") || low.contains("¡") || low.contains(" que ") || low.contains(" los ") || low.contains(" pero ") || low.contains(" está ")) {
                 return TranslateLanguage.SPANISH;
+            }
+            if (low.contains("ê") || low.contains("è") || low.contains(" dans ") || low.contains(" avec ") || low.contains(" pour ") || low.contains(" pas ") || (low.contains("ç") && low.contains("é"))) {
+                return TranslateLanguage.FRENCH;
             }
         }
         return TranslateLanguage.ENGLISH;
+    }
+
+    private static boolean isCjkChar(char ch) {
+        return (ch >= 0x3040 && ch <= 0x30FF)
+            || (ch >= 0x4E00 && ch <= 0x9FFF)
+            || (ch >= 0xAC00 && ch <= 0xD7AF);
     }
 
     static boolean hasMeaningfulText(String s) {
         if (s == null) return false;
         String t = s.trim();
         if (t.isEmpty()) return false;
-        int letters = 0;
+        if (t.length() < 2 && !isCjkChar(t.charAt(0))) return false;
         for (int i = 0; i < t.length(); i++) {
-            char c = t.charAt(i);
-            if (Character.isLetter(c)) letters++;
+            if (Character.isLetter(t.charAt(i))) return true;
         }
-        return letters >= 1 && !t.matches("^[\\d\\s.,:/!?\\-+*_=()\\[\\]~'\"]+$");
+        return false;
     }
 
     static String peekCache(String text, String srcOverride, String targetLang) {
@@ -325,8 +353,9 @@ final class TextTranslator {
 
     /**
      * Manga-dedicated batch translation:
-     * - In MODE_MLKIT (default): strictly translates on-device using downloaded ML Kit language packs
+     * - In MODE_MLKIT: strictly translates on-device using downloaded ML Kit language packs
      *   with zero HTTP request/rate limits! Any missing pack is reported in missingPacksOut.
+     * - In MODE_SERVER: queries configured GPU server URL first, falling back to on-device ML Kit / Hybrid.
      * - In MODE_HYBRID: uses downloaded ML Kit packs first, falling back to GTX/Clients5/Lingva/MyMemory.
      */
     static List<String> translateForMangaBatch(List<String> lines, String srcOverride, String targetLang,
@@ -335,6 +364,13 @@ final class TextTranslator {
         if (lines.isEmpty()) return out;
         if (targetLang == null || targetLang.isEmpty()) targetLang = deviceTargetLang();
         ensureCacheLoaded(targetLang);
+
+        if (MODE_SERVER.equals(engineMode) && !mangaServerUrl().isEmpty()) {
+            List<String> srv = tryGpuServerBatch(lines, srcOverride, targetLang);
+            if (srv != null && srv.size() == lines.size()) {
+                return srv;
+            }
+        }
 
         boolean strictMlKit = MODE_MLKIT.equals(engineMode) || MODE_SERVER.equals(engineMode);
         Set<String> installed = listDownloadedMlKitPacks();
@@ -423,11 +459,23 @@ final class TextTranslator {
         String hit = MEM.get(ck);
         if (hit != null) return hit;
 
+        if (MODE_SERVER.equals(mangaEngineMode()) && !mangaServerUrl().isEmpty()) {
+            List<String> srv = tryGpuServerBatch(Collections.singletonList(clean), srcOverride, targetLang);
+            if (srv != null && !srv.isEmpty() && isValidResult(srv.get(0), clean)) {
+                String tr = srv.get(0).trim();
+                putCache(ck, tr, targetLang);
+                return tr;
+            }
+        }
+
         // Try local ML Kit first if packs are already downloaded on device (0ms offline!)
         String mlLocal = tryMlKitIfReady(clean, src, targetLang);
         if (isValidResult(mlLocal, clean) && !mlLocal.trim().equalsIgnoreCase(clean)) {
             putCache(ck, mlLocal.trim(), targetLang);
             return mlLocal.trim();
+        }
+        if (MODE_MLKIT.equals(mangaEngineMode())) {
+            return clean;
         }
 
         String slParam = autoSrc ? "auto" : src;
@@ -458,12 +506,6 @@ final class TextTranslator {
         if (isValidResult(mm, clean)) {
             putCache(ck, mm.trim(), targetLang);
             return mm.trim();
-        }
-
-        // 5) On-device ML Kit fallback
-        if (isValidResult(mlLocal, clean)) {
-            putCache(ck, mlLocal.trim(), targetLang);
-            return mlLocal.trim();
         }
 
         if (gtx != null || c5 != null || lv != null) {
@@ -516,68 +558,129 @@ final class TextTranslator {
         }
 
         if (!missingTexts.isEmpty()) {
-            boolean batchOk = false;
-            if (missingTexts.size() > 1) {
-                int off = 0;
-                batchOk = true;
-                while (off < missingTexts.size()) {
-                    List<String> chunk = new ArrayList<>();
-                    int chars = 0;
-                    int end = off;
-                    while (end < missingTexts.size() && chunk.size() < 10 && chars + missingTexts.get(end).length() < 1300) {
-                        chunk.add(missingTexts.get(end));
-                        chars += missingTexts.get(end).length() + 12;
-                        end++;
-                    }
-                    if (chunk.isEmpty()) {
-                        chunk.add(missingTexts.get(off));
-                        end = off + 1;
-                    }
+            int off = 0;
+            while (off < missingTexts.size()) {
+                List<String> chunk = new ArrayList<>();
+                int chars = 0;
+                int end = off;
+                while (end < missingTexts.size() && chunk.size() < 10 && chars + missingTexts.get(end).length() < 1300) {
+                    chunk.add(missingTexts.get(end));
+                    chars += missingTexts.get(end).length() + 12;
+                    end++;
+                }
+                if (chunk.isEmpty()) {
+                    chunk.add(missingTexts.get(off));
+                    end = off + 1;
+                }
 
-                    boolean chunkDone = false;
-                    if (chunk.size() > 1 && System.currentTimeMillis() > gtxCooldownUntil) {
-                        String joined = TextUtils.join("\n|||\n", chunk);
-                        String sl = autoSrc ? "auto" : detectSourceLang(joined, srcOverride);
-                        String gtx = tryGtx(joined, sl, targetLang);
-                        if (gtx == null) gtx = tryClients5(joined, sl, targetLang);
-                        if (gtx != null && !gtx.isEmpty()) {
-                            String[] parts = gtx.split("\\s*\\|\\|\\|\\s*", -1);
-                            if (parts.length == chunk.size()) {
-                                chunkDone = true;
-                                for (int j = 0; j < parts.length; j++) {
-                                    String tr = parts[j].trim();
-                                    String orig = chunk.get(j);
-                                    if (!tr.isEmpty()) {
-                                        int idx = missingIdx.get(off + j);
-                                        resultArr[idx] = tr;
-                                        putCache(cacheKey(autoSrc ? "auto" : detectSourceLang(orig, srcOverride), targetLang, orig), tr, targetLang);
-                                    }
+                boolean chunkDone = tryBatchChunk(chunk, missingIdx, off, autoSrc, srcOverride, targetLang, resultArr);
+                if (!chunkDone) {
+                    // Recover only this failed chunk via sub-chunks of 3, then single-line only if a sub-chunk fails
+                    for (int sub = 0; sub < chunk.size(); sub += 3) {
+                        int subEnd = Math.min(chunk.size(), sub + 3);
+                        List<String> subList = chunk.subList(sub, subEnd);
+                        boolean subOk = subList.size() > 1
+                            && tryBatchChunk(subList, missingIdx, off + sub, autoSrc, srcOverride, targetLang, resultArr);
+                        if (!subOk) {
+                            for (int k = sub; k < subEnd; k++) {
+                                String orig = chunk.get(k);
+                                boolean[] singleFail = {false};
+                                resultArr[missingIdx.get(off + k)] = translate(orig, srcOverride, targetLang, singleFail);
+                                if (singleFail[0] && netFailedOut != null && netFailedOut.length > 0) {
+                                    netFailedOut[0] = true;
                                 }
                             }
                         }
                     }
-                    if (!chunkDone) {
-                        batchOk = false;
-                        break;
-                    }
-                    off = end;
                 }
-            }
-
-            if (!batchOk) {
-                for (int j = 0; j < missingTexts.size(); j++) {
-                    String orig = missingTexts.get(j);
-                    boolean[] singleFail = {false};
-                    resultArr[missingIdx.get(j)] = translate(orig, srcOverride, targetLang, singleFail);
-                    if (singleFail[0] && netFailedOut != null && netFailedOut.length > 0) {
-                        netFailedOut[0] = true;
-                    }
-                }
+                off = end;
             }
         }
 
         for (String s : resultArr) out.add(s == null ? "" : s);
         return out;
+    }
+
+    private static boolean tryBatchChunk(List<String> chunk, List<Integer> missingIdx, int baseOffset,
+                                         boolean autoSrc, String srcOverride, String targetLang, String[] resultArr) {
+        if (chunk.size() <= 1 || System.currentTimeMillis() <= gtxCooldownUntil) return false;
+        String joined = TextUtils.join("\n|||\n", chunk);
+        String sl = autoSrc ? "auto" : detectSourceLang(joined, srcOverride);
+        String gtx = tryGtx(joined, sl, targetLang);
+        if (gtx == null) gtx = tryClients5(joined, sl, targetLang);
+        if (gtx == null || gtx.isEmpty()) return false;
+        String[] parts = gtx.split("\\s*\\|\\|\\|\\s*", -1);
+        if (parts.length != chunk.size()) return false;
+        for (int j = 0; j < parts.length; j++) {
+            String tr = parts[j].trim();
+            String orig = chunk.get(j);
+            if (!tr.isEmpty()) {
+                int idx = missingIdx.get(baseOffset + j);
+                resultArr[idx] = tr;
+                putCache(cacheKey(autoSrc ? "auto" : detectSourceLang(orig, srcOverride), targetLang, orig), tr, targetLang);
+            }
+        }
+        return true;
+    }
+
+    private static List<String> tryGpuServerBatch(List<String> lines, String srcOverride, String targetLang) {
+        String base = mangaServerUrl();
+        if (base.isEmpty()) return null;
+        try {
+            JSONObject payload = new JSONObject();
+            JSONArray arr = new JSONArray();
+            for (String s : lines) arr.put(s == null ? "" : s);
+            payload.put("texts", arr);
+            payload.put("source", srcOverride == null || srcOverride.isEmpty() ? "auto" : srcOverride);
+            payload.put("target", targetLang);
+            String endpoint = base.endsWith("/translate") ? base : (base + "/translate");
+            String body = postJsonWithDirectThenWarp(endpoint, payload.toString());
+            if (body == null || body.isEmpty()) return null;
+            List<String> out = new ArrayList<>(lines.size());
+            String t = body.trim();
+            if (t.startsWith("{")) {
+                JSONArray trArr = new JSONObject(t).optJSONArray("translations");
+                if (trArr != null && trArr.length() == lines.size()) {
+                    for (int i = 0; i < trArr.length(); i++) out.add(trArr.optString(i, lines.get(i)));
+                    return out;
+                }
+            } else if (t.startsWith("[")) {
+                JSONArray trArr = new JSONArray(t);
+                if (trArr.length() == lines.size()) {
+                    for (int i = 0; i < trArr.length(); i++) out.add(trArr.optString(i, lines.get(i)));
+                    return out;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static String postJsonWithDirectThenWarp(String url, String jsonBody) {
+        boolean[] proxyModes = Warp.state == Warp.State.ON ? new boolean[]{false, true} : new boolean[]{false};
+        for (boolean useProxy : proxyModes) {
+            HttpURLConnection c = null;
+            try {
+                c = openTranslateConn(url, useProxy);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+                c.setFixedLengthStreamingMode(bodyBytes.length);
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(bodyBytes);
+                }
+                int code = c.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    try (java.io.InputStream in = c.getInputStream()) {
+                        return Sites.readAll(in);
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) { }
+            }
+        }
+        return null;
     }
 
     private static boolean isValidResult(String res, String orig) {
@@ -641,6 +744,9 @@ final class TextTranslator {
             String body;
             if (text.length() > 700) {
                 body = fetchWithDirectThenWarp(base, "q=" + URLEncoder.encode(text, "UTF-8"));
+                if (body == null && text.length() <= 1800) {
+                    body = fetchWithDirectThenWarp(base + "&q=" + URLEncoder.encode(text, "UTF-8"), null);
+                }
             } else {
                 body = fetchWithDirectThenWarp(base + "&q=" + URLEncoder.encode(text, "UTF-8"), null);
             }
@@ -679,11 +785,18 @@ final class TextTranslator {
             String trimmed = body.trim();
             if (trimmed.startsWith("[")) {
                 JSONArray arr = new JSONArray(trimmed);
-                if (arr.length() > 0) {
-                    Object first = arr.get(0);
-                    if (first instanceof String) return (String) first;
-                    if (first instanceof JSONArray) return ((JSONArray) first).optString(0);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < arr.length(); i++) {
+                    Object item = arr.get(i);
+                    if (item instanceof String) {
+                        sb.append((String) item);
+                    } else if (item instanceof JSONArray) {
+                        sb.append(((JSONArray) item).optString(0));
+                    } else if (item instanceof JSONObject) {
+                        sb.append(((JSONObject) item).optString("trans"));
+                    }
                 }
+                if (sb.length() > 0) return sb.toString();
             } else if (trimmed.startsWith("{")) {
                 JSONObject obj = new JSONObject(trimmed);
                 JSONArray sents = obj.optJSONArray("sentences");
@@ -703,18 +816,27 @@ final class TextTranslator {
     private static String tryLingva(String text, String src, String tgt) {
         if (System.currentTimeMillis() < lingvaCooldownUntil || text.length() > 900) return null;
         try {
-            String encQ = URLEncoder.encode(text.replace("/", " "), "UTF-8").replace("+", "%20");
-            for (String h : LINGVA_HOSTS) {
-                String url = h + "/api/v1/" + URLEncoder.encode(src, "UTF-8") + "/" + URLEncoder.encode(tgt, "UTF-8") + "/" + encQ;
-                String body = fetchWithDirectThenWarp(url, null);
-                if (body == null) continue;
-                if (body.startsWith("HTTP_BLOCKED_")) {
-                    lingvaCooldownUntil = System.currentTimeMillis() + 60_000L;
-                    return null;
+            String[] queries = text.contains("/")
+                ? new String[]{
+                    URLEncoder.encode(text, "UTF-8").replace("+", "%20"),
+                    URLEncoder.encode(text.replace("/", " "), "UTF-8").replace("+", "%20")
                 }
-                JSONObject obj = new JSONObject(body);
-                String tr = obj.optString("translation", "");
-                if (!tr.isEmpty()) return tr;
+                : new String[]{URLEncoder.encode(text, "UTF-8").replace("+", "%20")};
+            String encSrc = URLEncoder.encode(src, "UTF-8");
+            String encTgt = URLEncoder.encode(tgt, "UTF-8");
+            for (String encQ : queries) {
+                for (String h : LINGVA_HOSTS) {
+                    String url = h + "/api/v1/" + encSrc + "/" + encTgt + "/" + encQ;
+                    String body = fetchWithDirectThenWarp(url, null);
+                    if (body == null) continue;
+                    if (body.startsWith("HTTP_BLOCKED_")) {
+                        lingvaCooldownUntil = System.currentTimeMillis() + 60_000L;
+                        return null;
+                    }
+                    JSONObject obj = new JSONObject(body);
+                    String tr = obj.optString("translation", "");
+                    if (!tr.isEmpty()) return tr;
+                }
             }
         } catch (Exception ignored) { }
         return null;
@@ -759,10 +881,8 @@ final class TextTranslator {
             String sTag = TranslateLanguage.fromLanguageTag(src);
             String tTag = TranslateLanguage.fromLanguageTag(tgt);
             if (sTag == null || tTag == null) return null;
-            RemoteModelManager mgr = RemoteModelManager.getInstance();
-            boolean sOk = Boolean.TRUE.equals(Tasks.await(mgr.isModelDownloaded(new TranslateRemoteModel.Builder(sTag).build()), 400, TimeUnit.MILLISECONDS));
-            boolean tOk = Boolean.TRUE.equals(Tasks.await(mgr.isModelDownloaded(new TranslateRemoteModel.Builder(tTag).build()), 400, TimeUnit.MILLISECONDS));
-            if (!sOk || !tOk) return null;
+            Set<String> installed = listDownloadedMlKitPacks();
+            if (!installed.contains(sTag) || !installed.contains(tTag)) return null;
             Translator tr = clientFor(sTag, tTag);
             if (tr == null) return null;
             return Tasks.await(tr.translate(text), 6, TimeUnit.SECONDS);
@@ -805,12 +925,12 @@ final class TextTranslator {
     }
 
     private static synchronized void ensureCacheLoaded(String tgt) {
-        if (tgt.equals(loadedCacheLang)) return;
+        if (tgt.equals(loadedCacheLang) || App.app == null) return;
         loadedCacheLang = tgt;
         File f = cacheFile(tgt);
         if (!f.exists()) return;
-        try {
-            String raw = Sites.readAll(new FileInputStream(f));
+        try (FileInputStream fis = new FileInputStream(f)) {
+            String raw = Sites.readAll(fis);
             JSONObject obj = new JSONObject(raw);
             java.util.Iterator<String> keys = obj.keys();
             while (keys.hasNext()) {
@@ -822,7 +942,6 @@ final class TextTranslator {
     }
 
     private static void putCache(String ck, String val, String tgt) {
-        if (MEM.size() > MAX_MEM_CACHE) MEM.clear();
         MEM.put(ck, val);
         long now = System.currentTimeMillis();
         if (now - lastSaveMs > 4000L) {
@@ -833,19 +952,31 @@ final class TextTranslator {
     }
 
     private static synchronized void saveDiskCache(String tgt) {
+        if (App.app == null) return;
+        File target = cacheFile(tgt);
+        File tmp = new File(target.getPath() + ".tmp");
         try {
             JSONObject obj = new JSONObject();
             int count = 0;
             String prefix = tgt + "|";
-            for (Map.Entry<String, String> e : MEM.entrySet()) {
-                if (e.getKey().startsWith(prefix)) {
-                    obj.put(e.getKey(), e.getValue());
-                    if (++count >= 2500) break;
+            synchronized (MEM) {
+                for (Map.Entry<String, String> e : MEM.entrySet()) {
+                    if (e.getKey().startsWith(prefix)) {
+                        obj.put(e.getKey(), e.getValue());
+                        if (++count >= 2500) break;
+                    }
                 }
             }
-            try (FileOutputStream out = new FileOutputStream(cacheFile(tgt))) {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(obj.toString().getBytes(StandardCharsets.UTF_8));
             }
-        } catch (Exception ignored) { }
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception ignored) {
+            if (tmp.exists()) tmp.delete();
+        }
     }
 }

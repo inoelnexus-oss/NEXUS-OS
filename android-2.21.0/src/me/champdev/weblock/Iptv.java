@@ -7,6 +7,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,6 +47,9 @@ final class Iptv {
     static final java.util.regex.Pattern CAM = java.util.regex.Pattern.compile("(?i)mycamtv\\W*#?\\d+|\\bradio\\b|short film|\\d+ ?kbit");
     // Left out of every list, adult or not: the OLERO channels
     static final java.util.regex.Pattern OLERO = java.util.regex.Pattern.compile("(?i)\\bolero\\b");
+    private static final java.util.regex.Pattern NORM_ALNUM = java.util.regex.Pattern.compile("[^a-z0-9]");
+    private static final java.util.regex.Pattern QUALITY_SUFFIX = java.util.regex.Pattern.compile("(hd|fhd|sd)$");
+    private static final java.util.regex.Pattern GROUP_TITLE_PAT = java.util.regex.Pattern.compile("group-title=\"([^\"]*)\"");
     static final long REFRESH = 12L * 3600 * 1000;
     static final String ADULT_NAME = "Mature", MINE = "My playlists", STREAMS = "My streams";
 
@@ -104,17 +109,26 @@ final class Iptv {
                 }
             }
             Set<String> seen = new HashSet<>();
-            for (Channel c : adult) if (seen.add(c.name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "").replaceAll("(hd|fhd|sd)$", ""))) out.add(c);
+            for (Channel c : adult) {
+                String clean = QUALITY_SUFFIX.matcher(NORM_ALNUM.matcher(c.name.toLowerCase(Locale.ROOT)).replaceAll("")).replaceAll("");
+                if (seen.add(clean)) out.add(c);
+            }
             out.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
             cache = out;
         }
+        loadHealth();
         List<Channel> out = new ArrayList<>();
         boolean hide = hideDead();
         boolean kid = Profiles.isKidActive();
+        long now = System.currentTimeMillis();
         for (Channel c : cache) {
             if (!(adultOn() || !c.adult)) continue;
             if (kid && !Profiles.isChannelAllowedForCurrent(c)) continue;
-            if (!(hide && isDead(c.url))) out.add(c);
+            if (hide) {
+                Long hv = health.get(c.url);
+                if (hv != null && hv < 0 && now + hv < DEAD_TTL) continue;
+            }
+            out.add(c);
         }
         return out;
     }
@@ -126,7 +140,7 @@ final class Iptv {
         for (String line : m3u.split("\n")) {
             line = line.trim();
             if (line.startsWith("#EXTINF")) {
-                java.util.regex.Matcher m = java.util.regex.Pattern.compile("group-title=\"([^\"]*)\"").matcher(line);
+                java.util.regex.Matcher m = GROUP_TITLE_PAT.matcher(line);
                 group = m.find() ? m.group(1) : null;
             } else if (!line.isEmpty() && !line.startsWith("#") && group != null) {
                 for (String g : group.split(";")) if (!g.isEmpty() && !g.equals("Undefined")) out.computeIfAbsent(line, k -> new ArrayList<>(2)).add(g);
@@ -164,13 +178,33 @@ final class Iptv {
         }
     }
 
-    static void saveHealth() {
+    static synchronized void saveHealth() {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, Long> e : health.entrySet()) sb.append(e.getValue()).append(' ').append(e.getKey()).append('\n');
-        try (FileOutputStream out = new FileOutputStream(file("iptv-health.txt"))) { out.write(sb.toString().getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { }
+        writeTextAtomic(file("iptv-health.txt"), sb.toString());
         StringBuilder g = new StringBuilder();
         for (Map.Entry<String, Long> e : good.entrySet()) g.append(e.getValue()).append(' ').append(e.getKey()).append('\n');
-        try (FileOutputStream out = new FileOutputStream(file("iptv-good.txt"))) { out.write(g.toString().getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { }
+        writeTextAtomic(file("iptv-good.txt"), g.toString());
+    }
+
+    private static void writeTextAtomic(File dst, String content) {
+        File tmp = new File(dst.getPath() + ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            try {
+                Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                try {
+                    Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException fallback) {
+                    if (!tmp.renameTo(dst) && tmp.exists()) tmp.delete();
+                }
+            }
+        } catch (IOException ignored) {
+            if (tmp.exists()) tmp.delete();
+        }
     }
 
     /** It played: remember that for good, and clear any earlier failure. */
@@ -446,8 +480,9 @@ final class Iptv {
 
     static String read(String name) {
         File f = file(name);
-        try {
-            return f.exists() ? Sites.readAll(new FileInputStream(f)) : "";
+        if (!f.exists()) return "";
+        try (FileInputStream fis = new FileInputStream(f)) {
+            return Sites.readAll(fis);
         } catch (IOException e) {
             return "";
         }
@@ -741,7 +776,8 @@ final class Iptv {
         if (!c.ua.isEmpty()) hd.put("User-Agent", c.ua);
         if (!c.ref.isEmpty()) hd.put("Referer", c.ref);
         if (!c.url.startsWith(Stalker.SCHEME)) {
-            ctx.startActivity(PlayerActivity.open(ctx, c.url, false, hd, new ArrayList<>(), c.name).putExtra("mime", mime(c.url)));
+            ctx.startActivity(PlayerActivity.open(ctx, c.url, false, hd, new ArrayList<>(), c.name)
+                .putExtra("mime", mime(c.url)).putExtra("iptv", true));
             return;
         }
         // A Stalker channel: the portal makes a link for this play (it carries a token that runs out)
@@ -753,7 +789,8 @@ final class Iptv {
                 if (link == null) { android.widget.Toast.makeText(ctx, App.t(R.string.stalker_no_link), android.widget.Toast.LENGTH_LONG).show(); return; }
                 // MAG portals mostly send MPEG-TS from a .php address, which mime() would take for HLS
                 String type = link.toLowerCase(Locale.ROOT).contains("m3u8") ? "application/x-mpegURL" : mime(link).contains("dash") ? mime(link) : "";
-                ctx.startActivity(PlayerActivity.open(ctx, link, false, hd, new ArrayList<>(), c.name).putExtra("mime", type).putExtra("channel", c.url));
+                ctx.startActivity(PlayerActivity.open(ctx, link, false, hd, new ArrayList<>(), c.name)
+                    .putExtra("mime", type).putExtra("channel", c.url).putExtra("iptv", true));
             });
         });
     }

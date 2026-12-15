@@ -6,13 +6,18 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 object NexusPalette {
     val VoidBg = Color(0xFF060A14)
@@ -44,31 +49,6 @@ val JakartaBodyFont = FontFamily(
 val JetBrainsMonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium)
-)
-
-private val NexusDarkColorScheme = darkColorScheme(
-    primary = NexusPalette.CyberCyan,
-    onPrimary = Color(0xFF031525),
-    primaryContainer = Color(0xFF0E3A5C),
-    onPrimaryContainer = Color(0xFFCDEEFF),
-    secondary = NexusPalette.IndigoGlow,
-    onSecondary = Color(0xFF0E1030),
-    secondaryContainer = Color(0xFF262A5C),
-    onSecondaryContainer = Color(0xFFE0E7FF),
-    tertiary = NexusPalette.EmeraldOk,
-    onTertiary = Color(0xFF02261B),
-    background = NexusPalette.VoidBg,
-    onBackground = NexusPalette.TextPrimary,
-    surface = NexusPalette.SurfaceDark,
-    onSurface = NexusPalette.TextPrimary,
-    surfaceVariant = NexusPalette.CardDark,
-    onSurfaceVariant = NexusPalette.TextMuted,
-    surfaceContainerLow = NexusPalette.SurfaceDark,
-    surfaceContainer = NexusPalette.CardDark,
-    surfaceContainerHigh = NexusPalette.CardElevated,
-    outline = NexusPalette.OutlineSubtle,
-    error = NexusPalette.CoralRed,
-    onError = Color.White
 )
 
 val NexusTypography = Typography(
@@ -110,18 +90,61 @@ val NexusTypography = Typography(
     )
 )
 
-val NexusShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
-)
-
 @Composable
 fun NexusTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        NexusVipEntitlements.currentVisualConfig(context)
+    }
+    val visual by NexusVipEntitlements.visualConfigFlow.collectAsStateWithLifecycle()
+
+    val dynamicColors = remember(visual) {
+        val accent = Color(visual.accentArgb)
+        val secondary = Color(visual.secondaryGlowArgb)
+        val bg = Color(visual.bgArgb)
+        val surface = Color(visual.surfaceArgb)
+        val card = Color(visual.cardArgb)
+        val cardHi = Color(visual.cardHiArgb)
+        val outline = Color((visual.secondaryGlowArgb and 0x00FFFFFF) or ((visual.borderGlowAlpha.coerceIn(28, 200)) shl 24))
+        darkColorScheme(
+            primary = secondary,
+            onPrimary = Color(0xFF031525),
+            primaryContainer = accent.copy(alpha = 0.28f),
+            onPrimaryContainer = Color(0xFFE0F2FE),
+            secondary = accent,
+            onSecondary = Color(0xFF0E1030),
+            secondaryContainer = cardHi,
+            onSecondaryContainer = Color(0xFFE0E7FF),
+            tertiary = NexusPalette.EmeraldOk,
+            onTertiary = Color(0xFF02261B),
+            background = bg,
+            onBackground = Color(visual.textArgb),
+            surface = surface,
+            onSurface = Color(visual.textArgb),
+            surfaceVariant = card,
+            onSurfaceVariant = Color(visual.mutedArgb),
+            surfaceContainerLow = surface,
+            surfaceContainer = card,
+            surfaceContainerHigh = cardHi,
+            outline = outline,
+            error = NexusPalette.CoralRed,
+            onError = Color.White
+        )
+    }
+
+    val dynamicShapes = remember(visual.cornerRadiusDp) {
+        val r = visual.cornerRadiusDp.coerceIn(8, 26)
+        Shapes(
+            small = RoundedCornerShape((r - 5).coerceAtLeast(6).dp),
+            medium = RoundedCornerShape(r.dp),
+            large = RoundedCornerShape((r + 6).coerceAtMost(30).dp)
+        )
+    }
+
     MaterialTheme(
-        colorScheme = NexusDarkColorScheme,
+        colorScheme = dynamicColors,
         typography = NexusTypography,
-        shapes = NexusShapes,
+        shapes = dynamicShapes,
         content = content
     )
 }

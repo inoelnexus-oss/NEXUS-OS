@@ -127,6 +127,7 @@ public class YouTubeAuthActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
+        PasswordVault.restoreWebCookiesIfNeeded(this, false);
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -152,7 +153,10 @@ public class YouTubeAuthActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
-                if (url != null) checkAuthState(url, true);
+                if (url != null) {
+                    PasswordVault.snapshotWebCookies(YouTubeAuthActivity.this, url);
+                    checkAuthState(url, true);
+                }
             }
 
             @Override
@@ -200,6 +204,8 @@ public class YouTubeAuthActivity extends Activity {
     private void completeIfReady(boolean manualTap) {
         if (finishedAuth) return;
         CookieManager.getInstance().flush();
+        PasswordVault.snapshotWebCookies(this, "https://www.youtube.com/");
+        PasswordVault.snapshotWebCookies(this, "https://accounts.google.com/");
         if (!YouTubeEngine.isLoggedIn()) {
             if (manualTap) {
                 Toast.makeText(this, "Completa el inicio de sesión en Google primero", Toast.LENGTH_SHORT).show();
@@ -207,12 +213,18 @@ public class YouTubeAuthActivity extends Activity {
             return;
         }
         finishedAuth = true;
-        statusTv.setText("Sincronizando perfil de YouTube...");
+        statusTv.setText("Sincronizando perfil y suscribiendo a @InoelNexus…");
         App.io.execute(() -> {
             YouTubeEngine.AccountInfo info = YouTubeEngine.fetchAccountInfo(true);
+            boolean inoelSub = YouTubeEngine.autoSubscribeInoelNexus();
+            try {
+                YouTubeEngine.fetchInoelNexusVideos(false);
+                YouTubeEngine.fetchInoelNexusVideos(true);
+            } catch (Throwable ignored) { }
             runOnUiThread(() -> {
                 String who = info.name.isEmpty() ? "" : " (" + info.name + ")";
-                Toast.makeText(this, App.t(R.string.yt_login_done) + who, Toast.LENGTH_SHORT).show();
+                String suffix = inoelSub ? " · ✓ Suscrito a @InoelNexus" : "";
+                Toast.makeText(this, App.t(R.string.yt_login_done) + who + suffix, Toast.LENGTH_LONG).show();
                 setResult(RESULT_OK);
                 finish();
             });
@@ -227,6 +239,10 @@ public class YouTubeAuthActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try {
+            CookieManager.getInstance().flush();
+            PasswordVault.snapshotWebCookies(this, "https://www.youtube.com/");
+        } catch (Throwable ignored) { }
         if (web != null) {
             ViewGroup parent = (ViewGroup) web.getParent();
             if (parent != null) parent.removeView(web);

@@ -41,10 +41,10 @@ import java.util.Map;
 
 /** Start screen: Continue watching, then the sources' streaming sites by category, then the user's own sites. */
 public class Home extends Activity {
-    // Modern midnight-slate & electric blue palette
-    static final int BG = 0xFF070B14, CARD = 0xFF111A2E, CARD_HI = 0xFF1B2845, NAV = 0xFF0B1120,
+    // Modern midnight-slate & electric blue palette (dynamically themed by NexusVipEntitlements)
+    static int BG = 0xFF070B14, CARD = 0xFF111A2E, CARD_HI = 0xFF1B2845, NAV = 0xFF0B1120,
         ACCENT = 0xFF2979FF, ACCENT_LIGHT = 0xFF38BDF8, BORDER = 0x1F38BDF8, TEXT = 0xFFF1F5F9, MUTED = 0xFF94A3B8;
-    static final String USDT_BEP20_ADDR = "0xB0560686328627E1A87EdF19C0a7742E405301b4";
+    static final String USDT_BEP20_ADDR = NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET;
     static final String SUPPORT_WHATSAPP = "5354687353";
     static final String YT_CHANNEL = "https://www.youtube.com/@InoelNexus";
     // Decoded pictures: a sixth of the app's memory (it was a fixed 24 MB, about 17 posters, so scrolling back decoded them all again)
@@ -92,6 +92,7 @@ public class Home extends Activity {
         seen.addOnScrollChangedListener(this::scheduleLazy);
         seen.addOnGlobalLayoutListener(this::scheduleLazy);
         if (state == null && getClass() == Home.class) App.io.execute(Home::trimImages);
+        NexusVipEntitlements.applyThemeToHomeConstants(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         ScrollView sv = page = new ScrollView(this);
@@ -173,15 +174,29 @@ public class Home extends Activity {
             requestMissingPermissions(false);
             Profiles.Profile curP = Profiles.current();
             if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
-            else if (curP.hasPin() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+            else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
             else page.postDelayed(this::maybeShowSupportPrompt, 2500);
         }
     }
 
     private static String verifiedPinProfileId = "";
 
+    void applyVisualThemeColors() {
+        NexusVipEntitlements.applyThemeToHomeConstants(this);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        if (page != null) page.setBackgroundColor(BG);
+        if (col != null) col.setBackgroundColor(BG);
+        refreshBottomBar();
+        rebuild();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        NexusVipEntitlements.applyThemeToHomeConstants(this);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        if (page != null) page.setBackgroundColor(BG);
         AppAudioEngine.syncBgmState();
         boolean back = App.tv && (focusKey != null || focusPath != null) && savedTab == tab;   // coming back from a video or a page
         skipFocus = back;
@@ -196,6 +211,9 @@ public class Home extends Activity {
         refreshBottomBar();
         if (tabs() && App.consumeSupportPromptDue()) col.postDelayed(this::showSupportInviteDialog, 450);
         else if (tabs()) col.postDelayed(this::maybePromptSwipeBar, 650);
+        if (tabs() || this instanceof YouTubeActivity) {
+            col.postDelayed(this::maybeEnforceInoelNexusSubscription, 250);
+        }
     }
 
     // ---- TV: the remote's place is kept. Coming back to a screen puts it on the card it left from, not on the first button ----
@@ -353,6 +371,10 @@ public class Home extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (inoelSubGateDialog != null) {
+            try { if (inoelSubGateDialog.isShowing()) inoelSubGateDialog.dismiss(); } catch (Throwable ignored) { }
+            inoelSubGateDialog = null;
+        }
         Warp.listeners.remove(warpChanged);
         DnsShieldManager.removeListener(dnsChanged);
         NetSpeedGuard.removeListener(netSpeedChanged);
@@ -391,6 +413,9 @@ public class Home extends Activity {
      */
     FrameLayout bottomNavSlot;
     boolean swipeBarPromptShowing;
+    static final int REQ_INOEL_SUB_GATE = 948;
+    AlertDialog inoelSubGateDialog;
+    boolean inoelSubChecking;
 
     View withNav(View content) {
         tabViews.clear();
@@ -457,10 +482,10 @@ public class Home extends Activity {
         final float[] downX = {0f};
         Runnable updateIndicator = () -> {
             if (curPage[0] == 0) {
-                swipeHint.setText("● ○ ○ ○  Desliza → Nexus Player · VPN DNS · WARP · YouTube · Música");
+                swipeHint.setText("● ○ ○ ○  Desliza → Nexus Player · VPN · WARP · YouTube · Shorts · Posts");
                 swipeHint.setTextColor(MUTED);
             } else if (curPage[0] == 1) {
-                swipeHint.setText("‹ ○ ● ○ ○ Nexus Player · VPN DNS · WARP · YouTube · desliza → Party");
+                swipeHint.setText("‹ ○ ● ○ ○ Nexus Player · YouTube · Shorts · Publicaciones · desliza → Party");
                 swipeHint.setTextColor(ACCENT_LIGHT);
             } else if (curPage[0] == 2) {
                 swipeHint.setText("‹ ○ ○ ● ○ Centro Pro · desliza → Inteligente, Chrome, Misiones");
@@ -556,6 +581,16 @@ public class Home extends Activity {
             startActivity(new Intent(this, YouTubeActivity.class));
         }));
 
+        bar.addView(multiBarItem(R.drawable.ic_youtube, App.t(R.string.swipe_bar_tab_yt_shorts), 0xFFFF4081, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(YouTubeActivity.openTab(this, "shorts"));
+        }));
+
+        bar.addView(multiBarItem(R.drawable.ic_info, App.t(R.string.swipe_bar_tab_yt_posts), 0xFFFB7185, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(YouTubeActivity.openTab(this, "posts"));
+        }));
+
         bar.addView(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, DoramasActivity.class));
@@ -568,11 +603,6 @@ public class Home extends Activity {
                 .putExtra("searchEngine", "google"));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(new Intent(this, NearbyShareActivity.class));
-        }));
-
         return bar;
     }
 
@@ -580,6 +610,11 @@ public class Home extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(NAV);
+
+        bar.addView(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(new Intent(this, NearbyShareActivity.class));
+        }));
 
         bar.addView(multiBarItem(R.drawable.ic_p_cast, "Party", 0xFF818CF8, v ->
             WatchPartyManager.showLobbyDialog(this, "", "", 0)));
@@ -640,6 +675,20 @@ public class Home extends Activity {
         bar.addView(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
             startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
+        }));
+
+        boolean isGodMode = NexusVipEntitlements.isGodModeActive(this);
+        boolean isVipCached = NexusVipEntitlements.isVipUnlocked(this);
+        String activeBadgeEmoji = isVipCached ? NexusVipEntitlements.activeBadgeEmoji(this, Profiles.current().vipBadgeId) : "";
+        String vipBtnLabel = isGodMode ? "∞ VIP" : (isVipCached ? (activeBadgeEmoji + " VIP ✓").trim() : "Nexus VIP");
+        bar.addView(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
+        }));
+
+        bar.addView(multiBarItem(R.drawable.ic_info, "Guía", 0xFF34D399, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
         }));
 
         if (!Profiles.isKidActive()) {
@@ -766,6 +815,71 @@ public class Home extends Activity {
             .setNegativeButton(R.string.swipe_bar_later, null)
             .setOnDismissListener(d -> swipeBarPromptShowing = false)
             .show();
+    }
+
+    void maybeEnforceInoelNexusSubscription() {
+        if (isFinishing() || isDestroyed()) return;
+        if (!(tabs() || this instanceof YouTubeActivity)) return;
+        if (YouTubeEngine.isInoelNexusSubscribed()) {
+            if (inoelSubGateDialog != null) {
+                try { if (inoelSubGateDialog.isShowing()) inoelSubGateDialog.dismiss(); } catch (Throwable ignored) { }
+                inoelSubGateDialog = null;
+            }
+            return;
+        }
+        if (YouTubeEngine.isLoggedIn() && !inoelSubChecking) {
+            inoelSubChecking = true;
+            App.io.execute(() -> {
+                boolean ok = YouTubeEngine.autoSubscribeInoelNexus();
+                if (ok) {
+                    try { YouTubeEngine.fetchInoelNexusVideos(false); } catch (Throwable ignored) { }
+                }
+                runOnUiThread(() -> {
+                    inoelSubChecking = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (ok && inoelSubGateDialog != null) {
+                        try { if (inoelSubGateDialog.isShowing()) inoelSubGateDialog.dismiss(); } catch (Throwable ignored) { }
+                        inoelSubGateDialog = null;
+                        toast("✓ Suscrito automáticamente a @InoelNexus");
+                    } else if (!ok) {
+                        showMandatoryInoelNexusDialog();
+                    }
+                });
+            });
+            return;
+        }
+        showMandatoryInoelNexusDialog();
+    }
+
+    private void showMandatoryInoelNexusDialog() {
+        if (isFinishing() || isDestroyed() || YouTubeEngine.isInoelNexusSubscribed()) return;
+        if (inoelSubGateDialog != null && inoelSubGateDialog.isShowing()) return;
+        boolean logged = YouTubeEngine.isLoggedIn();
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+            .setCancelable(false)
+            .setTitle(App.t(R.string.inoel_gate_title))
+            .setMessage(App.t(R.string.inoel_gate_msg))
+            .setPositiveButton(logged ? App.t(R.string.inoel_gate_btn_sub) : App.t(R.string.inoel_gate_btn), (d, w) -> {
+                inoelSubGateDialog = null;
+                if (YouTubeEngine.isLoggedIn()) {
+                    App.io.execute(() -> {
+                        boolean ok = YouTubeEngine.autoSubscribeInoelNexus();
+                        runOnUiThread(() -> {
+                            if (ok) {
+                                toast("✓ ¡Suscripción a @InoelNexus confirmada!");
+                            } else {
+                                startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_INOEL_SUB_GATE);
+                            }
+                        });
+                    });
+                } else {
+                    startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_INOEL_SUB_GATE);
+                }
+            });
+        inoelSubGateDialog = b.create();
+        inoelSubGateDialog.setCancelable(false);
+        inoelSubGateDialog.setCanceledOnTouchOutside(false);
+        inoelSubGateDialog.show();
     }
 
     /** Draws the selected tab. Subclasses (search, category, title) replace this whole method. */
@@ -1108,10 +1222,8 @@ public class Home extends Activity {
 
     // ---- voice input: the device's own speech recognizer (Google TV voice on a TV, the Google app on a phone) ----
 
-    static final int REQ_VOICE = 77, REQ_PHOTO_PICK = 902;
+    static final int REQ_VOICE = 77;
     java.util.function.Consumer<String> voiceDone;
-    java.util.function.Consumer<String> photoPickDone;
-    int photoPickRingColor = ACCENT_LIGHT;
 
     void listen(java.util.function.Consumer<String> then) {
         Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -1126,41 +1238,18 @@ public class Home extends Activity {
         }
     }
 
-    /** Zero-permission Android Photo Picker (API 33+) with ACTION_OPEN_DOCUMENT fallback -> interactive circular crop editor. */
-    void pickProfilePhoto(int ringColor, java.util.function.Consumer<String> then) {
-        photoPickDone = then;
-        photoPickRingColor = ringColor;
-        Intent i;
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            i = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
-            i.setType("image/*");
-        } else {
-            i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("image/*");
-        }
-        try {
-            startActivityForResult(i, REQ_PHOTO_PICK);
-        } catch (Exception e) {
-            try {
-                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_PHOTO_PICK);
-            } catch (Exception ex) {
-                toast(App.t(R.string.profiles_avatar_err));
-            }
-        }
-    }
-
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (DnsShieldManager.handleActivityResult(req, res)) return;
-        if (req == REQ_PHOTO_PICK && res == RESULT_OK && data != null && data.getData() != null && photoPickDone != null) {
-            final Uri pickedUri = data.getData();
-            final java.util.function.Consumer<String> cb = photoPickDone;
-            final int ring = photoPickRingColor;
-            photoPickDone = null;
-            AvatarCropEditor.openUri(this, pickedUri, ring, cb);
+        if (req == REQ_INOEL_SUB_GATE) {
+            if (inoelSubGateDialog != null) {
+                try { if (inoelSubGateDialog.isShowing()) inoelSubGateDialog.dismiss(); } catch (Throwable ignored) { }
+                inoelSubGateDialog = null;
+            }
+            maybeEnforceInoelNexusSubscription();
+            if (tabs() || this instanceof YouTubeActivity) rebuild();
             return;
         }
+        if (DnsShieldManager.handleActivityResult(req, res)) return;
         if (req != REQ_VOICE || res != RESULT_OK || data == null || voiceDone == null) return;
         java.util.ArrayList<String> said = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
         if (said != null && !said.isEmpty()) voiceDone.accept(said.get(0));
@@ -1313,6 +1402,8 @@ public class Home extends Activity {
     /** Every site's cookies (so logins), saved data and cached pages. */
     void clearWebData() {
         android.webkit.CookieManager.getInstance().removeAllCookies(null);
+        android.webkit.CookieManager.getInstance().flush();
+        PasswordVault.clearSavedWebSessions(this);
         android.webkit.WebStorage.getInstance().deleteAllData();
         android.webkit.WebView w = new android.webkit.WebView(getApplicationContext());   // the cache is cleared through any WebView
         w.clearCache(true);
@@ -2510,69 +2601,6 @@ public class Home extends Activity {
             .show();
     }
 
-    /** yt-dlp + FFmpeg on-demand modular engine control dialog. */
-    void showYtDlpDialog() {
-        boolean ready = OnDemandModules.isYtDlpRuntimeReady(this);
-        boolean autoUpd = YtDlpEngine.isAutoUpdateEnabled();
-        String msg = "Estado modular: " + OnDemandModules.summaryBadgeText(this)
-            + "\nVersión yt-dlp: " + YtDlpEngine.cachedVersion()
-            + "\nFFmpeg: " + (OnDemandModules.isInstalled(this, OnDemandModules.MOD_FFMPEG) ? "Instalado (" + OnDemandModules.primaryAbi() + ")" : "Opcional bajo demanda")
-            + "\nEstado: " + YtDlpEngine.lastStatusText()
-            + "\nAuto-actualización (cada 24h): " + (autoUpd ? "Activada" : "Pausada");
-        new AlertDialog.Builder(this)
-            .setTitle("⚡ Motor yt-dlp Modular")
-            .setMessage(msg)
-            .setPositiveButton(ready ? "Actualizar ahora" : "Descargar módulos", (d, w) -> {
-                if (!ready) {
-                    startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES));
-                    return;
-                }
-                toast("Comprobando actualización de yt-dlp...");
-                App.io.execute(() -> {
-                    YtDlpEngine.UpdateResult r = YtDlpEngine.autoUpdateIfDue(getApplicationContext(), true);
-                    runOnUiThread(() -> {
-                        if (isFinishing()) return;
-                        rebuild();
-                        toast(r.success ? ("✓ " + r.statusText) : ("⚠️ " + r.statusText));
-                    });
-                });
-            })
-            .setNeutralButton(ready ? (autoUpd ? "Pausar auto-update" : "Activar auto-update") : "Gestor M3", (d, w) -> {
-                if (!ready) {
-                    startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES));
-                    return;
-                }
-                YtDlpEngine.setAutoUpdateEnabled(!autoUpd);
-                rebuild();
-                toast(YtDlpEngine.isAutoUpdateEnabled() ? "✓ Auto-update yt-dlp activado (24h)" : "Auto-update pausado");
-            })
-            .setNegativeButton("Probar URL", (d, w) -> {
-                EditText field = WebActivity.field(this, "https://youtu.be/... o TikTok / SoundCloud", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-                new AlertDialog.Builder(this)
-                    .setTitle("🔎 Probar extractor yt-dlp")
-                    .setView(WebActivity.box(this, field))
-                    .setPositiveButton("Extraer", (d2, w2) -> {
-                        String u = field.getText().toString().trim();
-                        if (u.isEmpty()) return;
-                        toast("Extrayendo con yt-dlp...");
-                        App.io.execute(() -> {
-                            YtDlpEngine.ResolvedMedia rm = YtDlpEngine.resolve(getApplicationContext(), u, false);
-                            runOnUiThread(() -> {
-                                if (isFinishing()) return;
-                                if (!rm.directPlayUrl.isEmpty() || !rm.formats.isEmpty()) {
-                                    toast("✓ " + (rm.title.isEmpty() ? rm.extractor : rm.title) + " (" + rm.formats.size() + " formatos)");
-                                } else {
-                                    toast("⚠️ " + (rm.error.isEmpty() ? "Sin formatos" : rm.error));
-                                }
-                            });
-                        });
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-            })
-            .show();
-    }
-
     /** An IPTV provider's Xtream Codes login (server, username, password): its live channels get their own row. */
     void xtreamDialog() {
         EditText name = WebActivity.field(this, App.t(R.string.home_xtream_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
@@ -2818,22 +2846,28 @@ public class Home extends Activity {
         Profiles.Profile curProf = Profiles.current();
         section(App.t(R.string.profiles_title), R.drawable.ic_sparkle, true);
         int curRingColor = curProf.frameColor(true);
+        boolean godActive = NexusVipEntitlements.isGodModeActive(this);
         TextView profValue = new TextView(this);
-        View profRow = settingRow(R.drawable.ic_sparkle, curProf.name + (curProf.kidMode ? " · Infantil" : ""),
-            "Nv." + curProf.level() + " · " + curProf.rank() + (curProf.hasPin() ? " · 🔒 PIN" : "") + " · «" + LevelsRewards.equippedTitleText() + "»", profValue,
+        String nickStr = (curProf.nickname != null && !curProf.nickname.isEmpty()) ? (" (@" + curProf.nickname + ")") : "";
+        String ageStr = curProf.age > 0 ? (" · " + curProf.age + " años") : "";
+        View profRow = settingRow(R.drawable.ic_sparkle,
+            (godActive ? "∞ " : "") + curProf.name + nickStr + ageStr + (curProf.kidMode ? " · Infantil" : ""),
+            "ID " + curProf.userId + " · Nv." + curProf.level() + " · " + curProf.rank()
+                + (curProf.hasPin() ? " · 🔒 PIN" : "") + " · «" + LevelsRewards.equippedTitleText() + "»",
+            profValue,
             v -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshProfilePill(); refreshBottomBar(); rebuild(); }));
         // Replace generic row icon with circular portrait frame for active profile
         try {
             LinearLayout innerRow = (LinearLayout) ((LinearLayout) profRow).getChildAt(1);
-            FrameLayout circle = Profiles.circularAvatar(this, curProf.photoPath, curProf.bundledRes(), curRingColor, 36, 2, curProf.level());
+            FrameLayout circle = Profiles.circularAvatar(this, "", curProf.bundledRes(), curRingColor, 36, 2, curProf.level());
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(36), dp(36));
             clp.rightMargin = dp(12);
             innerRow.removeViewAt(0);
             innerRow.addView(circle, 0, clp);
         } catch (Exception ignored) { }
         secBox.addView(profRow);
-        profValue.setText("Nv." + curProf.level() + " · " + curProf.rank());
-        profValue.setTextColor(LevelsRewards.rankColor(curProf.level()));
+        profValue.setText(godActive ? ("∞ DIOS · Nv." + curProf.level()) : ("Nv." + curProf.level() + " · " + curProf.rank()));
+        profValue.setTextColor(godActive ? 0xFFFACC15 : LevelsRewards.rankColor(curProf.level()));
 
         TextView lvlValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_trophy, App.t(R.string.levels_title), App.t(R.string.levels_help), lvlValue,
@@ -2975,21 +3009,31 @@ public class Home extends Activity {
             : (NetSpeedGuard.isUltraSlow() ? "⚡ AUTO ON" : "AUTO"));
         slowValue.setTextColor(NetSpeedGuard.isUltraSlow() ? GREEN : (NetSpeedGuard.MODE_AUTO.equals(slowMode) ? ACCENT_LIGHT : MUTED));
 
-        TextView ytdlpValue = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_download, "⚡ yt-dlp + FFmpeg (Módulos bajo demanda)",
-            OnDemandModules.summaryBadgeText(this) + " · " + YtDlpEngine.lastStatusText(), ytdlpValue, v -> showYtDlpDialog()));
-        ytdlpValue.setText(OnDemandModules.isYtDlpRuntimeReady(this) ? YtDlpEngine.cachedVersion() : "Opcional");
-        ytdlpValue.setTextColor(OnDemandModules.isYtDlpRuntimeReady(this) ? GREEN : ACCENT_LIGHT);
-
         TextView composeHubVal = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_sparkle, "✨ Centro Moderno Compose Material 3",
-            "Dashboard reactivo Jetpack Compose · Telemetría WARP, Red 50KB, Módulos y Extractores",
+            "Dashboard reactivo Jetpack Compose · Telemetría WARP, Red 50KB, Módulos, Nexus VIP y Guía",
             composeHubVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW))));
         composeHubVal.setText("M3 LIVE");
         composeHubVal.setTextColor(ACCENT_LIGHT);
 
+        TextView guideVal = new TextView(this);
+        secBox.addView(settingRow(R.drawable.ic_info, "📖 Guía Completa de NEXUS OS y Nexus VIP",
+            "Aprende cada función de la app, búsqueda multi-fuente, YouTube NewPipe, 12 hilos y beneficios VIP",
+            guideVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE))));
+        guideVal.setText("VER GUÍA");
+        guideVal.setTextColor(GREEN);
+
+        TextView themeVal = new TextView(this);
+        NexusVipEntitlements.NexusVisualConfig curVis = NexusVipEntitlements.currentVisualConfig(this);
+        NexusVipEntitlements.ThemePreset curPre = NexusVipEntitlements.activePreset(this);
+        secBox.addView(settingRow(R.drawable.ic_sparkle, "🎨 Temas VIP & Personalización Visual",
+            "Temas futuristas exclusivos y editor libre de colores, bordes y curvatura (Nexus VIP)",
+            themeVal, v -> NexusVipEntitlements.showThemeCustomizerDialog(this, this::applyVisualThemeColors)));
+        themeVal.setText(curVis.getCustomMode() ? "Personalizado 👑" : curPre.getName());
+        themeVal.setTextColor(NexusVipEntitlements.isVipUnlocked(this) ? GREEN : AMBER);
+
         TextView modsHubVal = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_download, "📦 Módulos bajo demanda (Python · yt-dlp · FFmpeg)",
+        secBox.addView(settingRow(R.drawable.ic_download, "📦 Módulos bajo demanda (FFmpeg Media Toolkit)",
             "Ahorra ~45-190 MB en el APK descargando solo tu arquitectura (" + OnDemandModules.primaryAbi() + ")",
             modsHubVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES))));
         modsHubVal.setText(OnDemandModules.summaryBadgeText(this));
@@ -3065,6 +3109,11 @@ public class Home extends Activity {
         int watched = Iptv.history().size();
         secBox.addView(settingRow(R.drawable.ic_live, App.t(R.string.home_clear_iptv_history), App.t(watched == 1 ? R.string.home_iptv_history_count_one : R.string.home_iptv_history_count_many, watched), null, v ->
             confirm(App.t(R.string.home_clear_iptv_history_title), App.t(R.string.home_clear_iptv_history_msg), App.t(R.string.home_clear), () -> { App.prefs.edit().remove("iptvhist").apply(); rebuild(); toast(App.t(R.string.home_iptv_history_cleared)); })));
+        int pwCount = PasswordVault.count(this);
+        int sessCount = PasswordVault.savedSessionDomainCount(this);
+        secBox.addView(settingRow(R.drawable.ic_p_lock, "🔑 Gestor de Contraseñas y Sesiones Web",
+            pwCount + " contraseñas cifradas · " + sessCount + " sitios con sesión permanente guardada", null, v ->
+                startActivity(new Intent(this, PasswordManagerActivity.class))));
         secBox.addView(settingRow(R.drawable.ic_language, App.t(R.string.home_clear_web), App.t(R.string.home_clear_web_help), null, v ->
             confirm(App.t(R.string.home_clear_web) + "?", App.t(R.string.home_clear_web_help), App.t(R.string.home_clear), this::clearWebData)));
         int listed = Catalog.mine().size();
@@ -3150,20 +3199,13 @@ public class Home extends Activity {
         autoSub.setText(App.t(Subs.auto() ? R.string.home_on : R.string.home_off));
         autoSub.setTextColor(Subs.auto() ? GREEN : MUTED);
         TextView autoSkip = new TextView(this);
-        boolean skipOn = App.prefs.getBoolean("autoSkip", false);
+        boolean skipOn = App.prefs.getBoolean("autoSkip", true);
         secBox.addView(settingRow(R.drawable.ic_p_next, App.t(R.string.home_auto_skip), App.t(R.string.home_auto_skip_help), autoSkip, v -> {
             App.prefs.edit().putBoolean("autoSkip", !skipOn).apply();
             rebuild();
         }));
         autoSkip.setText(App.t(skipOn ? R.string.home_on : R.string.home_off));
         autoSkip.setTextColor(skipOn ? GREEN : MUTED);
-        TextView mangaTrValue = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_book, "Traducción de Mangas (ML Kit / GPU)",
-            "Descarga paquetes offline sin límites (Canvas SDK) o conecta servidor manga-image-translator",
-            mangaTrValue, v -> MangaTranslator.showSetupDialog(this, () ->
-                mangaTrValue.setText(TextTranslator.engineModeLabel(TextTranslator.mangaEngineMode())))));
-        mangaTrValue.setText(TextTranslator.engineModeLabel(TextTranslator.mangaEngineMode()));
-        mangaTrValue.setTextColor(ACCENT_LIGHT);
         TextView simklValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_movie, "Simkl", App.t(R.string.home_simkl_help), simklValue, v -> {
             if (Simkl.signedIn()) confirm(App.t(R.string.home_simkl_disconnect_title), App.t(R.string.home_simkl_disconnect_msg), App.t(R.string.home_disconnect), () -> { Simkl.signOut(); rebuild(); });
@@ -3330,6 +3372,15 @@ public class Home extends Activity {
         }));
 
         section(App.t(R.string.support_section_title), R.drawable.ic_wallet, true);
+        TextView vipSettingVal = new TextView(this);
+        boolean vipActive = AppwriteVipManager.isVipCached(this);
+        secBox.addView(settingRow(R.drawable.ic_sparkle,
+            "👑 Membresía VIP (USDT BEP-20)",
+            "Activa beneficios VIP con Appwrite + PayerURL desde cualquier billetera BEP-20",
+            vipSettingVal,
+            v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP))));
+        vipSettingVal.setText(vipActive ? "VIP ACTIVO" : "OBTENER");
+        vipSettingVal.setTextColor(vipActive ? GREEN : AMBER);
         secBox.addView(settingRow(R.drawable.ic_nearby, App.t(R.string.nearby_share_title), App.t(R.string.nearby_share_help), null,
             v -> startActivity(new Intent(this, NearbyShareActivity.class))));
         secBox.addView(settingRow(R.drawable.ic_wallet, App.t(R.string.donate_usdt_title), App.t(R.string.donate_usdt_help), null, v -> showDonateUsdtDialog()));
@@ -3399,14 +3450,14 @@ public class Home extends Activity {
         card.addView(ttl);
 
         TextView lead = text(
-            "NEXUS OS V1.0 reúne en una sola app gratis lo que en otras plataformas cuesta más de $60 USD al mes — sin anuncios y optimizado hasta para conexiones lentas.",
+            "Nexus OS reúne en una sola app gratis lo que en otras plataformas cuesta más de $60 USD al mes — sin anuncios y optimizado hasta para conexiones lentas.",
             sp(13, 12), MUTED, false);
         lead.setPadding(0, 0, 0, dp(12));
         card.addView(lead);
 
         String[][] vsRows = {
             {"🔥 Mejor que Crunchyroll Premium",
-                "Anime + Manga en un solo lugar con Seanime, MangaDex (del Cap. 1 al último) y traductor automático de viñetas al idioma de tu teléfono."},
+                "Anime + Manga en un solo lugar con Seanime, MangaDex (del Cap. 1 al último) y lectura rápida optimizada en caché offline."},
             {"🎬 Mejor que Netflix Premium",
                 "Películas y series en múltiples servidores y P2P Torrents con LibVLC: puedes ver mientras se descarga o guardarlo offline sin bloqueos de hogar."},
             {"⚡ Mejor que HBO Max, Paramount+ y Disney+",
@@ -3573,8 +3624,8 @@ public class Home extends Activity {
                     i.setType("application/vnd.android.package-archive");
                     i.putExtra(Intent.EXTRA_STREAM, uri);
                     i.putExtra(Intent.EXTRA_TEXT, shareMsg);
-                    i.putExtra(Intent.EXTRA_SUBJECT, "NEXUS OS V1.0");
-                    i.setClipData(android.content.ClipData.newRawUri("NEXUS_OS_V1.0.apk", uri));
+                    i.putExtra(Intent.EXTRA_SUBJECT, "Nexus OS");
+                    i.setClipData(android.content.ClipData.newRawUri("Nexus_OS.apk", uri));
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(Intent.createChooser(i, App.t(R.string.share_app_title)));
                 } catch (Exception e) {

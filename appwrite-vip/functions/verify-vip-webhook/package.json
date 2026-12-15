@@ -1,0 +1,13 @@
+{
+  "name": "verify-vip-webhook",
+  "version": "1.0.0",
+  "description": "Appwrite Function para verificar webhooks HMAC-SHA256 de PayerURL (USDT BEP-20) y activar esVIP=true",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "test": "node --test test/webhook.test.js"
+  },
+  "dependencies": {
+    "node-appwrite": "^14.1.0"
+  }
+}

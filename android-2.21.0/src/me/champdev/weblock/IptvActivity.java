@@ -156,7 +156,9 @@ public class IptvActivity extends Home {
         if (q != null) filter.setText(q); else filter("");
         if (getIntent().getBooleanExtra("voice", false)) {
             list.requestFocus();
-            list.post(() -> listen(filter::setText));
+            list.post(() -> {
+                if (!isFinishing() && !isDestroyed()) listen(filter::setText);
+            });
         } else if (getIntent().getBooleanExtra("typing", false)) {
             filter.requestFocus();
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
@@ -240,7 +242,7 @@ public class IptvActivity extends Home {
 
     @Override public boolean onKeyUp(int k, KeyEvent e) {
         int i = list == null ? -1 : list.getSelectedItemPosition();
-        if (k == KeyEvent.KEYCODE_MENU && list.hasFocus() && i >= 0 && i < shown.size()) { star(shown.get(i)); return true; }
+        if (k == KeyEvent.KEYCODE_MENU && list != null && list.hasFocus() && i >= 0 && i < shown.size()) { star(shown.get(i)); return true; }
         return super.onKeyUp(k, e);
     }
 
@@ -261,6 +263,7 @@ public class IptvActivity extends Home {
     }
 
     void showChannelMenu(Iptv.Channel c) {
+        if (isFinishing() || isDestroyed()) return;
         String favLabel = Iptv.isFavorite(c) ? "☆ Quitar de Favoritos" : "★ Añadir a Favoritos";
         new android.app.AlertDialog.Builder(this)
             .setTitle(c.name)

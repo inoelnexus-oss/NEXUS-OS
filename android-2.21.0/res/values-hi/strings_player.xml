@@ -90,9 +90,9 @@
     <string name="cast_channel">कास्ट</string>
     <string name="cast_ready">आपके फ़ोन से कास्ट के लिए तैयार</string>
     <string name="cast_sending_video">आपके टीवी पर वीडियो भेजा जा रहा है</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (सुझाया गया)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (सुझाया गया)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">टीवी ने इसे नहीं खोला। टीवी पर: NEXUS OS V1.0, सेटिंग, इस टीवी पर कास्ट करें, और अनुमति दें</string>
+    <string name="cast_blocked">टीवी ने इसे नहीं खोला। टीवी पर: Nexus OS, सेटिंग, इस टीवी पर कास्ट करें, और अनुमति दें</string>
     <string name="cast_tv_cant_open">टीवी यह वीडियो नहीं खोल सका</string>
     <string name="cast_volume_down">वॉल्यूम −</string>
     <string name="cast_volume_up">वॉल्यूम +</string>

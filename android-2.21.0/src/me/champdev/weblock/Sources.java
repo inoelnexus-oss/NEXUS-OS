@@ -9,6 +9,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -188,8 +190,9 @@ final class Sources {
     }
 
     static String read(File f) {
-        try {
-            return f.exists() ? Sites.readAll(new FileInputStream(f)) : "";
+        if (f == null || !f.exists()) return "";
+        try (FileInputStream fis = new FileInputStream(f)) {
+            return Sites.readAll(fis);
         } catch (IOException e) {
             return "";
         }
@@ -197,14 +200,27 @@ final class Sources {
 
     /** Downloads into f when the answer looks like the type it should be (a site's error page never replaces a good copy); true if it changed. */
     static boolean fetch(String url, File f, String type) {
+        File tmp = new File(f.getPath() + ".tmp");
         try {
             String text = Iptv.download(url), t = text.trim();
             boolean ok = type.equals(PLAYLIST) ? t.startsWith("#EXTM3U") || t.startsWith("#EXTINF") : type.equals("index") ? t.startsWith("{") || t.contains("|http") : t.startsWith("{");
             if (!ok || text.equals(read(f))) { if (ok) f.setLastModified(System.currentTimeMillis()); return false; }
-            File tmp = new File(f.getPath() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
-            return tmp.renameTo(f);
+            try {
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            } catch (IOException atomicUnsupported) {
+                try {
+                    Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    return true;
+                } catch (IOException fallback) {
+                    if (tmp.renameTo(f)) return true;
+                    if (tmp.exists()) tmp.delete();
+                    return false;
+                }
+            }
         } catch (IOException e) {
+            if (tmp.exists()) tmp.delete();
             return false;
         }
     }

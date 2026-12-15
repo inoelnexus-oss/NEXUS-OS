@@ -88,6 +88,18 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     int vlcStateFlag = Player.STATE_IDLE;
     float vlcRate = 1f;
     String activeUrl = "";
+    String activeMime = "";
+    String activeYtAudioUrl = "";
+    String activeYtAudioLabel = "";
+    final List<String> ytAudioUrls = new ArrayList<>();
+    final List<String> ytAudioMimes = new ArrayList<>();
+    final List<String> ytAudioLangs = new ArrayList<>();
+    final List<String> ytAudioLabels = new ArrayList<>();
+    volatile long lastValidPositionMs;
+    long pendingFailoverSeekMs = -1L;
+    String failoverSessionId = "";
+    boolean failoverInProgress;
+    YouTubeEngine.VideoDetail activeYtDetail;
     Map<String, String> streamHeaders = new HashMap<>();
     String streamUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
     SubFetch.Fetched activeRawSub;
@@ -112,7 +124,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     long hideAt;
     LinearLayout chipRow;
     final List<LinearLayout> chips = new ArrayList<>();
-    LinearLayout chipCast, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipDownload, chipFav, chipMore;
+    LinearLayout chipCast, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipYtInfo, chipDownload, chipFav, chipMore;
     Catalog.Title seriesInfo;   // the series playing, with its episodes (for Episodes and Next)
     View panel;                 // the Episodes list, over the video
     boolean shelfOpen;          // the panel is the strip of cards along the bottom (the controls stay on with it)
@@ -192,6 +204,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
+            if (hasPlayer() && !failoverInProgress) {
+                long curPos = posMs();
+                if (curPos > 0L) lastValidPositionMs = curPos;
+            }
             update();
             checkSkip();
             if (loopStartMs >= 0 && loopEndMs > loopStartMs + 500 && hasPlayer() && posMs() >= loopEndMs) {
@@ -211,8 +227,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
     boolean isIptvIntent() {
         Intent in = getIntent();
-        return in.hasExtra("mime") && !in.hasExtra("torrentItemId")
-            && !in.getBooleanExtra("localFile", false) && !in.getBooleanExtra("useVlc", false);
+        if (in == null) return false;
+        if (in.getBooleanExtra("localFile", false) || in.hasExtra("torrentItemId") || in.hasExtra("ytId")) return false;
+        if (in.getBooleanExtra("iptv", false)) return true;
+        if (in.hasExtra("channel") && !in.getBooleanExtra("useVlc", false)) return true;
+        String mime = in.getStringExtra("mime");
+        if (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("audio/")) return false;
+        if (in.hasExtra("site") || in.hasExtra("pageUrl") || in.hasExtra("imdb")) return false;
+        String u = in.getStringExtra("url");
+        if (u != null && (u.startsWith("file://") || u.startsWith("content://") || u.startsWith("/"))) return false;
+        return false;
     }
 
     boolean hasLocalStep(int dir) {
@@ -311,7 +335,40 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     long bufferedMs() { return usingVlc ? posMs() : (player == null ? 0L : player.getBufferedPosition()); }
 
     boolean isLiveNow() {
-        return usingVlc ? (durMs() == C.TIME_UNSET) : (player != null && player.isCurrentMediaItemLive());
+        Intent in = getIntent();
+        boolean isLocal = (in != null && in.getBooleanExtra("localFile", false)) || isLocalOrVodUrl(activeUrl);
+        boolean isIptv = isIptvIntent();
+        boolean isYtLive = in != null && in.getBooleanExtra("ytLive", false);
+        long dur = durMs();
+        boolean vlcReady = usingVlc && vlcPlayer != null && vlcStateFlag == Player.STATE_READY && readyAt > 0;
+        boolean exoLive = !usingVlc && player != null && player.isCurrentMediaItemLive();
+        boolean exoDyn = !usingVlc && player != null && player.isCurrentMediaItemDynamic();
+        return computeIsLive(isIptv, isYtLive, isLocal, activeUrl, usingVlc, vlcReady, dur, exoLive, exoDyn);
+    }
+
+    static boolean isLocalOrVodUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String low = url.toLowerCase(Locale.ROOT);
+        if (low.startsWith("file://") || low.startsWith("content://") || low.startsWith("/storage/")
+            || low.startsWith("/sdcard/") || low.startsWith("/data/")) return true;
+        return low.matches(".*\\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|mp3|m4a|flac|ogg|wav|aac|opus)(\\?.*)?$");
+    }
+
+    /** Authoritative live-stream detector: never marks local/downloaded files or finite VOD streams as LIVE. */
+    static boolean computeIsLive(boolean isIptv, boolean isYtLive, boolean isLocalFile, String url,
+                                 boolean usingVlc, boolean vlcReady, long durMs,
+                                 boolean exoItemLive, boolean exoItemDynamic) {
+        if (isLocalFile || isLocalOrVodUrl(url)) return false;
+        if (isIptv || isYtLive) return true;
+        if (durMs > 0 && durMs != C.TIME_UNSET) return false;
+        if (usingVlc) {
+            if (!vlcReady) return false;
+            String low = url == null ? "" : url.toLowerCase(Locale.ROOT);
+            boolean liveProtocol = low.contains(".m3u8") || low.startsWith("rtmp://") || low.startsWith("rtsp://")
+                || low.startsWith("udp://") || low.startsWith("rtp://");
+            return liveProtocol && (durMs <= 0 || durMs == C.TIME_UNSET);
+        }
+        return exoItemLive && exoItemDynamic;
     }
 
     void seekToMs(long ms) {
@@ -330,6 +387,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void pauseNow() {
+        long cur = posMs();
+        if (cur > 0L && !failoverInProgress) lastValidPositionMs = cur;
         if (usingVlc && vlcPlayer != null) { vlcPlayingFlag = false; vlcPlayer.pause(); }
         else if (player != null) player.pause();
     }
@@ -404,8 +463,37 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             i -> new String[]{list.get(i).name, list.get(i).logo}, i -> { if (list.get(i) != me) playChannel(list.get(i)); }, at - from);
     }
 
-    /** A movie: other movies to go to (the viewer's country's when picked, else global mix/new), as the same strip. */
+    /** A movie or YouTube video: other movies or @InoelNexus / related videos to go to, as a bottom strip. */
     void moreShelf() {
+        String ytId = getIntent() != null ? getIntent().getStringExtra("ytId") : null;
+        if (ytId != null && !ytId.isEmpty()) {
+            say(App.t(R.string.home_loading));
+            App.io.execute(() -> {
+                List<YouTubeEngine.VideoItem> recs = new ArrayList<>();
+                try {
+                    YouTubeEngine.FeedResult fy = YouTubeEngine.fetchFeed("for_you", "all", YouTubeEngine.defaultRegionCode(), "");
+                    if (fy != null && fy.videos != null) recs.addAll(fy.videos);
+                } catch (Throwable ignored) { }
+                try {
+                    YouTubeEngine.injectInoelNexusRecommendations(recs, false);
+                } catch (Throwable ignored) { }
+                List<YouTubeEngine.VideoItem> finalRecs = new ArrayList<>();
+                for (YouTubeEngine.VideoItem v : recs) {
+                    if (v != null && v.videoId != null && !v.videoId.equals(ytId)) {
+                        finalRecs.add(v);
+                        if (finalRecs.size() >= 25) break;
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (finalRecs.isEmpty()) { say("Sin videos relacionados disponibles"); return; }
+                    shelf("Recomendados · ⭐ @InoelNexus", finalRecs.size(), 2,
+                        i -> new String[]{(finalRecs.get(i).isPromotedCreator ? "⭐ " : "") + finalRecs.get(i).title, finalRecs.get(i).bestThumb()},
+                        i -> openRelatedYouTubeVideo(finalRecs.get(i)), -1);
+                });
+            });
+            return;
+        }
         String region = App.region();
         List<Catalog.Title> hit = Catalog.languages(region).length > 0 ? Catalog.cachedStale("movie", "local=" + region) : null;
         if (hit == null || hit.isEmpty()) hit = Catalog.cachedStale("movie", "genre=" + Catalog.GENRE_INTL);
@@ -422,6 +510,29 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         moreShelf(hit);
     }
 
+    void openRelatedYouTubeVideo(YouTubeEngine.VideoItem v) {
+        if (v == null || v.videoId == null || v.videoId.isEmpty() || isFinishing()) return;
+        if (YouTubeEngine.requiresLoginForOpenVideo()) {
+            say("🔐 Inicia sesión en YouTube primero");
+            startActivityForResult(new Intent(this, YouTubeAuthActivity.class), 945);
+            return;
+        }
+        say("Cargando: " + v.title);
+        App.io.execute(() -> {
+            YouTubeEngine.PlaybackBundle b = YouTubeEngine.resolvePlayback(v.videoId);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (b.bestPlayUrl.isEmpty()) {
+                    startActivity(YouTubeActivity.openTab(this, "for_you"));
+                    return;
+                }
+                YouTubeEngine.recordLocalHistory(v);
+                startActivity(YouTubeActivity.buildPlayIntent(this, v, b));
+                finish();
+            });
+        });
+    }
+
     void moreShelf(List<Catalog.Title> l) {
         String playing = String.valueOf(getIntent().getStringExtra("imdb"));
         List<Catalog.Title> list = new ArrayList<>();
@@ -430,7 +541,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             Catalog.Title t = list.get(i);
             startActivity(new Intent(this, TitleActivity.class).putExtra("id", t.id).putExtra("type", t.type).putExtra("name", t.name)
                 .putExtra("year", t.year).putExtra("poster", t.poster).putExtra("tmdb", t.tmdb)
-                .putExtra("adult", t.adult).putExtra("genres", t.genres.toArray(new String[0])));
+                .putExtra("adult", t.adult).putExtra("genres", t.genres));
             finish();
         }, -1);
     }
@@ -803,6 +914,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         });
         chipServers = chip(R.drawable.ic_p_servers, () -> pickServer());
         chipSubs = chip(R.drawable.ic_p_subs, this::openSubsPicker);
+        chipYtInfo = chip(R.drawable.ic_info, this::showYouTubeInfoAndCommentsSheet);
         chipDownload = chip(R.drawable.ic_download, this::confirmDownload);
         chipFav = chip(R.drawable.ic_heart, this::toggleCurrentFavorite);
         chipMore = chip(R.drawable.ic_p_tune, this::more);
@@ -918,10 +1030,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         float base = am.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) max;
         if (base >= 0.99f && gestureBoostDb > 0) {
-            if (LevelsRewards.isVolume300Unlocked()) {
-                return 1f + Math.min(2f, gestureBoostDb / 14f);
-            }
-            return 1f + Math.min(1f, gestureBoostDb / 18f);
+            return 1f + Math.min(2f, gestureBoostDb / 15f);
         }
         return base;
     }
@@ -1364,13 +1473,23 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             h = vf == null ? "" : qualityLabel(vf.height, rate);
             if (video <= 1 && page != null && !page.qualities.isEmpty()) {
                 show(chipQuality, true, App.t(R.string.player_quality_now, pq.isEmpty() ? (h.isEmpty() ? App.t(R.string.player_auto) : h) : pq));
-            } else show(chipQuality, video > 1, App.t(R.string.player_quality_now, manual ? h : h.isEmpty() ? App.t(R.string.player_auto) : App.t(R.string.player_auto_quality, h)));
+            } else {
+                boolean hasYtQuals = video <= 1 && ytQualityCandidates().size() > 1;
+                show(chipQuality, video > 1 || hasYtQuals,
+                    App.t(R.string.player_quality_now, manual ? h : h.isEmpty() ? App.t(R.string.player_auto) : App.t(R.string.player_auto_quality, h)));
+            }
         }
-        show(chipAudio, audio > 1, App.t(R.string.player_audio_now, audioNow));
+        boolean hasYtMultiAudio = !usingVlc && ytAudioUrls.size() > 1;
+        if (hasYtMultiAudio && (audio <= 1 || !activeYtAudioLabel.isEmpty())) {
+            audioNow = !activeYtAudioLabel.isEmpty() ? activeYtAudioLabel : "Audio YouTube";
+        }
+        show(chipAudio, audio > 1 || hasYtMultiAudio, App.t(R.string.player_audio_now, audioNow));
         boolean subsOn = textNow != null;
         String off = App.t(R.string.player_off);
         show(chipSubs, text > 0 || canSearchSubs() || activeRawSub != null, App.t(R.string.player_subs_now, subsOn ? textNow : off));
         float sp = speedNow();
+        boolean isYtVideo = getIntent() != null && getIntent().hasExtra("ytId") && !String.valueOf(getIntent().getStringExtra("ytId")).isEmpty();
+        if (chipYtInfo != null) show(chipYtInfo, isYtVideo, "Descripción y Comentarios YT");
         show(chipDownload, canDownload(), App.t(R.string.player_download));
         boolean canFav = canFavoriteCurrent();
         boolean favNow = canFav && isCurrentFavorite();
@@ -1484,6 +1603,44 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
     void startPlayer(String url) {
         activeUrl = url;
+        activeMime = getIntent().hasExtra("mime") ? String.valueOf(getIntent().getStringExtra("mime")) : "";
+        activeYtAudioUrl = getIntent().hasExtra("ytAudioUrl") ? String.valueOf(getIntent().getStringExtra("ytAudioUrl")) : "";
+        activeYtAudioLabel = getIntent().hasExtra("ytAudioLabel") ? String.valueOf(getIntent().getStringExtra("ytAudioLabel")) : "";
+        if ("null".equals(activeMime)) activeMime = "";
+        if ("null".equals(activeYtAudioUrl)) activeYtAudioUrl = "";
+        if ("null".equals(activeYtAudioLabel)) activeYtAudioLabel = "";
+        ytAudioUrls.clear();
+        ytAudioMimes.clear();
+        ytAudioLangs.clear();
+        ytAudioLabels.clear();
+        YouTubeEngine.PlaybackPayload ytPayload = YouTubeEngine.peekPlaybackPayload(getIntent().getStringExtra("ytPayloadId"));
+        ArrayList<String> au = getIntent().getStringArrayListExtra("ytAudioUrls");
+        ArrayList<String> am = getIntent().getStringArrayListExtra("ytAudioMimes");
+        ArrayList<String> al = getIntent().getStringArrayListExtra("ytAudioLangs");
+        ArrayList<String> an = getIntent().getStringArrayListExtra("ytAudioLabels");
+        if ((au == null || au.isEmpty()) && ytPayload != null && !ytPayload.audioUrls.isEmpty()) {
+            au = new ArrayList<>(ytPayload.audioUrls);
+            am = new ArrayList<>(ytPayload.audioMimes);
+            al = new ArrayList<>(ytPayload.audioLangs);
+            an = new ArrayList<>(ytPayload.audioLabels);
+        }
+        if (au != null) {
+            for (int i = 0; i < au.size(); i++) {
+                String u = au.get(i);
+                if (u == null || u.isEmpty()) continue;
+                ytAudioUrls.add(u);
+                ytAudioMimes.add(am != null && i < am.size() ? am.get(i) : "audio/mp4");
+                ytAudioLangs.add(al != null && i < al.size() ? al.get(i) : "");
+                ytAudioLabels.add(an != null && i < an.size() && !an.get(i).isEmpty() ? an.get(i) : ("Pista " + (i + 1)));
+            }
+        }
+        PlaybackFailoverManager.FailoverSession initFs = PlaybackFailoverManager.getOrCreateFromIntent(getIntent());
+        failoverSessionId = initFs != null ? initFs.id : "";
+        lastValidPositionMs = 0L;
+        pendingFailoverSeekMs = -1L;
+        failoverInProgress = false;
+        activeYtDetail = null;
+
         Log.i(TAG, "stream " + url + " headers " + getIntent().getStringExtra("headers"));
         streamHeaders.clear();
         streamUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -1497,11 +1654,25 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
         List<String> found = getIntent().getStringArrayListExtra("subs");
+        List<String> subLabels = getIntent().getStringArrayListExtra("subLabels");
+        List<String> subLangs = getIntent().getStringArrayListExtra("subLangs");
+        if ((found == null || found.isEmpty()) && ytPayload != null && !ytPayload.subs.isEmpty()) {
+            found = ytPayload.subs;
+            subLabels = ytPayload.subLabels;
+            subLangs = ytPayload.subLangs;
+        }
         for (int i = 0; found != null && i < found.size(); i++) {
             String s = found.get(i);
-            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
+            String label = (subLabels != null && i < subLabels.size() && subLabels.get(i) != null && !subLabels.get(i).isEmpty())
+                ? subLabels.get(i)
+                : App.t(R.string.player_subs_file, i + 1, fileName(s));
+            MediaItem.SubtitleConfiguration.Builder sb = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
                 .setMimeType(Sniffer.path(s).endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_VTT)
-                .setLabel(App.t(R.string.player_subs_file, i + 1, fileName(s))).build());
+                .setLabel(label);
+            if (subLangs != null && i < subLangs.size() && subLangs.get(i) != null && !subLangs.get(i).isEmpty()) {
+                sb.setLanguage(subLangs.get(i));
+            }
+            subs.add(sb.build());
         }
 
         // Where to start: a server switch from the Servers button, else where this title was last left on any site or server
@@ -1547,15 +1718,32 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             .setReadTimeoutMs(NetSpeedGuard.readTimeoutMs(localProxy ? 45000 : 18000))
             .setDefaultRequestProperties(streamHeaders);
         DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
-            String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
-            return cookie == null || cookie.isEmpty() ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
+            String uri = spec.uri.toString();
+            Map<String, String> extra = new java.util.HashMap<>();
+            String cParam = YouTubeEngine.extractClientParam(uri);
+            if (!cParam.isEmpty()) {
+                try {
+                    JSONObject h = new JSONObject(YouTubeEngine.headersJsonForStreamUrl(uri, streamUa));
+                    String matchedUa = h.optString("User-Agent", "");
+                    if (!matchedUa.isEmpty()) extra.put("User-Agent", matchedUa);
+                } catch (Throwable ignored) { }
+            }
+            if (!streamHeaders.containsKey("Cookie")
+                && !YouTubeEngine.isNativeAppUa(streamUa)
+                && YouTubeEngine.shouldSendWebCookiesForStream(uri, "{}")) {
+                String cookie = CookieManager.getInstance().getCookie(uri);
+                if (cookie != null && !cookie.isEmpty()) {
+                    extra.put("Cookie", cookie);
+                }
+            }
+            return extra.isEmpty() ? spec : spec.withAdditionalHeaders(extra);
         });
         DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, web);
 
         String pathLow = Sniffer.path(url).toLowerCase(Locale.ROOT);
         boolean localUri = url.startsWith("file://") || url.startsWith("content://");
         boolean knownProgressive = pathLow.matches(".*\\.(mp4|m4v|webm|mkv|avi|mov|ts|mp3|m4a|aac|ogg|wav|flac)$");
-        String mime = getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime")
+        String mime = (activeMime != null && !activeMime.isEmpty()) ? activeMime
             : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
             : pathLow.endsWith(".flv") ? MimeTypes.VIDEO_FLV
             : (pathLow.endsWith(".m3u8") || pathLow.endsWith(".m3u") || (!localUri && !knownProgressive)) ? MimeTypes.APPLICATION_M3U8
@@ -1597,6 +1785,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             .setAllowVideoNonSeamlessAdaptiveness(true);
         if (slowMode) {
             tsParams.setMaxVideoSize(640, 360).setMaxVideoBitrate(450_000);
+        } else if (!NexusVipEntitlements.isVipUnlocked(this)) {
+            tsParams.setMaxVideoSize(1920, 1080);
         }
         trackSelector.setParameters(tsParams);
 
@@ -1615,18 +1805,31 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         player.setAudioSessionId(((AudioManager) getSystemService(AUDIO_SERVICE)).generateAudioSessionId());
         applyBoost(false);
         String audio = App.prefs.getString("audioLang", "");
+        String detectedLang = NexusVipEntitlements.detectedUserLanguageCode();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .setPreferredAudioLanguages(audio.isEmpty() ? new String[]{Locale.getDefault().getLanguage()} : new String[]{audio, Locale.getDefault().getLanguage()}).build());
+            .setPreferredAudioLanguages(audio.isEmpty() ? new String[]{detectedLang, Locale.getDefault().getLanguage()} : new String[]{audio, detectedLang, Locale.getDefault().getLanguage()}).build());
         player.addAnalyticsListener(stats);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
-                if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                if (s == Player.STATE_READY) {
+                    if (readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                    if (pendingFailoverSeekMs > 0L) {
+                        long targetMs = pendingFailoverSeekMs;
+                        pendingFailoverSeekMs = -1L;
+                        if (Math.abs(player.getCurrentPosition() - targetMs) > 1500L) {
+                            player.seekTo(targetMs);
+                        }
+                    }
+                }
                 spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && isIptvIntent()) Iptv.played(channel());
                 if (s == Player.STATE_READY && !videoCounted && player.getPlayWhenReady()) { videoCounted = true; App.recordVideoStarted(); }
                 if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
                 if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(); }
                 if (s == Player.STATE_ENDED) {
+                    if (isPrematureStreamEnd()) {
+                        if (attemptProviderFailover("EOF")) return;
+                    }
                     resume.remove(base);
                     checkSmartDownloadProgress(true);
                     scrobble("stop");
@@ -1672,21 +1875,34 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
             @Override public void onPlayerError(PlaybackException e) {
                 Log.w(TAG, "playback error", e);
+                long curPos = posMs();
+                if (curPos > lastValidPositionMs) lastValidPositionMs = curPos;
+                boolean terminalHttp = false;
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r = (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
+                        if (PlaybackFailoverManager.isTerminalHttpStatus(r.responseCode)) terminalHttp = true;
                         Log.w(TAG, "FAILED " + r.responseCode + " " + r.dataSpec.uri + " sent " + r.dataSpec.httpRequestHeaders.keySet() + " + " + getIntent().getStringExtra("headers")
                             + " answer " + r.headerFields.get("content-type") + " server " + r.headerFields.get("server"));
                     } else if (c instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
                         Log.w(TAG, "FAILED " + c + " " + ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c).dataSpec.uri);
-                    } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + getIntent().getStringExtra("url"));
+                    } else if (c instanceof androidx.media3.common.ParserException) {
+                        terminalHttp = true;
+                        Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + activeUrl);
+                    }
+                }
+                if (terminalHttp && !isIptvIntent()) {
+                    if (attemptProviderFailover(e.getErrorCodeName())) return;
                 }
                 if (!vlcTriedFallback && !isIptvIntent()) {
                     vlcTriedFallback = true;
                     say(App.t(R.string.player_vlc_fallback));
-                    long pos = Math.max(0L, posMs());
+                    long pos = Math.max(0L, lastValidPositionMs);
                     releaseExoOnly();
                     startLibVlc(activeUrl, pos);
+                    return;
+                }
+                if (!isIptvIntent() && attemptProviderFailover(e.getErrorCodeName())) {
                     return;
                 }
                 boolean isIptv = isIptvIntent();
@@ -1697,14 +1913,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 finish();
             }
         });
-        String ytAudio = getIntent().getStringExtra("ytAudioUrl");
-        if (ytAudio != null && !ytAudio.isEmpty() && !url.contains(".m3u8")) {
+        long effSeek = pendingFailoverSeekMs > 0L ? pendingFailoverSeekMs : seekMs;
+        if (activeYtAudioUrl != null && !activeYtAudioUrl.isEmpty() && !url.contains(".m3u8")) {
             androidx.media3.exoplayer.source.MediaSource vSrc = msf.createMediaSource(item.build());
-            androidx.media3.exoplayer.source.MediaSource aSrc = msf.createMediaSource(new MediaItem.Builder().setUri(ytAudio).setMimeType(MimeTypes.AUDIO_MP4).build());
+            String audMime = (activeYtAudioUrl.contains("audio%2Fwebm") || activeYtAudioUrl.contains("audio/webm"))
+                ? MimeTypes.AUDIO_WEBM : MimeTypes.AUDIO_MP4;
+            androidx.media3.exoplayer.source.MediaSource aSrc = msf.createMediaSource(new MediaItem.Builder().setUri(activeYtAudioUrl).setMimeType(audMime).build());
             androidx.media3.exoplayer.source.MergingMediaSource merged = new androidx.media3.exoplayer.source.MergingMediaSource(true, vSrc, aSrc);
-            if (seekMs > 10000) player.setMediaSource(merged, seekMs); else player.setMediaSource(merged);
+            if (effSeek > 10000 || (pendingFailoverSeekMs > 0L && effSeek > 0L)) player.setMediaSource(merged, effSeek); else player.setMediaSource(merged);
         } else {
-            if (seekMs > 10000) player.setMediaItem(item.build(), seekMs); else player.setMediaItem(item.build());
+            if (effSeek > 10000 || (pendingFailoverSeekMs > 0L && effSeek > 0L)) player.setMediaItem(item.build(), effSeek); else player.setMediaItem(item.build());
         }
         player.prepare();
         player.play();
@@ -1718,8 +1936,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         vlcStateFlag = Player.STATE_BUFFERING;
         vlcPlayingFlag = false;
         vlcDurationMs = 0;
-        vlcTimeMs = seekMs > 0 ? seekMs : 0;
-        vlcPendingSeekMs = seekMs > 10000 ? seekMs : -1;
+        long effSeek = pendingFailoverSeekMs > 0L ? pendingFailoverSeekMs : seekMs;
+        vlcTimeMs = effSeek > 0 ? effSeek : 0;
+        vlcPendingSeekMs = (pendingFailoverSeekMs > 0L || effSeek > 10000) ? effSeek : -1;
         spinner.setVisibility(View.VISIBLE);
 
         try {
@@ -1822,9 +2041,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 vlcPlayingFlag = true;
                 spinner.setVisibility(View.GONE);
                 onVlcReady();
-                if (vlcPendingSeekMs > 10000) {
+                if (vlcPendingSeekMs > 0L) {
                     long t = vlcPendingSeekMs;
                     vlcPendingSeekMs = -1;
+                    pendingFailoverSeekMs = -1L;
                     vlcPlayer.setTime(t);
                     vlcTimeMs = t;
                 }
@@ -1845,7 +2065,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 showControls();
                 break;
             case org.videolan.libvlc.MediaPlayer.Event.TimeChanged:
-                if (timeChanged >= 0) vlcTimeMs = timeChanged;
+                if (timeChanged >= 0) {
+                    vlcTimeMs = timeChanged;
+                    if (!failoverInProgress && timeChanged > 0L) lastValidPositionMs = timeChanged;
+                }
                 long l2 = vlcPlayer.getLength();
                 if (l2 > 0) vlcDurationMs = l2;
                 break;
@@ -1857,6 +2080,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 refreshChips();
                 break;
             case org.videolan.libvlc.MediaPlayer.Event.EndReached:
+                if (isPrematureStreamEnd()) {
+                    if (attemptProviderFailover("VLC_EOF")) break;
+                }
                 vlcStateFlag = Player.STATE_ENDED;
                 vlcPlayingFlag = false;
                 resume.remove(base);
@@ -1869,11 +2095,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 break;
             case org.videolan.libvlc.MediaPlayer.Event.EncounteredError:
                 Log.w(TAG, "LibVLC error on " + activeUrl);
+                long vCur = posMs();
+                if (vCur > lastValidPositionMs) lastValidPositionMs = vCur;
                 if (!exoTriedFallback && !isIptvIntent()) {
                     exoTriedFallback = true;
-                    long pos = Math.max(0L, posMs());
+                    long pos = Math.max(0L, lastValidPositionMs);
                     releaseVlcOnly();
                     startExoPlayer(activeUrl, pos);
+                    break;
+                }
+                if (!isIptvIntent() && attemptProviderFailover("VLC_ERROR")) {
                     break;
                 }
                 boolean isIptv = isIptvIntent();
@@ -1883,6 +2114,97 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 finish();
                 break;
         }
+    }
+
+    boolean isPrematureStreamEnd() {
+        if (failoverInProgress || isLiveNow() || isIptvIntent()) return false;
+        if (activeUrl == null || (!activeUrl.startsWith("http://") && !activeUrl.startsWith("https://"))
+            || activeUrl.startsWith("http://127.0.0.1:")) return false;
+        long dur = durMs();
+        long cur = Math.max(posMs(), lastValidPositionMs);
+        return dur > 90_000L && cur > 5_000L && cur < dur - 45_000L;
+    }
+
+    boolean attemptProviderFailover(String reason) {
+        if (failoverInProgress || isFinishing() || isDestroyed() || isIptvIntent()) return false;
+        if (activeUrl != null && (activeUrl.startsWith("file://") || activeUrl.startsWith("content://")
+            || activeUrl.startsWith("/storage/") || activeUrl.startsWith("http://127.0.0.1:"))) return false;
+        if (failoverSessionId == null || failoverSessionId.isEmpty()) {
+            PlaybackFailoverManager.FailoverSession created = PlaybackFailoverManager.getOrCreateFromIntent(getIntent());
+            failoverSessionId = created != null ? created.id : "";
+        }
+        PlaybackFailoverManager.FailoverSession sess = PlaybackFailoverManager.getSession(failoverSessionId);
+        if (sess == null || sess.attempts >= PlaybackFailoverManager.MAX_FAILOVER_HOPS) return false;
+
+        final long sceneMs = Math.max(lastValidPositionMs, Math.max(startedAt, posMs()));
+        lastValidPositionMs = sceneMs;
+        failoverInProgress = true;
+        final String failedUrl = activeUrl;
+        final String failedProvider = (getIntent() != null && getIntent().hasExtra("site"))
+            ? String.valueOf(getIntent().getStringExtra("site")) : "";
+        spinner.setVisibility(View.VISIBLE);
+        say("⚠ Proveedor caído (" + reason + ") · Cambiando de servidor en " + clock(sceneMs) + "…");
+        releaseExoOnly();
+        releaseVlcOnly();
+
+        App.io.execute(() -> {
+            PlaybackFailoverManager.SourceCandidate next = PlaybackFailoverManager.findReplacementStream(
+                failoverSessionId, failedUrl, failedProvider);
+            runOnUiThread(() -> {
+                failoverInProgress = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (next == null) {
+                    spinner.setVisibility(View.GONE);
+                    Toast.makeText(this, "No se encontró otro proveedor activo para continuar (" + reason + ")", Toast.LENGTH_LONG).show();
+                    setResult(RESULT_CANCELED);
+                    finish();
+                    return;
+                }
+                activeUrl = next.url;
+                activeMime = next.mime != null ? next.mime : "";
+                activeYtAudioUrl = next.audioUrl != null ? next.audioUrl : "";
+                base = Sniffer.path(activeUrl);
+                streamHeaders.clear();
+                streamUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+                try {
+                    if (next.headersJson != null && !next.headersJson.isEmpty()) {
+                        JSONObject hj = new JSONObject(next.headersJson);
+                        for (java.util.Iterator<String> it = hj.keys(); it.hasNext(); ) {
+                            String k = it.next();
+                            if (k.equalsIgnoreCase("User-Agent")) streamUa = hj.getString(k);
+                            else streamHeaders.put(k, hj.getString(k));
+                        }
+                    }
+                } catch (Exception ignored) { }
+                if (getIntent() != null) {
+                    getIntent().putExtra("url", activeUrl);
+                    getIntent().putExtra("mime", activeMime);
+                    getIntent().putExtra("ytAudioUrl", activeYtAudioUrl);
+                    getIntent().putExtra("dash", next.isDash);
+                    if (next.providerName != null && !next.providerName.isEmpty()) {
+                        getIntent().putExtra("site", next.providerName);
+                    }
+                    if (!next.subs.isEmpty()) {
+                        getIntent().putStringArrayListExtra("subs", new ArrayList<>(next.subs));
+                        if (!next.subLabels.isEmpty()) getIntent().putStringArrayListExtra("subLabels", new ArrayList<>(next.subLabels));
+                        if (!next.subLangs.isEmpty()) getIntent().putStringArrayListExtra("subLangs", new ArrayList<>(next.subLangs));
+                    }
+                    getIntent().putExtra("headers", next.headersJson != null ? next.headersJson : "{}");
+                }
+                vlcTriedFallback = false;
+                exoTriedFallback = false;
+                pendingFailoverSeekMs = sceneMs;
+                String provLabel = (next.providerName != null && !next.providerName.isEmpty()) ? next.providerName : "Servidor respaldo";
+                say("✓ " + provLabel + " · Reanudando en " + clock(sceneMs));
+                if (shouldStartWithVlc(activeUrl)) {
+                    startLibVlc(activeUrl, sceneMs);
+                } else {
+                    startExoPlayer(activeUrl, sceneMs);
+                }
+                refreshChips();
+            });
+        });
+        return true;
     }
 
     void onVlcReady() {
@@ -2097,21 +2419,25 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         boolean playing = playWhenReadyNow();
         playPause.setImageResource(playing ? R.drawable.ic_p_pause : R.drawable.ic_p_play);
         long dur = durMs(), pos = pending >= 0 ? pending : posMs();
-        boolean live = dur == C.TIME_UNSET || isLiveNow();
-        seek.setVisibility(live ? View.INVISIBLE : View.VISIBLE);
+        boolean live = isLiveNow();
+        boolean seekable = !live && dur > 0 && dur != C.TIME_UNSET;
+        seek.setVisibility(seekable ? View.VISIBLE : View.INVISIBLE);
         rew.setVisibility(live ? View.GONE : View.VISIBLE);
         fwd.setVisibility(live ? View.GONE : View.VISIBLE);
-        if (!live && !dragging) {
+        if (seekable && !dragging) {
             seek.setMax((int) dur);
             seek.setProgress((int) pos);
             seek.setSecondaryProgress((int) bufferedMs());
         }
-        if (live) {   // a red dot before the word
+        if (live) {   // a red dot before the word — shown ONLY for actual live streams
             android.text.SpannableString on = new android.text.SpannableString("\u25CF  " + App.t(R.string.player_live));
             on.setSpan(new android.text.style.ForegroundColorSpan(Home.ACCENT), 0, 1, 0);
             time.setText(on);
-        } else time.setText(clock(pos));
-        timeTotal.setText(live ? "" : clock(dur));
+            timeTotal.setText("");
+        } else {
+            time.setText(clock(pos));
+            timeTotal.setText(dur > 0 && dur != C.TIME_UNSET ? clock(dur) : "--:--");
+        }
         if (torrentStatusTv != null) {
             String tid = getIntent().getStringExtra("torrentItemId");
             if (tid != null && !tid.isEmpty()) {
@@ -2221,16 +2547,94 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         pickFromPage(page.servers, App.t(R.string.player_servers), App.t(R.string.player_no_servers));
     }
 
-    // Quality: the stream's own choices if it has several, else the page's quality list (a page that serves one playlist per quality)
+    // Quality: the stream's own choices if it has several, else YouTube session qualities or the page's quality list
     void pickQuality() {
         WebActivity page = WebActivity.active;
         if (page != null && !page.qualities.isEmpty() && (usingVlc || player == null || countVideo(player.getCurrentTracks()) <= 1)) {
             pickFromPage(page.qualities, App.t(R.string.player_quality), App.t(R.string.player_no_quality));
-        } else if (!usingVlc && player != null) {
+        } else if (!usingVlc && player != null && countVideo(player.getCurrentTracks()) > 1) {
             pickVideo(player.getCurrentTracks());
+        } else if (!usingVlc && player != null && ytQualityCandidates().size() > 1) {
+            pickYouTubeQuality();
         } else {
             say(App.t(R.string.player_no_quality));
         }
+    }
+
+    private List<PlaybackFailoverManager.SourceCandidate> ytQualityCandidates() {
+        List<PlaybackFailoverManager.SourceCandidate> out = new ArrayList<>();
+        PlaybackFailoverManager.FailoverSession fs = PlaybackFailoverManager.getSession(failoverSessionId);
+        if (fs == null) return out;
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        synchronized (fs) {
+            for (PlaybackFailoverManager.SourceCandidate c : fs.candidates) {
+                if (c == null || c.url.isEmpty() || fs.deadUrls.contains(c.url)) continue;
+                String key = c.height + "|" + c.fps + "|" + c.ext + "|" + (c.mime != null && c.mime.contains("mpegURL"));
+                if (seen.add(key)) out.add(c);
+            }
+        }
+        return out;
+    }
+
+    private void pickYouTubeQuality() {
+        List<PlaybackFailoverManager.SourceCandidate> cands = ytQualityCandidates();
+        if (cands.isEmpty()) { say(App.t(R.string.player_no_quality)); return; }
+        String[] labels = new String[cands.size()];
+        boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
+        for (int i = 0; i < cands.size(); i++) {
+            PlaybackFailoverManager.SourceCandidate c = cands.get(i);
+            String baseLbl = !c.providerName.isEmpty() ? c.providerName : (c.height > 0 ? c.height + "p" : "Auto HD");
+            boolean needVip = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, c.height, baseLbl);
+            labels[i] = baseLbl + (needVip ? "  👑 4K VIP" : "") + (c.url.equals(activeUrl) ? "  \u2713" : "");
+        }
+        sheet(App.t(R.string.player_quality), labels, (d, i) -> {
+            PlaybackFailoverManager.SourceCandidate c = cands.get(i);
+            String baseLbl = !c.providerName.isEmpty() ? c.providerName : (c.height > 0 ? c.height + "p" : "");
+            if (NexusVipEntitlements.isQualityRequiresVip(this, c.height, baseLbl)) {
+                NexusVipEntitlements.showVipUpgradeDialog(
+                    this,
+                    "La reproducción en calidad superior a HD 1080p (" + (c.height > 0 ? c.height + "p" : baseLbl) + ") requiere Nexus VIP (7 USDT/mes)."
+                );
+                return;
+            }
+            long at = Math.max(0L, posMs());
+            activeUrl = c.url;
+            activeMime = c.mime != null ? c.mime : "";
+            if (activeMime.contains("mpegURL")) {
+                activeYtAudioUrl = "";
+            } else if (!c.audioUrl.isEmpty()) {
+                if (activeYtAudioUrl.isEmpty() || !ytAudioUrls.contains(activeYtAudioUrl)) {
+                    activeYtAudioUrl = c.audioUrl;
+                }
+            } else {
+                activeYtAudioUrl = "";
+            }
+            applyStreamHeadersJson(c.headersJson);
+            if (getIntent() != null) {
+                getIntent().putExtra("url", activeUrl);
+                getIntent().putExtra("mime", activeMime);
+                getIntent().putExtra("ytAudioUrl", activeYtAudioUrl);
+                getIntent().putExtra("headers", c.headersJson != null ? c.headersJson : "{}");
+            }
+            pendingFailoverSeekMs = at;
+            say(!c.providerName.isEmpty() ? c.providerName : (c.height > 0 ? c.height + "p" : App.t(R.string.player_auto)));
+            startExoPlayer(activeUrl, at);
+            refreshChips();
+        });
+    }
+
+    private void applyStreamHeadersJson(String headersJson) {
+        streamHeaders.clear();
+        streamUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+        if (headersJson == null || headersJson.isEmpty()) return;
+        try {
+            JSONObject hj = new JSONObject(headersJson);
+            for (java.util.Iterator<String> it = hj.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (k.equalsIgnoreCase("User-Agent")) streamUa = hj.getString(k);
+                else streamHeaders.put(k, hj.getString(k));
+            }
+        } catch (Exception ignored) { }
     }
 
     void pickFromPage(Map<String, String[]> list, String title, String none) {
@@ -2249,6 +2653,12 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     static int countVideo(Tracks t) {
         int n = 0;
         for (Tracks.Group g : t.getGroups()) if (g.getType() == C.TRACK_TYPE_VIDEO) for (int i = 0; i < g.length; i++) if (g.isTrackSupported(i)) n++;
+        return n;
+    }
+
+    static int countAudio(Tracks t) {
+        int n = 0;
+        for (Tracks.Group g : t.getGroups()) if (g.getType() == C.TRACK_TYPE_AUDIO) for (int i = 0; i < g.length; i++) if (g.isTrackSupported(i)) n++;
         return n;
     }
 
@@ -2280,14 +2690,32 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             }
         }
         List<String> labels = new ArrayList<>();
+        List<Integer> heights = new ArrayList<>();
         List<TrackSelectionOverride> picks = new ArrayList<>();
-        labels.add(App.t(R.string.player_auto));
+        boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
+        labels.add(vipUnlocked ? App.t(R.string.player_auto) : App.t(R.string.player_auto) + " (máx HD 1080p)");
+        heights.add(0);
         picks.add(null);
         for (Map.Entry<Integer, TrackSelectionOverride> en : byKey.entrySet()) {
-            labels.add(names.get(en.getKey()));
+            int trackHeight = en.getKey() / 1000;
+            String lbl = names.get(en.getKey());
+            if (!vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, trackHeight, lbl)) {
+                lbl = lbl + "  👑 VIP";
+            }
+            labels.add(lbl);
+            heights.add(trackHeight);
             picks.add(en.getValue());
         }
         sheet(App.t(R.string.player_quality), labels.toArray(new String[0]), (d, i) -> {
+            int selHeight = heights.get(i);
+            String selLabel = labels.get(i);
+            if (NexusVipEntitlements.isQualityRequiresVip(this, selHeight, selLabel)) {
+                NexusVipEntitlements.showVipUpgradeDialog(
+                    this,
+                    "La calidad " + (selHeight > 0 ? selHeight + "p" : "4K+") + " es exclusiva de Nexus VIP (7 USDT/mes). En plan gratis solo está disponible hasta HD 1080p."
+                );
+                return;
+            }
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO);
             if (picks.get(i) != null) b.addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
@@ -2311,6 +2739,42 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             if (labels.isEmpty()) { say(App.t(R.string.player_no_audio)); return; }
             sheet(App.t(R.string.player_audio), labels.toArray(new String[0]), (d, i) -> {
                 if (vlcPlayer != null) vlcPlayer.setAudioTrack(ids.get(i));
+                refreshChips();
+            });
+            return;
+        }
+        if (player != null && ytAudioUrls.size() > 1 && countAudio(player.getCurrentTracks()) <= 1) {
+            String[] labels = new String[ytAudioUrls.size()];
+            for (int i = 0; i < ytAudioUrls.size(); i++) {
+                boolean active = ytAudioUrls.get(i).equals(activeYtAudioUrl);
+                labels[i] = ytAudioLabels.get(i) + (active ? "  \u2713" : "");
+            }
+            sheet("🔊 Pista de audio / Auto-doblaje", labels, (d, i) -> {
+                long at = Math.max(0L, posMs());
+                activeYtAudioUrl = ytAudioUrls.get(i);
+                activeYtAudioLabel = ytAudioLabels.get(i);
+                // If currently playing HLS manifest, switch to adaptive video+audio pair so the chosen dub plays immediately
+                if (activeUrl.contains(".m3u8")) {
+                    for (PlaybackFailoverManager.SourceCandidate c : ytQualityCandidates()) {
+                        if (!c.url.contains(".m3u8") && !c.url.isEmpty()) {
+                            activeUrl = c.url;
+                            activeMime = c.mime != null ? c.mime : "video/mp4";
+                            applyStreamHeadersJson(c.headersJson);
+                            break;
+                        }
+                    }
+                }
+                if (getIntent() != null) {
+                    getIntent().putExtra("url", activeUrl);
+                    getIntent().putExtra("mime", activeMime);
+                    getIntent().putExtra("ytAudioUrl", activeYtAudioUrl);
+                    getIntent().putExtra("ytAudioLabel", activeYtAudioLabel);
+                }
+                String lang = ytAudioLangs.get(i);
+                if (!lang.isEmpty()) App.prefs.edit().putString("audioLang", lang).apply();
+                pendingFailoverSeekMs = at;
+                say("🔊 " + activeYtAudioLabel);
+                startExoPlayer(activeUrl, at);
                 refreshChips();
             });
             return;
@@ -2634,12 +3098,237 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             acts.add(() -> EpgManager.showGuideDialog(this, currentFavoriteChannel(), DvrRecorder::scheduleProgram));
             icons.add(R.drawable.ic_live);
         }
+        if (getIntent() != null && getIntent().hasExtra("ytId") && !String.valueOf(getIntent().getStringExtra("ytId")).isEmpty()) {
+            labels.add("💬 Descripción, Likes y Comentarios");
+            acts.add(this::showYouTubeInfoAndCommentsSheet);
+            icons.add(R.drawable.ic_info);
+        }
         labels.add(App.t(R.string.player_home));
         acts.add(() -> Home.goHome(this));
         icons.add(R.drawable.ic_p_home);
         int[] ids = new int[icons.size()];
         for (int i = 0; i < ids.length; i++) ids[i] = icons.get(i);
         sheet(App.t(R.string.player_more), labels.toArray(new String[0]), ids, (d, i) -> acts.get(i).run());
+    }
+
+    void showYouTubeInfoAndCommentsSheet() {
+        String ytId = getIntent() != null ? getIntent().getStringExtra("ytId") : null;
+        if (ytId == null || ytId.isEmpty() || isFinishing()) return;
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(Home.BG);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(14), dp(16), dp(16));
+        sv.addView(box);
+
+        String baseTitle = title != null ? title.getText().toString() : "";
+        TextView headTv = new TextView(this);
+        headTv.setText(baseTitle);
+        headTv.setTextColor(Color.WHITE);
+        headTv.setTextSize(16f);
+        headTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        box.addView(headTv);
+
+        ProgressBar pb = new ProgressBar(this);
+        box.addView(pb, new LinearLayout.LayoutParams(dp(26), dp(26)));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+            .setView(sv)
+            .setNegativeButton(R.string.home_close, null)
+            .create();
+        dlg.show();
+
+        App.io.execute(() -> {
+            YouTubeEngine.VideoDetail detail = activeYtDetail != null ? activeYtDetail : YouTubeEngine.fetchVideoDetail(ytId);
+            activeYtDetail = detail;
+            runOnUiThread(() -> {
+                if (!dlg.isShowing() || isFinishing()) return;
+                box.removeAllViews();
+
+                TextView tTv = new TextView(this);
+                tTv.setText(detail.title.isEmpty() ? baseTitle : detail.title);
+                tTv.setTextColor(Color.WHITE);
+                tTv.setTextSize(16f);
+                tTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                box.addView(tTv);
+
+                if (!detail.viewsText.isEmpty() || !detail.publishedText.isEmpty()) {
+                    TextView mTv = new TextView(this);
+                    mTv.setText(detail.viewsText + (detail.publishedText.isEmpty() ? "" : " · " + detail.publishedText));
+                    mTv.setTextColor(Home.MUTED);
+                    mTv.setTextSize(12f);
+                    mTv.setPadding(0, dp(3), 0, dp(8));
+                    box.addView(mTv);
+                }
+
+                // Channel + Subscribe + Like buttons
+                LinearLayout actBar = new LinearLayout(this);
+                actBar.setGravity(Gravity.CENTER_VERTICAL);
+                actBar.setPadding(0, dp(4), 0, dp(8));
+
+                final boolean[] sub = {detail.channelSubscribed};
+                TextView subBtn = new TextView(this);
+                subBtn.setText(sub[0] ? "✓ Suscrito" : "Suscribirse");
+                subBtn.setTextColor(Color.WHITE);
+                subBtn.setTextSize(12.5f);
+                subBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                subBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+                subBtn.setBackground(Home.rounded(sub[0] ? 0xFF22C55E : 0xFFFF2D55, dp(12)));
+                subBtn.setOnClickListener(v -> {
+                    if (!YouTubeEngine.isLoggedIn()) {
+                        startActivityForResult(new Intent(this, YouTubeAuthActivity.class), 945);
+                        return;
+                    }
+                    boolean next = !sub[0];
+                    sub[0] = next;
+                    subBtn.setText(next ? "✓ Suscrito" : "Suscribirse");
+                    subBtn.setBackground(Home.rounded(next ? 0xFF22C55E : 0xFFFF2D55, dp(12)));
+                    YouTubeEngine.ChannelItem ci = new YouTubeEngine.ChannelItem();
+                    ci.channelId = !detail.channelId.isEmpty() ? detail.channelId : String.valueOf(getIntent().getStringExtra("ytChannelId"));
+                    ci.name = detail.channelName;
+                    App.io.execute(() -> YouTubeEngine.toggleSubscribeChannel(ci, next));
+                });
+                actBar.addView(subBtn);
+
+                final String[] lk = {detail.likeStatus.isEmpty() ? "INDIFFERENT" : detail.likeStatus};
+                TextView likeBtn = new TextView(this);
+                likeBtn.setText("👍 " + (detail.likesText.isEmpty() ? "Me gusta" : detail.likesText));
+                likeBtn.setTextColor("LIKE".equals(lk[0]) ? 0xFF4ADE80 : Color.WHITE);
+                likeBtn.setTextSize(12.5f);
+                likeBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+                likeBtn.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+                LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(-2, -2);
+                lbp.leftMargin = dp(8);
+                likeBtn.setLayoutParams(lbp);
+                likeBtn.setOnClickListener(v -> {
+                    if (!YouTubeEngine.isLoggedIn()) {
+                        startActivityForResult(new Intent(this, YouTubeAuthActivity.class), 945);
+                        return;
+                    }
+                    String act = "LIKE".equals(lk[0]) ? "INDIFFERENT" : "LIKE";
+                    lk[0] = act;
+                    likeBtn.setTextColor("LIKE".equals(act) ? 0xFF4ADE80 : Color.WHITE);
+                    App.io.execute(() -> YouTubeEngine.likeVideo(ytId, act));
+                });
+                actBar.addView(likeBtn);
+                box.addView(actBar);
+
+                if (!detail.description.isEmpty()) {
+                    TextView dTv = new TextView(this);
+                    dTv.setText(detail.description);
+                    dTv.setTextColor(Home.TEXT);
+                    dTv.setTextSize(12.5f);
+                    dTv.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    dTv.setBackground(Home.rounded(Home.CARD, dp(10)));
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+                    dlp.bottomMargin = dp(10);
+                    box.addView(dTv, dlp);
+                }
+
+                TextView cHead = new TextView(this);
+                cHead.setText("Comentarios (" + detail.comments.size() + ")");
+                cHead.setTextColor(Home.ACCENT_LIGHT);
+                cHead.setTextSize(14f);
+                cHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                cHead.setPadding(0, dp(4), 0, dp(6));
+                box.addView(cHead);
+
+                LinearLayout listWrap = new LinearLayout(this);
+                listWrap.setOrientation(LinearLayout.VERTICAL);
+
+                LinearLayout comp = new LinearLayout(this);
+                comp.setGravity(Gravity.CENTER_VERTICAL);
+                comp.setPadding(dp(8), dp(4), dp(4), dp(4));
+                comp.setBackground(Home.rounded(Home.CARD, dp(10)));
+                android.widget.EditText inp = new android.widget.EditText(this);
+                inp.setHint("Escribe un comentario…");
+                inp.setTextColor(Color.WHITE);
+                inp.setHintTextColor(Home.MUTED);
+                inp.setTextSize(13f);
+                inp.setBackground(null);
+                comp.addView(inp, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView send = new TextView(this);
+                send.setText("Enviar");
+                send.setTextColor(Color.WHITE);
+                send.setPadding(dp(10), dp(8), dp(10), dp(8));
+                send.setBackground(Home.rounded(0xFFFF2D55, dp(10)));
+                send.setOnClickListener(btn -> {
+                    String msgTxt = inp.getText().toString().trim();
+                    if (msgTxt.isEmpty()) return;
+                    if (!YouTubeEngine.isLoggedIn()) {
+                        startActivityForResult(new Intent(this, YouTubeAuthActivity.class), 945);
+                        return;
+                    }
+                    App.io.execute(() -> {
+                        YouTubeEngine.CommentItem posted = YouTubeEngine.postComment(ytId, detail.createCommentParams, msgTxt);
+                        runOnUiThread(() -> {
+                            if (posted != null) {
+                                inp.setText("");
+                                addSimpleCommentRow(listWrap, posted, ytId, true);
+                                say("✓ Comentario publicado");
+                            } else {
+                                say("No se pudo publicar el comentario");
+                            }
+                        });
+                    });
+                });
+                comp.addView(send);
+                LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(-1, -2);
+                cplp.bottomMargin = dp(8);
+                box.addView(comp, cplp);
+                box.addView(listWrap, new LinearLayout.LayoutParams(-1, -2));
+
+                if (detail.comments.isEmpty()) {
+                    TextView em = new TextView(this);
+                    em.setText("No hay comentarios públicos.");
+                    em.setTextColor(Home.MUTED);
+                    listWrap.addView(em);
+                } else {
+                    for (YouTubeEngine.CommentItem c : detail.comments) {
+                        addSimpleCommentRow(listWrap, c, ytId, false);
+                    }
+                }
+            });
+        });
+    }
+
+    private void addSimpleCommentRow(LinearLayout wrap, YouTubeEngine.CommentItem c, String ytId, boolean atTop) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        row.setBackground(Home.rounded(Home.CARD, dp(10)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(6);
+        row.setLayoutParams(lp);
+        if (c.isPinned) {
+            TextView pin = new TextView(this);
+            pin.setText("📌 Comentario fijado");
+            pin.setTextColor(0xFF4ADE80);
+            pin.setTextSize(11f);
+            pin.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            row.addView(pin);
+        }
+        TextView au = new TextView(this);
+        au.setText((c.authorName.isEmpty() ? "Usuario" : c.authorName)
+            + (c.isCreator ? " ✓" : "")
+            + (c.publishedText.isEmpty() ? "" : " · " + c.publishedText)
+            + (c.isHearted ? " ❤️" : ""));
+        au.setTextColor(Home.MUTED);
+        au.setTextSize(11.5f);
+        row.addView(au);
+        TextView tx = new TextView(this);
+        tx.setText(c.text);
+        tx.setTextColor(Color.WHITE);
+        tx.setTextSize(13f);
+        tx.setPadding(0, dp(3), 0, dp(3));
+        row.addView(tx);
+        TextView st = new TextView(this);
+        st.setText("👍 " + (c.likesText.isEmpty() ? "0" : c.likesText)
+            + (c.replyCount > 0 ? "  ·  💬 " + c.replyCount : ""));
+        st.setTextColor(Home.ACCENT_LIGHT);
+        st.setTextSize(11f);
+        row.addView(st);
+        if (atTop) wrap.addView(row, 0); else wrap.addView(row);
     }
 
     void checkSmartDownloadProgress(boolean forceEnd) {
@@ -2774,7 +3463,19 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             plan.kind = "av";
             plan.ext = "mp4";
             plan.height = getIntent().getIntExtra("ytHeight", 1080);
-            showConfirm(base, plan, null);
+            long ytSz = getIntent().getLongExtra("ytSizeBytes", 0L);
+            if (ytSz > 0L) {
+                plan.total = ytSz;
+                showConfirm(base, plan, null);
+                return;
+            }
+            say(App.t(R.string.dl_checking));
+            App.io.execute(() -> {
+                long vs = Downloads.probeContentLength(url, headers);
+                long as = Downloads.probeContentLength(ytAudio, headers);
+                if (vs > 0L) plan.total = vs + Math.max(0L, as);
+                runOnUiThread(() -> showConfirm(base, plan, null));
+            });
             return;
         }
         boolean dash = getIntent().getBooleanExtra("dash", false);
@@ -2797,6 +3498,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         String name = custom != null ? custom : Downloads.fileBase(base, plan.height);
         if (plan.qualities.size() > 1) {
             Downloads.Plan.QualityOption curQ = plan.qualities.get(Math.max(0, Math.min(plan.selectedQuality, plan.qualities.size() - 1)));
+            long qBytes = curQ.sizeBytes > 0L ? curQ.sizeBytes : plan.total;
+            String qSizeNote = qBytes > 0L ? "  (" + Downloads.formatSize(qBytes) + ")" : "";
             Runnable[] edits = {
                 () -> Subs.pickName(this, name, n -> showConfirm(base, plan, n)),
                 () -> {
@@ -2809,6 +3512,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                             Downloads.Plan.QualityOption chosen = plan.qualities.get(i);
                             if (chosen.height > 0) plan.height = chosen.height;
                             if (!chosen.ext.isEmpty()) plan.ext = chosen.ext;
+                            if (chosen.sizeBytes > 0L) plan.total = chosen.sizeBytes;
                             showConfirm(base, plan, custom);
                         })
                         .setNegativeButton(android.R.string.cancel, (d, w) -> showConfirm(base, plan, custom))
@@ -2818,16 +3522,17 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 () -> Subs.pickFolder(this, () -> showConfirm(base, plan, custom))};
             Subs.ask(this, App.t(R.string.dl_confirm_title),
                 new int[]{R.drawable.ic_movie, R.drawable.ic_p_quality, R.drawable.ic_folder},
-                new String[]{name + "." + plan.ext, App.t(R.string.dl_quality) + ": " + curQ.label, Downloads.folderPath()},
+                new String[]{name + "." + plan.ext + qSizeNote, App.t(R.string.dl_quality) + ": " + curQ.label, Downloads.folderPath()},
                 R.drawable.ic_download, App.t(R.string.player_download), () -> download(name, plan),
                 edits, new String[]{App.t(R.string.dl_name_change), App.t(R.string.dl_quality_change), App.t(R.string.dl_folder_change)});
             return;
         }
+        String singleSz = plan.total > 0L ? "  (" + Downloads.formatSize(plan.total) + ")" : "";
         Runnable[] edits = {
             () -> Subs.pickName(this, name, n -> showConfirm(base, plan, n)),
             () -> Subs.pickFolder(this, () -> showConfirm(base, plan, custom))};
         Subs.ask(this, App.t(R.string.dl_confirm_title), new int[]{R.drawable.ic_movie, R.drawable.ic_folder},
-            new String[]{name + "." + plan.ext, Downloads.folderPath()},
+            new String[]{name + "." + plan.ext + singleSz, Downloads.folderPath()},
             R.drawable.ic_download, App.t(R.string.player_download), () -> download(name, plan),
             edits, new String[]{App.t(R.string.dl_name_change), App.t(R.string.dl_folder_change)});
     }
@@ -2895,7 +3600,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             skipBtn.setText(App.t(R.string.player_next_episode, next[0], next[1]));
         } else {
             boolean ytSponsorAuto = "sponsor".equals(now.kind) && App.prefs.getBoolean("ytSponsorBlock", true);
-            if (!end && (ytSponsorAuto || App.prefs.getBoolean("autoSkip", false)) && isPlayingNow()) {
+            if (!end && (ytSponsorAuto || App.prefs.getBoolean("autoSkip", true)) && isPlayingNow()) {
                 skipShown = now;
                 pressSkip();
                 say("sponsor".equals(now.kind) ? App.t(R.string.yt_sponsorblock_skipped)
@@ -3254,7 +3959,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     static final int BOOST_ULTRA_MAX = 30;  // up to 300% (+30 dB) unlocked at Level 15
 
     static int maxBoostAllowed() {
-        return LevelsRewards.isVolume300Unlocked() ? BOOST_ULTRA_MAX : BOOST_BASE_MAX;
+        return BOOST_ULTRA_MAX;
     }
 
     /** Settings, Volume boost: the dB every video starts with. */
@@ -3310,8 +4015,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             if (had) player.setAudioSessionId(((AudioManager) getSystemService(AUDIO_SERVICE)).generateAudioSessionId());
             return;
         }
-        // Soft perceptual gain curve keeps headroom clean when approaching 300%
-        float safeGainDb = rawDb <= 20f ? (rawDb * 0.90f) : (18.0f + (rawDb - 20f) * 0.65f);
+        // Smooth perceptual gain curve keeps generous dynamic headroom all the way to 300%
+        float safeGainDb = rawDb <= 15f
+            ? (rawDb * 0.92f)
+            : (rawDb <= 24f ? (13.8f + (rawDb - 15f) * 0.65f) : (19.65f + (rawDb - 24f) * 0.45f));
         float boostRatio = Math.min(1f, rawDb / 30f);
         int sessionId = player.getAudioSessionId();
         if (sessionId == 0) return;
@@ -3383,7 +4090,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 booster.setTargetGain(safeGainMb);
                 booster.setEnabled(true);
             }
-            if (voice > 0 || boostRatio > 0.35f) {
+            if (voice > 0 || rawDb > 12f) {
                 voices = new android.media.audiofx.Equalizer(0, sessionId);
                 short[] range = voices.getBandLevelRange();
                 for (short b = 0; b < voices.getNumberOfBands(); b++) {

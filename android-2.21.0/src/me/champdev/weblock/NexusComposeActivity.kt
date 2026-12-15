@@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,12 @@ data object RouteModules
 @Serializable
 data object RouteExtractors
 
+@Serializable
+data object RouteVip
+
+@Serializable
+data object RouteGuide
+
 private data class NavTab(
     val route: Any,
     val label: String,
@@ -93,6 +101,8 @@ class NexusComposeActivity : ComponentActivity() {
         const val TAB_OVERVIEW = "overview"
         const val TAB_MODULES = "modules"
         const val TAB_EXTRACTORS = "extractors"
+        const val TAB_VIP = "vip"
+        const val TAB_GUIDE = "guide"
 
         @JvmStatic
         fun open(context: Context, startTab: String = TAB_OVERVIEW): Intent {
@@ -119,15 +129,19 @@ private fun NexusComposeShell(
         when (initialTab) {
             NexusComposeActivity.TAB_MODULES -> RouteModules
             NexusComposeActivity.TAB_EXTRACTORS -> RouteExtractors
+            NexusComposeActivity.TAB_VIP -> RouteVip
+            NexusComposeActivity.TAB_GUIDE -> RouteGuide
             else -> RouteOverview
         }
     }
 
     val tabs = remember {
         listOf(
-            NavTab(RouteOverview, "Centro M3", Icons.Filled.Dashboard, "nav_overview"),
+            NavTab(RouteOverview, "Centro", Icons.Filled.Dashboard, "nav_overview"),
             NavTab(RouteModules, "Módulos", Icons.Filled.CloudDownload, "nav_modules"),
-            NavTab(RouteExtractors, "Extractores", Icons.Filled.Extension, "nav_extractors")
+            NavTab(RouteExtractors, "Extractores", Icons.Filled.Extension, "nav_extractors"),
+            NavTab(RouteVip, "VIP", Icons.Filled.WorkspacePremium, "nav_vip"),
+            NavTab(RouteGuide, "Guía", Icons.Filled.MenuBook, "nav_guide")
         )
     }
 
@@ -143,7 +157,7 @@ private fun NexusComposeShell(
     val currentDest = backStackEntry?.destination
 
     Scaffold(
-        containerColor = NexusPalette.VoidBg,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -165,15 +179,15 @@ private fun NexusComposeShell(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = NexusPalette.SurfaceDark,
-                    titleContentColor = NexusPalette.TextPrimary,
-                    navigationIconContentColor = NexusPalette.CyberCyan
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.primary
                 )
             )
         },
         bottomBar = {
             if (!useRail) {
-                NavigationBar(containerColor = NexusPalette.SurfaceDark) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
                         NavigationBarItem(
@@ -200,7 +214,7 @@ private fun NexusComposeShell(
                 .padding(innerPadding)
         ) {
             if (useRail) {
-                NavigationRail(containerColor = NexusPalette.SurfaceDark) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
                         NavigationRailItem(
@@ -235,6 +249,9 @@ private fun NexusComposeShell(
                         },
                         onOpenExtractors = {
                             navController.navigate(RouteExtractors) { launchSingleTop = true }
+                        },
+                        onOpenVip = {
+                            navController.navigate(RouteVip) { launchSingleTop = true }
                         }
                     )
                 }
@@ -243,7 +260,6 @@ private fun NexusComposeShell(
                         state = state,
                         onInstallModule = viewModel::installModule,
                         onInstallAll = viewModel::installAllModules,
-                        onCheckYtDlpUpdate = viewModel::checkYtDlpUpdate,
                         onUninstallModule = viewModel::uninstallModule
                     )
                 }
@@ -256,6 +272,23 @@ private fun NexusComposeShell(
                         onTestUrl = viewModel::testExtractorUrl,
                         onResetDefaults = viewModel::resetExtractors
                     )
+                }
+                composable<RouteVip> {
+                    VipMembershipScreen(
+                        state = state,
+                        onSaveServerConfig = viewModel::saveVipServerConfig,
+                        onRefreshStatus = { viewModel.refreshVipStatus(showFeedback = true) },
+                        onSignIn = viewModel::signInVip,
+                        onSignUp = viewModel::signUpVip,
+                        onSignOut = viewModel::signOutVip,
+                        onBuyVip = viewModel::startVipCheckout,
+                        onAdminLookup = viewModel::adminLookupVip,
+                        onAdminGrant = viewModel::adminGrantVip,
+                        onAdminRevoke = viewModel::adminRevokeVip
+                    )
+                }
+                composable<RouteGuide> {
+                    NexusGuideScreen()
                 }
             }
         }

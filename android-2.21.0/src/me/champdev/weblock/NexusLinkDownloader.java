@@ -14,12 +14,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Link-to-Video & Music Resolver + Downloader for NEXUS Player.
- * Extracts playable & downloadable Video/Audio/Torrent streams from any pasted URL
+ * Link-to-Video & Music Resolver for NEXUS.
+ * Extracts playable & downloadable Video/Audio/Torrent streams from any URL
  * (YouTube, YouTube Music, SoundCloud, TikTok, Vimeo, Bandcamp, direct MP4/MKV/MP3/M4A,
  * HLS .m3u8, DASH .mpd, magnet/torrent, Stremio stream URLs, and generic HTML pages)
- * while showcasing & integrating Offlinio (Stremio), SendToKodi (+1000 sitios yt-dlp),
- * yt-dlp_a_kodi, and CloudStream Invidious (MegaRepo).
+ * while exposing Offlinio (Stremio), SendToKodi, and CloudStream Invidious (MegaRepo).
  */
 final class NexusLinkDownloader {
 
@@ -50,6 +49,7 @@ final class NexusLinkDownloader {
         String audioUrl = "";
         String ext = "mp4";
         int height;
+        long sizeBytes;
         boolean isAudioOnly;
         boolean isTorrent;
         boolean isDash;
@@ -79,26 +79,17 @@ final class NexusLinkDownloader {
         new LinkAddonInfo(
             "kodi_sendtokodi",
             "KODI",
-            "SendToKodi (+1000 sitios vía yt-dlp)",
-            "Recibe enlaces desde navegador o app y reproduce/descarga +1000 sitios (YouTube, SoundCloud, Bandcamp, Vimeo, TikTok, etc.).",
+            "SendToKodi (Extractor Web)",
+            "Recibe enlaces desde navegador o app y reproduce/descarga sitios compatibles (YouTube, SoundCloud, Bandcamp, Vimeo, TikTok, etc.).",
             "https://firsttris.github.io/plugin.video.sendtokodi/",
             "https://firsttris.github.io/plugin.video.sendtokodi/",
-            "El extractor de enlaces integrado de NEXUS reproduce y descarga por URL siguiendo el mismo estándar multiproveedor."
-        ),
-        new LinkAddonInfo(
-            "kodi_ytdlp",
-            "KODI",
-            "yt-dlp_a_kodi",
-            "Usa yt-dlp directamente para extraer, ver y descargar transmisiones y audio de cientos de sitios por enlace.",
-            "https://github.com/aportela/plugin.video.yt-dlp_to_kodi",
-            "https://github.com/aportela/plugin.video.yt-dlp_to_kodi",
-            "Requisito en Kodi externo: tener yt-dlp en el sistema. En NEXUS el extractor nativo funciona sin PC ni Termux."
+            "El extractor integrado de NEXUS reproduce por URL siguiendo el mismo estándar multiproveedor."
         ),
         new LinkAddonInfo(
             "cs_invidious_link",
             "CLOUDSTREAM",
             "Extensión Invidious (MegaRepo)",
-            "Accede al catálogo de YouTube/música vía Invidious y NewPipe sin anuncios; pega el enlace aquí para descargar directo.",
+            "Accede al catálogo de YouTube/música vía Invidious y NewPipe sin anuncios.",
             "https://raw.githubusercontent.com/self-similarity/MegaRepo/builds/repo.json",
             "https://cloudstream.miraheze.org/wiki/List_of_extensions",
             "Repositorio oficial para CloudStream: self-similarity MegaRepo."
@@ -169,6 +160,7 @@ final class NexusLinkDownloader {
                 opt.audioUrl = so.audioUrl;
                 opt.ext = so.ext.isEmpty() ? (so.isAudioOnly ? "m4a" : "mp4") : so.ext;
                 opt.height = so.height;
+                opt.sizeBytes = so.sizeBytes;
                 opt.isAudioOnly = so.isAudioOnly;
                 opt.headersJson = so.headersJson;
                 out.streams.add(opt);
@@ -203,6 +195,12 @@ final class NexusLinkDownloader {
             if (!bc.streams.isEmpty()) return bc;
         }
 
+        // 6b. Spotify track URL -> oEmbed / HTML meta -> Audio stream candidates
+        if (low.contains("open.spotify.com/") || low.contains("spotify.link/")) {
+            ResolvedLink sp = analyzeSpotifyLink(url);
+            if (!sp.streams.isEmpty()) return sp;
+        }
+
         // 7. Audius track URL
         if (low.contains("audius.co/")) {
             ResolvedLink au = analyzeAudiusLink(url);
@@ -232,45 +230,32 @@ final class NexusLinkDownloader {
             }
         }
 
-        // 8. Generic HTTP(S) probe -> Direct Video/Audio/HLS/DASH OR HTML page media scraper (SendToKodi/yt-dlp pattern)
+        // 8. Generic HTTP(S) probe -> Direct Video/Audio/HLS/DASH OR HTML page media scraper
         ResolvedLink generic = analyzeGenericHttp(url);
-        if (!generic.streams.isEmpty()) return generic;
+        if (!generic.streams.isEmpty()) return populateOptionSizes(generic);
+        return populateOptionSizes(generic);
+    }
 
-        // 9. On-demand modular yt-dlp universal fallback (+1000 sites: TikTok, IG, X, Twitch, Vimeo, Reddit, Kick, etc.)
-        if (App.app != null && YtDlpEngine.isSupportedUrl(url)) {
-            YtDlpEngine.ResolvedMedia rm = YtDlpEngine.resolve(App.app, url, false);
-            if (rm != null && (!rm.formats.isEmpty() || !rm.directPlayUrl.isEmpty())) {
-                ResolvedLink yd = new ResolvedLink();
-                yd.sourceUrl = url;
-                yd.title = rm.title.isEmpty() ? generic.title : rm.title;
-                yd.thumbnail = rm.thumbnail;
-                yd.extractor = rm.extractor;
-                for (YtDlpEngine.FormatItem f : rm.formats) {
-                    if (f.url.isEmpty()) continue;
-                    DownloadOption opt = new DownloadOption();
-                    opt.label = f.label + " (yt-dlp)";
-                    opt.url = f.url;
-                    if (!f.hasVideo && f.hasAudio) {
-                        opt.isAudioOnly = true;
-                    } else if (f.hasVideo && !f.hasAudio && !rm.directAudioUrl.isEmpty()) {
-                        opt.audioUrl = rm.directAudioUrl;
-                    }
-                    opt.ext = f.ext.isEmpty() ? "mp4" : f.ext;
-                    opt.height = f.height;
-                    yd.streams.add(opt);
+    private static ResolvedLink populateOptionSizes(ResolvedLink link) {
+        if (link == null || link.streams.isEmpty()) return link;
+        int probed = 0;
+        for (DownloadOption opt : link.streams) {
+            if (opt == null || opt.isTorrent || opt.url.isEmpty()) continue;
+            String low = opt.url.toLowerCase(Locale.ROOT);
+            if (opt.sizeBytes <= 0L && !low.contains(".m3u8") && !opt.isDash && probed < 4) {
+                probed++;
+                long vLen = Downloads.probeContentLength(opt.url, opt.headersJson);
+                long aLen = !opt.audioUrl.isEmpty() ? Downloads.probeContentLength(opt.audioUrl, opt.headersJson) : 0L;
+                if (vLen > 0L) opt.sizeBytes = vLen + Math.max(0L, aLen);
+            }
+            if (opt.sizeBytes > 0L) {
+                String sz = Downloads.formatSize(opt.sizeBytes);
+                if (!sz.isEmpty() && !opt.label.contains(sz)) {
+                    opt.label = opt.label + " · " + sz;
                 }
-                if (yd.streams.isEmpty() && !rm.directPlayUrl.isEmpty()) {
-                    DownloadOption opt = new DownloadOption();
-                    opt.label = "Stream Principal (yt-dlp)";
-                    opt.url = rm.directPlayUrl;
-                    opt.audioUrl = rm.directAudioUrl;
-                    opt.ext = rm.directExt.isEmpty() ? "mp4" : rm.directExt;
-                    yd.streams.add(opt);
-                }
-                if (!yd.streams.isEmpty()) return yd;
             }
         }
-        return generic;
+        return link;
     }
 
     static ResolvedLink analyzeSoundCloud(String url) {
@@ -343,7 +328,7 @@ final class NexusLinkDownloader {
             for (int i = scripts.size() - 1; i >= Math.max(0, scripts.size() - 3); i--) {
                 String js = NexusMusicEngine.httpGet(scripts.get(i), 4000, 7000);
                 if (js == null) continue;
-                Matcher m = Pattern.compile("client_id:\"([A-Za-z0-9]{20,40})\"").matcher(js);
+                Matcher m = Pattern.compile("client_id\\s*[:=]\\s*[\"']([A-Za-z0-9]{20,40})[\"']").matcher(js);
                 if (m.find()) return m.group(1);
             }
         } catch (Throwable ignored) { }
@@ -359,12 +344,12 @@ final class NexusLinkDownloader {
             if (raw != null && raw.trim().startsWith("{")) {
                 JSONObject data = new JSONObject(raw).optJSONObject("data");
                 if (data != null) {
-                    out.title = data.optString("title", "TikTok_Video");
-                    if (out.title.trim().isEmpty()) out.title = "TikTok_Video";
-                    out.thumbnail = data.optString("cover", "");
-                    String hd = data.optString("hdplay", "");
-                    String play = data.optString("play", "");
-                    String music = data.optString("music", "");
+                    out.title = !data.isNull("title") ? data.optString("title", "TikTok_Video").trim() : "TikTok_Video";
+                    if (out.title.isEmpty()) out.title = "TikTok_Video";
+                    out.thumbnail = !data.isNull("cover") ? data.optString("cover", "") : "";
+                    String hd = !data.isNull("hdplay") ? data.optString("hdplay", "") : "";
+                    String play = !data.isNull("play") ? data.optString("play", "") : "";
+                    String music = !data.isNull("music") ? data.optString("music", "") : "";
                     if (!hd.isEmpty()) {
                         DownloadOption opt = new DownloadOption();
                         opt.label = "Video HD Sin Marca de Agua (MP4)";
@@ -392,7 +377,7 @@ final class NexusLinkDownloader {
                 }
             }
         } catch (Throwable t) {
-            out.error = String.valueOf(t.getMessage());
+            out.error = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
         }
         return out;
     }
@@ -400,7 +385,7 @@ final class NexusLinkDownloader {
     private static ResolvedLink analyzeVimeo(String url) {
         ResolvedLink out = new ResolvedLink();
         out.sourceUrl = url;
-        out.extractor = "Vimeo / yt-dlp_a_kodi";
+        out.extractor = "Vimeo / Extractor Directo";
         try {
             Matcher idM = Pattern.compile("vimeo\\.com/(?:video/|channels/[^/]+/|groups/[^/]+/videos/)?(\\d+)").matcher(url);
             if (!idM.find()) return out;
@@ -409,7 +394,7 @@ final class NexusLinkDownloader {
             if (raw != null && raw.trim().startsWith("{")) {
                 JSONObject j = new JSONObject(raw);
                 JSONObject v = j.optJSONObject("video");
-                if (v != null) out.title = v.optString("title", "Vimeo_" + id);
+                if (v != null && !v.isNull("title")) out.title = v.optString("title", "Vimeo_" + id);
                 JSONObject req = j.optJSONObject("request");
                 JSONObject files = req != null ? req.optJSONObject("files") : null;
                 if (files != null) {
@@ -418,7 +403,7 @@ final class NexusLinkDownloader {
                         for (int i = 0; i < prog.length(); i++) {
                             JSONObject p = prog.optJSONObject(i);
                             if (p == null) continue;
-                            String u = p.optString("url", "");
+                            String u = !p.isNull("url") ? p.optString("url", "") : "";
                             if (u.isEmpty()) continue;
                             int h = p.optInt("height", 720);
                             DownloadOption opt = new DownloadOption();
@@ -434,7 +419,8 @@ final class NexusLinkDownloader {
                         JSONObject cdns = hls.optJSONObject("cdns");
                         if (cdns != null && cdns.keys().hasNext()) {
                             String firstKey = cdns.keys().next();
-                            String hu = cdns.optJSONObject(firstKey).optString("url", "");
+                            JSONObject cdnObj = cdns.optJSONObject(firstKey);
+                            String hu = cdnObj != null && !cdnObj.isNull("url") ? cdnObj.optString("url", "") : "";
                             if (!hu.isEmpty()) {
                                 DownloadOption opt = new DownloadOption();
                                 opt.label = "Auto HD HLS (.m3u8)";
@@ -447,7 +433,7 @@ final class NexusLinkDownloader {
                 }
             }
         } catch (Throwable t) {
-            out.error = String.valueOf(t.getMessage());
+            out.error = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
         }
         return out;
     }
@@ -473,6 +459,69 @@ final class NexusLinkDownloader {
             }
         } catch (Throwable t) {
             out.error = String.valueOf(t.getMessage());
+        }
+        return out;
+    }
+
+    static String SPOTIFY_OEMBED_BASE = "https://open.spotify.com/oembed?url=";
+
+    static ResolvedLink analyzeSpotifyLink(String url) {
+        ResolvedLink out = new ResolvedLink();
+        out.sourceUrl = url;
+        out.extractor = "Spotify Bridge (Audio Directo)";
+        try {
+            String query = "";
+            String oembedUrl = SPOTIFY_OEMBED_BASE + Uri.encode(url);
+            String oeRaw = NexusMusicEngine.httpGet(oembedUrl, 4500, 7500);
+            if (oeRaw != null && oeRaw.trim().startsWith("{")) {
+                JSONObject j = new JSONObject(oeRaw);
+                String t = j.optString("title", "").trim();
+                String au = j.optString("author_name", "").trim();
+                String thumb = j.optString("thumbnail_url", "").trim();
+                if (!thumb.isEmpty()) out.thumbnail = thumb;
+                if (!t.isEmpty()) {
+                    out.title = au.isEmpty() ? t : (t + " - " + au);
+                    query = t + (au.isEmpty() ? "" : " " + au);
+                }
+            }
+            if (query.isEmpty()) {
+                String html = NexusMusicEngine.httpGet(url, 4500, 7500);
+                if (html != null && !html.isEmpty()) {
+                    String title = extractHtmlMetaTitle(html, "");
+                    if (!title.isEmpty()) {
+                        title = title.replace(" | Spotify", "").replace(" - song and lyrics by ", " ")
+                            .replace(" - Canción de ", " ").trim();
+                        out.title = title;
+                        query = title;
+                    }
+                }
+            }
+            if (!query.isEmpty()) {
+                NexusMusicEngine.MusicSearchResult sr = NexusMusicEngine.searchOnline(query, "all");
+                for (int i = 0; i < Math.min(3, sr.tracks.size()) && out.streams.size() < 4; i++) {
+                    NexusMusicEngine.MusicTrack tr = sr.tracks.get(i);
+                    List<NexusMusicEngine.AudioCandidate> cands = NexusMusicEngine.resolveAudioCandidates(tr);
+                    for (NexusMusicEngine.AudioCandidate c : cands) {
+                        if (c == null || c.url == null || c.url.isEmpty()) continue;
+                        DownloadOption opt = new DownloadOption();
+                        String ext = (c.ext == null || c.ext.isEmpty()) ? "m4a" : c.ext;
+                        String sz = c.sizeBytes > 0L ? " · " + Downloads.formatSize(c.sizeBytes) : "";
+                        opt.label = "Audio " + ext.toUpperCase(Locale.ROOT) + " (" + c.sourceLabel + ")" + sz;
+                        opt.url = c.url;
+                        opt.ext = ext;
+                        opt.sizeBytes = c.sizeBytes;
+                        opt.headersJson = c.headersJson;
+                        opt.isAudioOnly = true;
+                        out.streams.add(opt);
+                        if (out.streams.size() >= 4) break;
+                    }
+                }
+            }
+            if (out.streams.isEmpty()) {
+                out.error = "No se encontró stream descargable para ese enlace de Spotify.";
+            }
+        } catch (Throwable t) {
+            out.error = "Spotify: " + t.getMessage();
         }
         return out;
     }
@@ -523,32 +572,41 @@ final class NexusLinkDownloader {
                         opt.url = url;
                         opt.ext = qo.ext;
                         opt.height = qo.height;
+                        opt.sizeBytes = qo.sizeBytes > 0L ? qo.sizeBytes : p.total;
                         opt.isDash = "dash".equals(p.kind);
                         out.streams.add(opt);
                     }
                 } else {
                     DownloadOption opt = new DownloadOption();
                     boolean aud = NexusMediaOrganizer.isAudioExt(p.ext);
-                    opt.label = (aud ? "Audio directo ." : "Archivo/Stream directo .") + p.ext.toUpperCase(Locale.ROOT);
+                    String sz = p.total > 0L ? " · " + Downloads.formatSize(p.total) : "";
+                    opt.label = (aud ? "Audio directo ." : "Archivo/Stream directo .") + p.ext.toUpperCase(Locale.ROOT) + sz;
                     opt.url = url;
                     opt.ext = p.ext.isEmpty() ? "mp4" : p.ext;
                     opt.height = p.height;
+                    opt.sizeBytes = p.total;
                     opt.isAudioOnly = aud;
                     opt.isDash = "dash".equals(p.kind);
                     out.streams.add(opt);
                 }
-                return out;
+                return populateOptionSizes(out);
             }
 
             // Otherwise fetch HTML page and look for OpenGraph / <video> / <audio> / .m3u8 / .mp4 / .mp3 links
             String html = NexusMusicEngine.httpGet(url, 6000, 10000);
             if (html != null && !html.isEmpty()) {
                 out.title = extractHtmlMetaTitle(html, fileName);
-                Matcher ogVid = Pattern.compile("(?i)property=[\"']og:video(?::url|:secure_url)?[\"'][^>]*content=[\"']([^\"']+)[\"']").matcher(html);
-                while (ogVid.find()) addUniqueStream(out, "Video Web Detectado (og:video)", ogVid.group(1));
+                Matcher ogVid = Pattern.compile("(?i)(?:property=[\"']og:video(?::url|:secure_url)?[\"'][^>]*content=[\"']([^\"']+)[\"']|content=[\"']([^\"']+)[\"'][^>]*property=[\"']og:video(?::url|:secure_url)?[\"'])").matcher(html);
+                while (ogVid.find()) {
+                    String u = ogVid.group(1) != null ? ogVid.group(1) : ogVid.group(2);
+                    addUniqueStream(out, "Video Web Detectado (og:video)", u);
+                }
 
-                Matcher ogAud = Pattern.compile("(?i)property=[\"']og:audio(?::url)?[\"'][^>]*content=[\"']([^\"']+)[\"']").matcher(html);
-                while (ogAud.find()) addUniqueStream(out, "Audio Web Detectado (og:audio)", ogAud.group(1));
+                Matcher ogAud = Pattern.compile("(?i)(?:property=[\"']og:audio(?::url)?[\"'][^>]*content=[\"']([^\"']+)[\"']|content=[\"']([^\"']+)[\"'][^>]*property=[\"']og:audio(?::url)?[\"'])").matcher(html);
+                while (ogAud.find()) {
+                    String u = ogAud.group(1) != null ? ogAud.group(1) : ogAud.group(2);
+                    addUniqueStream(out, "Audio Web Detectado (og:audio)", u);
+                }
 
                 Matcher mediaRx = Pattern.compile("(https?://[^\"'\\s<>\\\\]+\\.(?:mp4|m3u8|mpd|mkv|webm|mp3|m4a|aac|flac)(?:\\?[^\"'\\s<>\\\\]*)?)", Pattern.CASE_INSENSITIVE).matcher(html);
                 int hits = 0;
@@ -564,13 +622,14 @@ final class NexusLinkDownloader {
                 out.error = "No se encontró video ni audio directo en esa página (requiere enlace directo, YouTube, SoundCloud, TikTok, Vimeo, Bandcamp o .m3u8/magnet).";
             }
         } catch (Throwable t) {
-            out.error = "Error analizando el enlace: " + t.getMessage();
+            String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            out.error = "Error analizando el enlace: " + msg;
         }
         return out;
     }
 
     private static boolean addUniqueStream(ResolvedLink out, String label, String u) {
-        if (u == null || u.isEmpty()) return false;
+        if (u == null || u.isEmpty() || out.streams.size() >= 25) return false;
         for (DownloadOption ex : out.streams) {
             if (u.equals(ex.url)) return false;
         }
@@ -578,7 +637,7 @@ final class NexusLinkDownloader {
         opt.label = label;
         opt.url = u;
         String cleanSeg = Uri.parse(u).getLastPathSegment();
-        String ext = NexusMediaOrganizer.extOf(cleanSeg);
+        String ext = cleanSeg == null ? "" : NexusMediaOrganizer.extOf(cleanSeg);
         if (ext.equals("m3u8")) ext = "mp4";
         if (ext.equals("mpd")) { ext = "mp4"; opt.isDash = true; }
         if (ext.isEmpty()) ext = label.toLowerCase(Locale.ROOT).contains("audio") ? "mp3" : "mp4";
@@ -599,8 +658,12 @@ final class NexusLinkDownloader {
     }
 
     static String extractHtmlMetaTitle(String html, String fallback) {
-        Matcher ogT = Pattern.compile("(?i)property=[\"']og:title[\"'][^>]*content=[\"']([^\"']+)[\"']").matcher(html);
-        if (ogT.find()) return android.text.Html.fromHtml(ogT.group(1), android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
+        if (html == null || html.isEmpty()) return fallback;
+        Matcher ogT = Pattern.compile("(?i)(?:property=[\"']og:title[\"'][^>]*content=[\"']([^\"']+)[\"']|content=[\"']([^\"']+)[\"'][^>]*property=[\"']og:title[\"'])").matcher(html);
+        if (ogT.find()) {
+            String val = ogT.group(1) != null ? ogT.group(1) : ogT.group(2);
+            return android.text.Html.fromHtml(val, android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
+        }
         Matcher t = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
         if (t.find()) return android.text.Html.fromHtml(t.group(1), android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
         return fallback;

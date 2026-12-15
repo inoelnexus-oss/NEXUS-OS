@@ -75,6 +75,8 @@ final class NexusMediaOrganizer {
         String uriString = "";
         String localPath = "";
         String sourceBadge = "";
+        String artist = "";
+        String album = "";
         boolean isAudio;
 
         String playableUri() {
@@ -395,8 +397,9 @@ final class NexusMediaOrganizer {
             if (!"done".equals(it.status) && !Downloads.hasPlayableData(it)) continue;
             if (it.out == null || it.out.isEmpty()) continue;
             String mime = Downloads.mimeOf(it.ext);
-            boolean isAud = mime.startsWith("audio/");
+            boolean isAud = it.isAudioItem() || mime.startsWith("audio/");
             if (audioMode != isAud) continue;
+            if (isAud && "webm".equalsIgnoreCase(it.ext)) mime = "audio/webm";
             MediaItem m = new MediaItem();
             m.isAudio = audioMode;
             m.title = it.name;
@@ -425,23 +428,130 @@ final class NexusMediaOrganizer {
             if (seenKeys.add(m.key)) out.add(m);
         }
 
-        // 2. Direct Full Filesystem Scan if MANAGE_EXTERNAL_STORAGE (or readable external storage) is granted
-        if ((Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) || Build.VERSION.SDK_INT < 30) {
-            try {
+        // 2. Direct App-External & Readable Music/Downloads Directories + optional Full Storage Scan
+        if (ctx != null && audioMode) {
+            for (String type : new String[]{Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS, Environment.DIRECTORY_PODCASTS}) {
+                try {
+                    File appDir = ctx.getExternalFilesDir(type);
+                    if (appDir != null && appDir.exists()) {
+                        scanDirectoryTree(appDir, true, out, seenKeys, 0);
+                    }
+                } catch (Throwable ignored) { }
+            }
+            String[] knownPublicRel = {
+                Environment.DIRECTORY_MUSIC,
+                Environment.DIRECTORY_MUSIC + "/NEXUS",
+                Environment.DIRECTORY_DOWNLOADS,
+                Environment.DIRECTORY_DOWNLOADS + "/NEXUS",
+                Environment.DIRECTORY_PODCASTS,
+                "Download/Spowlo", "Downloads/Spowlo", "Music/Spowlo",
+                "Download/Seal", "Music/Seal", "Download/YTDLnis",
+                "Music/Spotify", "Download/Spotify", "snaptube/download/SnapTube Audio", "VidMate/download"
+            };
+            File extRoot = null;
+            try { extRoot = Environment.getExternalStorageDirectory(); } catch (Throwable ignored) { }
+            if (extRoot != null) {
+                for (String rel : knownPublicRel) {
+                    try {
+                        File d = new File(extRoot, rel);
+                        if (d.isDirectory() && d.canRead()) {
+                            scanDirectoryTree(d, true, out, seenKeys, 0);
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            }
+        }
+        try {
+            if ((Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) || Build.VERSION.SDK_INT < 30) {
                 File root = Environment.getExternalStorageDirectory();
                 if (root != null && root.exists()) {
                     scanDirectoryTree(root, audioMode, out, seenKeys, 0);
                 }
-            } catch (Throwable ignored) { }
-        }
+            }
+        } catch (Throwable ignored) { }
 
-        // 3. MediaStore Query (captures scoped/external volumes & duration/width/height metadata!)
+        // 3. MediaStore Query (captures scoped/external volumes & DownloadManager/Spotify/YouTube Music tracks!)
         if (ctx != null) {
             Uri colUri = audioMode ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
             queryMediaStore(ctx, colUri, audioMode, out, seenKeys);
+            if (audioMode && Build.VERSION.SDK_INT >= 29) {
+                try {
+                    queryExtraAudioFromMediaStore(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, out, seenKeys);
+                    queryExtraAudioFromMediaStore(ctx, MediaStore.Files.getContentUri("external"), out, seenKeys);
+                } catch (Throwable ignored) { }
+            }
             scanSafTrees(ctx, audioMode, out, seenKeys);
         }
         return out;
+    }
+
+    private static void queryExtraAudioFromMediaStore(Context ctx, Uri colUri, List<MediaItem> out, Set<String> seen) {
+        if (ctx == null || colUri == null) return;
+        ContentResolver cr = ctx.getContentResolver();
+        List<String> cols = new ArrayList<>();
+        cols.add(MediaStore.MediaColumns._ID);
+        cols.add(MediaStore.MediaColumns.DISPLAY_NAME);
+        cols.add(MediaStore.MediaColumns.MIME_TYPE);
+        cols.add(MediaStore.MediaColumns.SIZE);
+        cols.add(MediaStore.MediaColumns.DATE_MODIFIED);
+        cols.add(MediaStore.MediaColumns.DATA);
+        if (Build.VERSION.SDK_INT >= 29) {
+            cols.add(MediaStore.MediaColumns.RELATIVE_PATH);
+        }
+        try (Cursor c = cr.query(colUri, cols.toArray(new String[0]), null, null,
+            MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (c == null) return;
+            int idI = c.getColumnIndex(MediaStore.MediaColumns._ID);
+            int nmI = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+            int mmI = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE);
+            int szI = c.getColumnIndex(MediaStore.MediaColumns.SIZE);
+            int dtI = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+            int daI = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+            int rpI = Build.VERSION.SDK_INT >= 29 ? c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) : -1;
+            int count = 0;
+            while (c.moveToNext() && count++ < 1500 && out.size() < 1500) {
+                long id = idI >= 0 ? c.getLong(idI) : -1L;
+                if (id < 0) continue;
+                String dn = nmI >= 0 ? c.getString(nmI) : "";
+                String mime = mmI >= 0 ? c.getString(mmI) : "";
+                String relPath = rpI >= 0 ? c.getString(rpI) : "";
+                String dataPath = daI >= 0 ? c.getString(daI) : "";
+                String ext = extOf(dn);
+                String mimeLow = mime == null ? "" : mime.toLowerCase(Locale.ROOT);
+                String relLow = (relPath == null ? "" : relPath) + " " + (dataPath == null ? "" : dataPath);
+                relLow = relLow.toLowerCase(Locale.ROOT);
+                boolean isWebmMusic = "webm".equals(ext)
+                    && (mimeLow.startsWith("audio/") || relLow.contains("/music") || relLow.contains("spowlo") || relLow.contains("spotify") || relLow.contains("/nexus"));
+                if (!isAudioExt(ext) && !mimeLow.startsWith("audio/") && !isWebmMusic) continue;
+
+                long sz = szI >= 0 ? c.getLong(szI) : 0L;
+                if (sz <= 1024L) continue;
+                Uri uri = Uri.withAppendedPath(colUri, String.valueOf(id));
+                String key = (dataPath != null && !dataPath.isEmpty()) ? dataPath : uri.toString();
+                if (!seen.add(key)) continue;
+
+                MediaItem m = new MediaItem();
+                m.key = key;
+                m.uriString = uri.toString();
+                if (dataPath != null && !dataPath.isEmpty()) {
+                    File f = new File(dataPath);
+                    if (f.exists()) m.localPath = dataPath;
+                }
+                m.fileName = (dn == null || dn.isEmpty()) ? ("audio_" + id) : dn;
+                m.title = stripExtension(m.fileName);
+                m.ext = ext.isEmpty() ? "mp3" : ext;
+                m.mime = isWebmMusic ? "audio/webm" : (mime != null && !mime.isEmpty() ? mime : "audio/*");
+                m.size = sz;
+                m.modifiedMs = dtI >= 0 ? c.getLong(dtI) * 1000L : 0L;
+                m.isAudio = true;
+                m.folderName = (relPath != null && !relPath.trim().isEmpty())
+                    ? relPath.replaceAll("/+$", "") : "Descargas";
+                m.folderPath = "mediastore/" + m.folderName;
+                m.sourceBadge = "Descargas";
+                enrichMetadata(m);
+                out.add(m);
+            }
+        } catch (Throwable ignored) { }
     }
 
     private static void scanDirectoryTree(File dir, boolean audioMode, List<MediaItem> out, Set<String> seen, int depth) {
@@ -493,7 +603,13 @@ final class NexusMediaOrganizer {
         cols.add(MediaStore.MediaColumns.DATE_MODIFIED);
         cols.add(MediaStore.MediaColumns.DURATION);
         cols.add(MediaStore.MediaColumns.DATA);
-        if (!audioMode) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            cols.add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME);
+        }
+        if (audioMode) {
+            cols.add(MediaStore.Audio.AudioColumns.ARTIST);
+            cols.add(MediaStore.Audio.AudioColumns.ALBUM);
+        } else {
             cols.add(MediaStore.MediaColumns.WIDTH);
             cols.add(MediaStore.MediaColumns.HEIGHT);
         }
@@ -507,10 +623,13 @@ final class NexusMediaOrganizer {
             int dtI = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
             int duI = c.getColumnIndex(MediaStore.MediaColumns.DURATION);
             int daI = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+            int bktI = Build.VERSION.SDK_INT >= 29 ? c.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME) : -1;
+            int artI = audioMode ? c.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST) : -1;
+            int albI = audioMode ? c.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM) : -1;
             int wI = !audioMode ? c.getColumnIndex(MediaStore.MediaColumns.WIDTH) : -1;
             int hI = !audioMode ? c.getColumnIndex(MediaStore.MediaColumns.HEIGHT) : -1;
             int count = 0;
-            while (c.moveToNext() && count++ < 1000) {
+            while (c.moveToNext() && count++ < 1500) {
                 long id = idI >= 0 ? c.getLong(idI) : -1L;
                 if (id < 0) continue;
                 String dataPath = daI >= 0 ? c.getString(daI) : "";
@@ -520,6 +639,10 @@ final class NexusMediaOrganizer {
                 long durMs = duI >= 0 ? Math.max(0L, c.getLong(duI)) : 0L;
                 int vw = wI >= 0 ? c.getInt(wI) : 0;
                 int vh = hI >= 0 ? c.getInt(hI) : 0;
+                String msArtist = artI >= 0 ? c.getString(artI) : "";
+                if (msArtist == null || "<unknown>".equalsIgnoreCase(msArtist.trim())) msArtist = "";
+                String msAlbum = albI >= 0 ? c.getString(albI) : "";
+                if (msAlbum == null || "<unknown>".equalsIgnoreCase(msAlbum.trim())) msAlbum = "";
 
                 // Enrich existing file-scanned entry if it already exists!
                 if (!seen.add(dedupKey)) {
@@ -528,6 +651,8 @@ final class NexusMediaOrganizer {
                             if (ex.durationMs <= 0 && durMs > 0) ex.durationMs = durMs;
                             if (ex.height <= 0 && vh > 0) { ex.width = vw; ex.height = vh; }
                             if (ex.uriString.isEmpty()) ex.uriString = uri.toString();
+                            if (ex.artist.isEmpty() && !msArtist.isEmpty()) ex.artist = msArtist.trim();
+                            if (ex.album.isEmpty() && !msAlbum.isEmpty()) ex.album = msAlbum.trim();
                             break;
                         }
                     }
@@ -549,7 +674,8 @@ final class NexusMediaOrganizer {
                     }
                 }
                 if (m.folderPath.isEmpty()) {
-                    m.folderName = audioMode ? "Música" : "Galería";
+                    String bkt = bktI >= 0 ? c.getString(bktI) : "";
+                    m.folderName = (bkt != null && !bkt.trim().isEmpty()) ? bkt.trim() : (audioMode ? "Música" : "Galería");
                     m.folderPath = "mediastore/" + m.folderName;
                 }
                 m.fileName = dn != null ? dn : "video";
@@ -561,12 +687,28 @@ final class NexusMediaOrganizer {
                 m.durationMs = durMs;
                 m.width = vw;
                 m.height = vh;
+                m.artist = msArtist.trim();
+                m.album = msAlbum.trim();
                 m.isAudio = audioMode;
                 m.sourceBadge = "MediaStore";
                 enrichMetadata(m);
                 out.add(m);
             }
         } catch (Throwable ignored) { }
+    }
+
+    static List<UriPermission> persistedSafFolders(Context ctx) {
+        List<UriPermission> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            List<UriPermission> perms = ctx.getContentResolver().getPersistedUriPermissions();
+            if (perms != null) {
+                for (UriPermission p : perms) {
+                    if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) out.add(p);
+                }
+            }
+        } catch (Throwable ignored) { }
+        return out;
     }
 
     private static void scanSafTrees(Context ctx, boolean audioMode, List<MediaItem> out, Set<String> seen) {
@@ -669,7 +811,7 @@ final class NexusMediaOrganizer {
     static boolean isAudioExt(String ext) {
         switch (ext) {
             case "mp3": case "m4a": case "aac": case "flac": case "wav":
-            case "ogg": case "opus": case "wma": case "alac":
+            case "ogg": case "opus": case "wma": case "alac": case "mka":
                 return true;
             default:
                 return false;

@@ -32,8 +32,10 @@ import java.util.zip.InflaterInputStream;
 final class NewPipeDownloader extends Downloader {
 
     private static final String DEFAULT_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+    static final int MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
     private static volatile NewPipeDownloader instance;
 
@@ -44,6 +46,19 @@ final class NewPipeDownloader extends Downloader {
             }
         }
         return instance;
+    }
+
+    static String joinHeaderValues(String headerName, List<String> values) {
+        if (values == null || values.isEmpty()) return "";
+        if (values.size() == 1) return values.get(0);
+        String sep = ("Cookie".equalsIgnoreCase(headerName) || "Set-Cookie".equalsIgnoreCase(headerName))
+            ? "; " : ", ";
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) joined.append(sep);
+            joined.append(values.get(i));
+        }
+        return joined.toString();
     }
 
     @Override
@@ -58,12 +73,15 @@ final class NewPipeDownloader extends Downloader {
 
         try {
             return executeWithRedirects(currentUrl, method, request.headers(), body, request.localization(), Proxy.NO_PROXY);
-        } catch (IOException directErr) {
+        } catch (IOException | ReCaptchaException directErr) {
             String host = safeHost(currentUrl);
             if (!isLocalHost(host) && Warp.state == Warp.State.ON && Warp.port > 0) {
                 return executeWithRedirects(currentUrl, method, request.headers(), body, request.localization(), Warp.proxyFor(host));
             }
-            throw directErr;
+            if (directErr instanceof ReCaptchaException) {
+                throw (ReCaptchaException) directErr;
+            }
+            throw (IOException) directErr;
         }
     }
 
@@ -87,48 +105,53 @@ final class NewPipeDownloader extends Downloader {
             conn.setRequestMethod(method);
 
             boolean hasUa = false;
+            boolean hasAccept = false;
             boolean hasAcceptEncoding = false;
+            boolean hasContentType = false;
             boolean hasCookie = false;
             boolean hasAcceptLang = false;
+            boolean nativeClient = false;
 
             if (reqHeaders != null) {
                 for (Map.Entry<String, List<String>> e : reqHeaders.entrySet()) {
                     String k = e.getKey();
                     if (k == null || e.getValue() == null || e.getValue().isEmpty()) continue;
-                    if ("User-Agent".equalsIgnoreCase(k)) hasUa = true;
+                    if ("User-Agent".equalsIgnoreCase(k)) {
+                        hasUa = true;
+                        if (YouTubeEngine.isNativeAppUa(e.getValue().get(0))) nativeClient = true;
+                    }
+                    if ("X-YouTube-Client-Name".equalsIgnoreCase(k)) {
+                        String cn = e.getValue().get(0);
+                        if ("3".equals(cn) || "5".equals(cn) || "28".equals(cn)) nativeClient = true;
+                    }
+                    if ("Accept".equalsIgnoreCase(k)) hasAccept = true;
                     if ("Accept-Encoding".equalsIgnoreCase(k)) hasAcceptEncoding = true;
+                    if ("Content-Type".equalsIgnoreCase(k)) hasContentType = true;
                     if ("Cookie".equalsIgnoreCase(k)) hasCookie = true;
                     if ("Accept-Language".equalsIgnoreCase(k)) hasAcceptLang = true;
-                    if (e.getValue().size() == 1) {
-                        conn.setRequestProperty(k, e.getValue().get(0));
-                    } else {
-                        StringBuilder joined = new StringBuilder();
-                        for (int i = 0; i < e.getValue().size(); i++) {
-                            if (i > 0) joined.append("; ");
-                            joined.append(e.getValue().get(i));
-                        }
-                        conn.setRequestProperty(k, joined.toString());
-                    }
+                    conn.setRequestProperty(k, joinHeaderValues(k, e.getValue()));
                 }
             }
 
             if (!hasUa) conn.setRequestProperty("User-Agent", DEFAULT_UA);
+            if (!hasAccept) conn.setRequestProperty("Accept", "*/*");
             if (!hasAcceptEncoding) conn.setRequestProperty("Accept-Encoding", "gzip, deflate");
             if (!hasAcceptLang) {
                 String lang = localization != null && localization.getLanguageCode() != null
                     ? localization.getLanguageCode() : YouTubeEngine.defaultLangCode();
                 conn.setRequestProperty("Accept-Language", lang + ",en;q=0.8");
             }
-            if (!hasCookie && currentUrl.contains("youtube.com")) {
-                String ytCookies = YouTubeEngine.cookiesForYouTube();
-                if (!ytCookies.isEmpty()) {
-                    conn.setRequestProperty("Cookie", ytCookies);
-                } else {
-                    conn.setRequestProperty("Cookie", "CONSENT=YES+cb; SOCS=CAI");
-                }
+            if (!hasCookie && !nativeClient && currentUrl.contains("youtube.com")
+                && !currentUrl.contains("/youtubei/")
+                && !currentUrl.contains("/api/")
+                && !currentUrl.contains("/get_video_info")) {
+                conn.setRequestProperty("Cookie", "CONSENT=YES+cb; SOCS=CAI");
             }
 
             if (payload != null && payload.length > 0 && ("POST".equals(method) || "PUT".equals(method))) {
+                if (!hasContentType) {
+                    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                }
                 conn.setDoOutput(true);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(payload);
@@ -177,6 +200,23 @@ final class NewPipeDownloader extends Downloader {
         throw new IOException("Too many redirects for " + startUrl);
     }
 
+    static String readStreamBounded(InputStream stream, int maxBytes) throws IOException {
+        if (stream == null) return "";
+        try (InputStream in = stream) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while (total < maxBytes && (n = in.read(buf, 0, Math.min(buf.length, maxBytes - total))) >= 0) {
+                if (n > 0) {
+                    out.write(buf, 0, n);
+                    total += n;
+                }
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
     private static String readResponseBody(HttpURLConnection conn, int code) throws IOException {
         InputStream in;
         if (code >= 400) {
@@ -193,15 +233,7 @@ final class NewPipeDownloader extends Downloader {
         } else {
             in = NetSpeedGuard.openDecodedStream(conn);
         }
-        try (InputStream stream = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = stream.read(buf)) >= 0) {
-                out.write(buf, 0, n);
-            }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
-        }
+        return readStreamBounded(in, MAX_RESPONSE_BYTES);
     }
 
     private static String safeHost(String url) {

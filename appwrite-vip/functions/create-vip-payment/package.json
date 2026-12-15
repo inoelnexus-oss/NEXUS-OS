@@ -1,0 +1,13 @@
+{
+  "name": "create-vip-payment",
+  "version": "1.0.0",
+  "description": "Appwrite Function (Bloque 2) que crea una factura de pago USDT BEP-20 en PayerURL",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js"
+  },
+  "dependencies": {
+    "node-appwrite": "^14.1.0"
+  }
+}

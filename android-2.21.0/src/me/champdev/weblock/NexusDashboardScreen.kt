@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -52,7 +53,8 @@ fun NexusDashboardScreen(
     onToggleWarp: () -> Unit,
     onSelectSlowMode: (String) -> Unit,
     onOpenModules: () -> Unit,
-    onOpenExtractors: () -> Unit
+    onOpenExtractors: () -> Unit,
+    onOpenVip: () -> Unit
 ) {
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -76,10 +78,70 @@ fun NexusDashboardScreen(
                         color = NexusPalette.TextPrimary
                     )
                     Text(
-                        text = "Base modular Jetpack Compose Material 3 · Red adaptativa, módulos bajo demanda y extractores JSON.",
+                        text = "Base modular Jetpack Compose Material 3 · Red adaptativa, módulos bajo demanda, extractores JSON y VIP USDT BEP-20.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NexusPalette.TextMuted
                     )
+                }
+            }
+
+            // Card VIP Status
+            item {
+                val vipAccount = (state.vipState as? VipStatusState.Loaded)?.account
+                val isVip = vipAccount?.esVip == true
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = if (isVip) androidx.compose.ui.graphics.Color(0xFF0A2A22) else NexusPalette.CardElevated
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WorkspacePremium,
+                                contentDescription = "Estado VIP",
+                                tint = if (isVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn
+                            )
+                            Column {
+                                Text(
+                                    text = if (isVip) "Membresía VIP Activa ✓" else "Nexus OS VIP (USDT BEP-20)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = when {
+                                        isVip -> "Cuenta ${vipAccount?.email ?: ""} verificada"
+                                        vipAccount != null -> "Cuenta lista · Activa VIP con PayerURL"
+                                        state.vipState is VipStatusState.SignedOut -> "Inicia sesión para ver o comprar VIP"
+                                        else -> "Conecta tu Project ID de Appwrite"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenVip,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dashboard_open_vip"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn,
+                                contentColor = androidx.compose.ui.graphics.Color(0xFF0B1120)
+                            )
+                        ) {
+                            Text(if (isVip) "Ver VIP" else "Comprar VIP", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 

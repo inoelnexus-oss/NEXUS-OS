@@ -14,7 +14,7 @@ android {
         applicationId = "me.champdev.weblock"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22100
+        versionCode = 22102
         versionName = "1.0.0"
 
         ndk {
@@ -66,11 +66,12 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions {
-        jvmTarget = "1.8"
+        jvmTarget = "17"
     }
 
     testOptions {
@@ -102,12 +103,10 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.0.6-26")
     implementation("com.google.zxing:core:3.5.3")
     implementation("org.videolan.android:libvlc-all:3.6.2")
-    // #1 On-Demand Modularization: removed ~189 MB static AAR payloads (moved to OnDemandModules).
-    // ROLLBACK #1 (evacuación): uncomment the next 2 lines to re-bundle yt-dlp + FFmpeg statically:
-    // implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    // implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    // #1 On-Demand Modularization: FFmpeg codecs fetched dynamically per-ABI in OnDemandModules.
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
@@ -120,6 +119,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("io.appwrite:sdk-for-android:8.1.0")
 
     // #2 Jetpack Compose + Material 3 + Type-safe Navigation
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")

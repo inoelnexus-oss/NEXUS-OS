@@ -1,0 +1,370 @@
+{
+  "projectId": "REEMPLAZAR_CON_TU_PROJECT_ID",
+  "projectName": "Nexus OS VIP",
+  "endpoint": "https://cloud.appwrite.io/v1",
+  "databases": [
+    {
+      "$id": "vip_db",
+      "name": "NexusVIP_DB",
+      "enabled": true
+    }
+  ],
+  "collections": [
+    {
+      "$id": "users",
+      "databaseId": "vip_db",
+      "name": "users",
+      "enabled": true,
+      "documentSecurity": true,
+      "$permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 64,
+          "default": null
+        },
+        {
+          "key": "esVIP",
+          "type": "boolean",
+          "required": false,
+          "array": false,
+          "default": false
+        },
+        {
+          "key": "lastOrderId",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 64,
+          "default": null
+        },
+        {
+          "key": "vipUpdatedAt",
+          "type": "datetime",
+          "required": false,
+          "array": false,
+          "default": null
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 128,
+          "default": null
+        },
+        {
+          "key": "profileCode",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 32,
+          "default": null
+        },
+        {
+          "key": "vipPlan",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 32,
+          "default": "Nexus VIP"
+        },
+        {
+          "key": "vipExpiresAt",
+          "type": "datetime",
+          "required": false,
+          "array": false,
+          "default": null
+        },
+        {
+          "key": "grantedByAdmin",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 128,
+          "default": null
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_userId",
+          "type": "unique",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_profileCode",
+          "type": "key",
+          "attributes": [
+            "profileCode"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_email",
+          "type": "key",
+          "attributes": [
+            "email"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "vip_orders",
+      "databaseId": "vip_db",
+      "name": "vip_orders",
+      "enabled": true,
+      "documentSecurity": true,
+      "$permissions": [],
+      "attributes": [
+        {
+          "key": "orderId",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 64,
+          "default": null
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 64,
+          "default": null
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 32,
+          "default": "pending"
+        },
+        {
+          "key": "amount",
+          "type": "double",
+          "required": true,
+          "array": false,
+          "default": null
+        },
+        {
+          "key": "currency",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 16,
+          "default": "USDT"
+        },
+        {
+          "key": "network",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 32,
+          "default": "BEP20"
+        },
+        {
+          "key": "transactionId",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 128,
+          "default": null
+        },
+        {
+          "key": "createdAt",
+          "type": "datetime",
+          "required": true,
+          "array": false,
+          "default": null
+        },
+        {
+          "key": "paidAt",
+          "type": "datetime",
+          "required": false,
+          "array": false,
+          "default": null
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_orderId",
+          "type": "unique",
+          "attributes": [
+            "orderId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "comments",
+      "databaseId": "vip_db",
+      "name": "comments",
+      "enabled": true,
+      "documentSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "attributes": [
+        {
+          "key": "contentId",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 128,
+          "default": null
+        },
+        {
+          "key": "contentTitle",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 160,
+          "default": null
+        },
+        {
+          "key": "contentType",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 32,
+          "default": "movie"
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 64,
+          "default": "guest"
+        },
+        {
+          "key": "authorName",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 64,
+          "default": null
+        },
+        {
+          "key": "authorBadge",
+          "type": "string",
+          "required": false,
+          "array": false,
+          "size": 16,
+          "default": ""
+        },
+        {
+          "key": "text",
+          "type": "string",
+          "required": true,
+          "array": false,
+          "size": 600,
+          "default": null
+        },
+        {
+          "key": "createdAt",
+          "type": "datetime",
+          "required": true,
+          "array": false,
+          "default": null
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_content_created",
+          "type": "key",
+          "attributes": [
+            "contentId",
+            "createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "$id": "create-vip-payment",
+      "name": "create-vip-payment",
+      "runtime": "node-22",
+      "execute": [
+        "users"
+      ],
+      "events": [],
+      "scopes": [
+        "documents.read",
+        "documents.write",
+        "users.read"
+      ],
+      "schedule": "",
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "entrypoint": "src/main.js",
+      "commands": "npm install",
+      "path": "functions/create-vip-payment"
+    },
+    {
+      "$id": "verify-vip-webhook",
+      "name": "verify-vip-webhook",
+      "runtime": "node-22",
+      "execute": [
+        "any"
+      ],
+      "events": [],
+      "scopes": [
+        "documents.read",
+        "documents.write"
+      ],
+      "schedule": "",
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "entrypoint": "src/main.js",
+      "commands": "npm install",
+      "path": "functions/verify-vip-webhook"
+    },
+    {
+      "$id": "admin-manage-vip",
+      "name": "admin-manage-vip",
+      "runtime": "node-22",
+      "execute": [
+        "users"
+      ],
+      "events": [],
+      "scopes": [
+        "documents.read",
+        "documents.write",
+        "users.read"
+      ],
+      "schedule": "",
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "entrypoint": "src/main.js",
+      "commands": "npm install",
+      "path": "functions/admin-manage-vip"
+    }
+  ]
+}

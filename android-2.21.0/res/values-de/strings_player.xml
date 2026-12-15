@@ -90,9 +90,9 @@
     <string name="cast_channel">Streamen</string>
     <string name="cast_ready">Bereit für Videos von deinem Handy</string>
     <string name="cast_sending_video">Video wird an deinen TV gesendet</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (Empfohlen)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (Empfohlen)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">Der TV hat es nicht geöffnet. Auf dem TV: NEXUS OS V1.0, Einstellungen, Auf diesen TV streamen, und erlauben</string>
+    <string name="cast_blocked">Der TV hat es nicht geöffnet. Auf dem TV: Nexus OS, Einstellungen, Auf diesen TV streamen, und erlauben</string>
     <string name="cast_tv_cant_open">Der TV konnte dieses Video nicht öffnen</string>
     <string name="cast_volume_down">Lautstärke −</string>
     <string name="cast_volume_up">Lautstärke +</string>

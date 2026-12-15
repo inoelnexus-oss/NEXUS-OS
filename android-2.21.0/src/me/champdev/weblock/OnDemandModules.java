@@ -28,11 +28,10 @@ import java.util.zip.ZipInputStream;
 /**
  * #1 On-Demand Module Manager for NEXUS OS.
  *
- * Keeps the base APK ~45-190 MB smaller by storing Python 3.12 stdlib/libs, yt-dlp zipapp,
- * and FFmpeg codecs externally on demand (downloading ONLY the single ABI needed by the user's
- * device from official Maven Central AARs / yt-dlp GitHub Releases).
+ * Keeps the base APK ~45-190 MB smaller by storing FFmpeg codecs externally on demand
+ * (downloading ONLY the single ABI needed by the user's device from official Maven Central AARs).
  *
- * Notice: tiny native ELF launchers (libpython.so, libffmpeg.so, libffprobe.so, libqjs.so)
+ * Notice: tiny native ELF launchers (libffmpeg.so, libffprobe.so, libqjs.so)
  * reside inside signed nativeLibraryDir so ProcessBuilder execution complies with Android 10+
  * SELinux app_exec restrictions.
  */
@@ -40,16 +39,10 @@ public final class OnDemandModules {
 
     private static final String TAG = "OnDemandModules";
 
-    static final String MOD_PYTHON = "python";
-    static final String MOD_YTDLP = "ytdlp";
     static final String MOD_FFMPEG = "ffmpeg";
 
-    static String MAVEN_LIBRARY_AAR =
-        "https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar";
     static String MAVEN_FFMPEG_AAR =
         "https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar";
-    static String YTDLP_LATEST_URL =
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
 
     private static final String PREF_PREFIX = "nexus_mod_";
 
@@ -111,20 +104,8 @@ public final class OnDemandModules {
         return root;
     }
 
-    static File pythonDir(Context ctx) {
-        return new File(new File(modulesRoot(ctx), "packages"), "python");
-    }
-
     static File ffmpegDir(Context ctx) {
         return new File(new File(modulesRoot(ctx), "packages"), "ffmpeg");
-    }
-
-    static File ytdlpFile(Context ctx) {
-        return new File(new File(modulesRoot(ctx), "yt-dlp"), "yt-dlp");
-    }
-
-    static File pythonLauncher(Context ctx) {
-        return new File(ctx.getApplicationInfo().nativeLibraryDir, "libpython.so");
     }
 
     static File ffmpegLauncher(Context ctx) {
@@ -141,74 +122,29 @@ public final class OnDemandModules {
 
     static boolean isInstalled(Context ctx, String id) {
         if (ctx == null || id == null) return false;
-        switch (id) {
-            case MOD_PYTHON: {
-                File dir = pythonDir(ctx);
-                File marker = new File(dir, ".ready");
-                File usr = new File(dir, "usr/lib");
-                return marker.isFile() || (usr.isDirectory() && usr.list() != null && usr.list().length > 0);
-            }
-            case MOD_YTDLP: {
-                File f = ytdlpFile(ctx);
-                return f.isFile() && f.length() > 128L;
-            }
-            case MOD_FFMPEG: {
-                File dir = ffmpegDir(ctx);
-                File marker = new File(dir, ".ready");
-                File usr = new File(dir, "usr/lib");
-                return marker.isFile() || (usr.isDirectory() && usr.list() != null && usr.list().length > 0);
-            }
-            default:
-                return false;
+        if (MOD_FFMPEG.equals(id)) {
+            File dir = ffmpegDir(ctx);
+            File marker = new File(dir, ".ready");
+            File usr = new File(dir, "usr/lib");
+            return marker.isFile() || (usr.isDirectory() && usr.list() != null && usr.list().length > 0);
         }
-    }
-
-    static boolean isYtDlpRuntimeReady(Context ctx) {
-        return isInstalled(ctx, MOD_PYTHON) && isInstalled(ctx, MOD_YTDLP);
+        return false;
     }
 
     static long diskUsageBytes(Context ctx, String id) {
         if (ctx == null || id == null) return 0L;
-        switch (id) {
-            case MOD_PYTHON: return dirSize(pythonDir(ctx));
-            case MOD_YTDLP: return ytdlpFile(ctx).isFile() ? ytdlpFile(ctx).length() : 0L;
-            case MOD_FFMPEG: return dirSize(ffmpegDir(ctx));
-            default: return 0L;
-        }
+        if (MOD_FFMPEG.equals(id)) return dirSize(ffmpegDir(ctx));
+        return 0L;
     }
 
     static long totalInstalledBytes(Context ctx) {
-        return diskUsageBytes(ctx, MOD_PYTHON) + diskUsageBytes(ctx, MOD_YTDLP) + diskUsageBytes(ctx, MOD_FFMPEG);
+        return diskUsageBytes(ctx, MOD_FFMPEG);
     }
 
     static List<ModuleInfo> catalog(Context ctx) {
         String abi = primaryAbi();
         List<ModuleInfo> list = new ArrayList<>();
-        boolean pyOk = isInstalled(ctx, MOD_PYTHON);
-        boolean ytOk = isInstalled(ctx, MOD_YTDLP);
         boolean ffOk = isInstalled(ctx, MOD_FFMPEG);
-        String ytVer = YtDlpEngine.cachedVersion();
-        if ("No instalado".equals(ytVer) || "Listo al iniciar".equals(ytVer)) ytVer = "2026+";
-        list.add(new ModuleInfo(
-            MOD_PYTHON,
-            "Motor Python 3.12 + QuickJS",
-            "Runtime aislado para ejecutar extractores yt-dlp sin Termux (" + abi + ")",
-            "3.12 · " + abi,
-            13_600_000L,
-            pyOk,
-            pyOk ? diskUsageBytes(ctx, MOD_PYTHON) : 0L,
-            abi
-        ));
-        list.add(new ModuleInfo(
-            MOD_YTDLP,
-            "Extractor Universal yt-dlp",
-            "Resuelve +1000 webs (YouTube, TikTok, IG, Twitch, Vimeo, SoundCloud) con auto-update 24h",
-            ytVer,
-            3_100_000L,
-            ytOk,
-            ytOk ? diskUsageBytes(ctx, MOD_YTDLP) : 0L,
-            "noarch"
-        ));
         list.add(new ModuleInfo(
             MOD_FFMPEG,
             "FFmpeg + FFprobe Media Toolkit",
@@ -233,50 +169,10 @@ public final class OnDemandModules {
         Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         String abi = primaryAbi();
         try {
-            if (MOD_YTDLP.equals(id)) {
-                report(cb, 5, "Conectando con repositorio oficial yt-dlp…");
-                File target = ytdlpFile(appCtx);
-                if (target.getParentFile() != null && !target.getParentFile().exists()) {
-                    target.getParentFile().mkdirs();
-                }
-                File tmp = new File(target.getParentFile(), "yt-dlp.tmp");
-                boolean ok = downloadFileWithWarp(YTDLP_LATEST_URL, tmp, cb, 5, 92, "Descargando yt-dlp");
-                if (!ok || !tmp.isFile() || tmp.length() < 1024L) {
-                    // Fallback: extract res/raw/ytdlp from official Maven library AAR
-                    report(cb, 50, "Usando espejo Maven Central para yt-dlp…");
-                    ok = extractEntryFromAar(MAVEN_LIBRARY_AAR, "res/raw/ytdlp", tmp, appCtx, cb);
-                }
-                if (ok && tmp.isFile() && tmp.length() > 1024L) {
-                    if (target.exists()) target.delete();
-                    if (!tmp.renameTo(target)) {
-                        copyFile(tmp, target);
-                        tmp.delete();
-                    }
-                    target.setExecutable(true, false);
-                    markInstalled(id, "latest");
-                    res.success = true;
-                    res.bytesWritten = target.length();
-                    res.message = "yt-dlp instalado (" + formatBytes(res.bytesWritten) + ")";
-                    report(cb, 100, res.message);
-                } else {
-                    if (tmp.exists()) tmp.delete();
-                    res.message = "No se pudo descargar yt-dlp. Verifica conexión o WARP.";
-                }
-                return res;
-            }
-
-            if (MOD_PYTHON.equals(id)) {
-                File pkgDir = pythonDir(appCtx);
-                res = installAarNativeZipModule(appCtx, id, MAVEN_LIBRARY_AAR,
-                    "jni/" + abi + "/libpython.zip.so", pkgDir, true, cb);
-                if (res.success) markInstalled(id, "0.18.1-" + abi);
-                return res;
-            }
-
             if (MOD_FFMPEG.equals(id)) {
                 File pkgDir = ffmpegDir(appCtx);
                 res = installAarNativeZipModule(appCtx, id, MAVEN_FFMPEG_AAR,
-                    "jni/" + abi + "/libffmpeg.zip.so", pkgDir, false, cb);
+                    "jni/" + abi + "/libffmpeg.zip.so", pkgDir, cb);
                 if (res.success) markInstalled(id, "0.18.1-" + abi);
                 return res;
             }
@@ -290,28 +186,21 @@ public final class OnDemandModules {
         return res;
     }
 
-    /** Convenience helper: installs Python + yt-dlp (and optionally FFmpeg). */
+    /** Convenience helper: installs modular FFmpeg toolkit for single-ABI execution. */
     static InstallResult installStack(Context ctx, boolean includeFfmpeg, ProgressCallback cb) {
-        InstallResult py = isInstalled(ctx, MOD_PYTHON)
-            ? okResult(MOD_PYTHON, "Python ya instalado", diskUsageBytes(ctx, MOD_PYTHON))
-            : installModule(ctx, MOD_PYTHON, (p, s) -> report(cb, p / 2, "[Python] " + s));
-        if (!py.success) return py;
-
-        InstallResult yt = isInstalled(ctx, MOD_YTDLP)
-            ? okResult(MOD_YTDLP, "yt-dlp ya instalado", diskUsageBytes(ctx, MOD_YTDLP))
-            : installModule(ctx, MOD_YTDLP, (p, s) -> report(cb, 50 + (includeFfmpeg ? p / 4 : p / 2), "[yt-dlp] " + s));
-        if (!yt.success) return yt;
-
-        if (includeFfmpeg && !isInstalled(ctx, MOD_FFMPEG)) {
-            InstallResult ff = installModule(ctx, MOD_FFMPEG, (p, s) -> report(cb, 75 + p / 4, "[FFmpeg] " + s));
-            if (!ff.success) return ff;
+        if (!includeFfmpeg) {
+            return okResult("stack", "Base ligera activa", 0L);
         }
-        YtDlpEngine.init(ctx);
+        InstallResult ff = isInstalled(ctx, MOD_FFMPEG)
+            ? okResult(MOD_FFMPEG, "FFmpeg ya instalado", diskUsageBytes(ctx, MOD_FFMPEG))
+            : installModule(ctx, MOD_FFMPEG, cb);
+        if (!ff.success) return ff;
+
         InstallResult done = new InstallResult();
         done.success = true;
         done.moduleId = "stack";
         done.bytesWritten = totalInstalledBytes(ctx);
-        done.message = "Stack listo (" + formatBytes(done.bytesWritten) + ")";
+        done.message = "FFmpeg listo (" + formatBytes(done.bytesWritten) + ")";
         report(cb, 100, done.message);
         return done;
     }
@@ -319,16 +208,8 @@ public final class OnDemandModules {
     static synchronized boolean uninstallModule(Context ctx, String id) {
         if (ctx == null || id == null) return false;
         boolean removed = false;
-        if (MOD_PYTHON.equals(id)) {
-            removed = deleteRecursive(pythonDir(ctx));
-            YtDlpEngine.resetInitState();
-        } else if (MOD_YTDLP.equals(id)) {
-            File f = ytdlpFile(ctx);
-            removed = !f.exists() || f.delete();
-            YtDlpEngine.resetInitState();
-        } else if (MOD_FFMPEG.equals(id)) {
+        if (MOD_FFMPEG.equals(id)) {
             removed = deleteRecursive(ffmpegDir(ctx));
-            YtDlpEngine.resetInitState();
         }
         if (App.prefs != null) {
             App.prefs.edit().remove(PREF_PREFIX + id).apply();
@@ -337,14 +218,12 @@ public final class OnDemandModules {
     }
 
     static synchronized void uninstallAll(Context ctx) {
-        uninstallModule(ctx, MOD_PYTHON);
-        uninstallModule(ctx, MOD_YTDLP);
         uninstallModule(ctx, MOD_FFMPEG);
     }
 
     private static InstallResult installAarNativeZipModule(
         Context ctx, String moduleId, String aarUrl, String entryPath, File targetDir,
-        boolean alsoExtractBundledYtdlp, ProgressCallback cb
+        ProgressCallback cb
     ) throws Exception {
         InstallResult res = new InstallResult();
         res.moduleId = moduleId;
@@ -365,14 +244,6 @@ public final class OnDemandModules {
                     if (entryPath.equals(name)) {
                         streamToFile(zis, innerZip);
                         found = true;
-                    } else if (alsoExtractBundledYtdlp && "res/raw/ytdlp".equals(name) && !isInstalled(ctx, MOD_YTDLP)) {
-                        File ytTarget = ytdlpFile(ctx);
-                        if (ytTarget.getParentFile() != null && !ytTarget.getParentFile().exists()) {
-                            ytTarget.getParentFile().mkdirs();
-                        }
-                        streamToFile(zis, ytTarget);
-                        ytTarget.setExecutable(true, false);
-                        markInstalled(MOD_YTDLP, "bundled-0.18.1");
                     }
                     zis.closeEntry();
                 }
@@ -400,31 +271,9 @@ public final class OnDemandModules {
         }
     }
 
-    /** Extracts a single entry (like res/raw/ytdlp) from a remote AAR or ZIP archive. */
-    private static boolean extractEntryFromAar(String aarUrl, String entryName, File outFile, Context ctx, ProgressCallback cb) {
-        File tmpAar = new File(ctx.getCacheDir(), "aar_ytdlp_" + System.currentTimeMillis() + ".aar");
-        try {
-            if (!downloadFileWithWarp(aarUrl, tmpAar, cb, 50, 88, "Descargando respaldo yt-dlp")) return false;
-            try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(tmpAar)))) {
-                ZipEntry ze;
-                while ((ze = zis.getNextEntry()) != null) {
-                    if (entryName.equals(ze.getName())) {
-                        streamToFile(zis, outFile);
-                        return outFile.isFile() && outFile.length() > 1024L;
-                    }
-                    zis.closeEntry();
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (tmpAar.exists()) tmpAar.delete();
-        }
-        return false;
-    }
-
     /**
-     * Extracts POSIX zip archives including Unix symlinks (`libpython3.12.so -> libpython3.12.so.1.0`)
-     * matching `youtubedl-common` ZipUtils behavior safely (with Zip-Slip path traversal guard).
+     * Extracts POSIX zip archives including Unix symlinks
+     * safely (with Zip-Slip path traversal guard).
      */
     static void unzipWithSymlinks(File archiveFile, File targetDir) throws Exception {
         String targetCanonical = targetDir.getCanonicalPath();
@@ -559,12 +408,8 @@ public final class OnDemandModules {
     }
 
     static String summaryBadgeText(Context ctx) {
-        int count = 0;
-        if (isInstalled(ctx, MOD_PYTHON)) count++;
-        if (isInstalled(ctx, MOD_YTDLP)) count++;
-        if (isInstalled(ctx, MOD_FFMPEG)) count++;
-        if (count == 0) return "0/3 módulos · Base ligera";
-        return count + "/3 activos · " + formatBytes(totalInstalledBytes(ctx));
+        if (!isInstalled(ctx, MOD_FFMPEG)) return "0/1 módulos · Base ligera";
+        return "FFmpeg activo · " + formatBytes(totalInstalledBytes(ctx));
     }
 
     private static InstallResult okResult(String id, String msg, long bytes) {

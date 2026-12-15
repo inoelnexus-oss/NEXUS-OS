@@ -90,9 +90,9 @@
     <string name="cast_channel">الإرسال</string>
     <string name="cast_ready">جاهز لاستقبال الإرسال من هاتفك</string>
     <string name="cast_sending_video">جارٍ إرسال فيديو إلى التلفزيون</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (مُوصى به)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (مُوصى به)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">لم يفتحه التلفزيون. على التلفزيون: NEXUS OS V1.0، الإعدادات، الإرسال إلى هذا التلفزيون، ثم اسمح بذلك</string>
+    <string name="cast_blocked">لم يفتحه التلفزيون. على التلفزيون: Nexus OS، الإعدادات، الإرسال إلى هذا التلفزيون، ثم اسمح بذلك</string>
     <string name="cast_tv_cant_open">تعذّر على التلفزيون فتح هذا الفيديو</string>
     <string name="cast_volume_down">الصوت −</string>
     <string name="cast_volume_up">الصوت +</string>

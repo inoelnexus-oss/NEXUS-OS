@@ -13,5 +13,5 @@ dependencyResolutionManagement {
         maven { url = uri("https://jitpack.io") }
     }
 }
-rootProject.name = "NEXUS OS V1.0"
+rootProject.name = "Nexus OS"
 include(":app")

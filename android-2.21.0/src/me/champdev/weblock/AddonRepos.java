@@ -30,9 +30,9 @@ import java.util.regex.Pattern;
  */
 final class AddonRepos {
     static final String PREF_REPOS = "addon_repos_v1";
-    static final String PREF_REPOS_SEEDED = "addon_repos_seeded_v6";
+    static final String PREF_REPOS_SEEDED = "addon_repos_seeded_v7";
     static final String PREF_BOOKMARKS = "addon_ext_bookmarks_v1";
-    static final String PREF_BOOKMARKS_SEEDED = "addon_bookmarks_seeded_v3";
+    static final String PREF_BOOKMARKS_SEEDED = "addon_bookmarks_seeded_v4";
 
     static final String PLAT_STREMIO = "stremio";
     static final String PLAT_SEANIME = "seanime";
@@ -71,6 +71,11 @@ final class AddonRepos {
     }
 
     private static List<RepoEntry> cache;
+
+    static synchronized void resetCacheForTest() {
+        cache = null;
+        bookmarksReconciled = false;
+    }
 
     static synchronized List<RepoEntry> all() {
         if (!App.prefs.getBoolean(PREF_REPOS_SEEDED, false)) {
@@ -199,6 +204,10 @@ final class AddonRepos {
             {"nv_allinone", PLAT_STREMIO, "Nuvio Plugin · All-in-One (66 Scrapers)", "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json", "nuvio_manifest"},
             {"nv_yoru", PLAT_STREMIO, "Nuvio Providers · Yoruix (29 Scrapers)", "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json", "nuvio_manifest"},
             {"st_nuvio_guide", PLAT_STREMIO, "Nuvio Addons Compat", "https://nuviosync.com/blog/stremio-addons-that-work-in-nuvio", "guide"},
+            {"st_webstreamr", PLAT_STREMIO, "WebStreamr (HTTPS Directo)", "https://webstreamr.hayd.uk/manifest.json", "manifest"},
+            {"st_nuviostreams", PLAT_STREMIO, "NuvioStreams (HTTPS Rápido)", "https://nuviostreams.hayd.uk/manifest.json", "manifest"},
+            {"st_trakt", PLAT_STREMIO, "Trakt TV (Tendencias y Listas)", "https://trakt.dexter21767.com/manifest.json", "manifest"},
+            {"st_cyberflix", PLAT_STREMIO, "Cyberflix Catalog", "https://cyberflix.elfhosted.com/manifest.json", "manifest"},
 
             // ---- SEANIME ----
             {"sn_marketplace", PLAT_SEANIME, "Bas1874 Seanime Marketplace", "https://raw.githubusercontent.com/Bas1874/Seanime-Marketplace/main/Marketplace/Main.json", "marketplace"},
@@ -231,7 +240,6 @@ final class AddonRepos {
             {"kd_music_dir", PLAT_KODI, "Kodi Omega · Music Addons Directory", "https://kodi.tv/addons/omega/category/music-addons/", "kodi_web"},
             {"kd_redwizard", PLAT_KODI, "RedWizard Repo (MP3 Streams)", "https://repo.redwizard.xyz", "kodi_web"},
             {"kd_sendtokodi", PLAT_KODI, "SendToKodi (Enviar/Descargar Enlaces)", "https://firsttris.github.io/plugin.video.sendtokodi/", "kodi_web"},
-            {"kd_ytdlp_kodi", PLAT_KODI, "yt-dlp_a_kodi (Extractor Web)", "https://github.com/aportela/plugin.video.yt-dlp_to_kodi", "github"},
             {"kd_adams", PLAT_KODI, "Adams Builds Repo", "https://adamsbuilds.github.io/repo", "kodi_web"},
             {"kd_diggz", PLAT_KODI, "Diggz123 Repo", "https://tinyurl.com/diggz123/", "kodi_web"},
             {"kd_misfit", PLAT_KODI, "Misfit Mods Repo", "http://misfitmods.com/misfits/repo", "kodi_web"},
@@ -297,6 +305,7 @@ final class AddonRepos {
 
     static List<PlatformItem> savedExternalBookmarks() {
         List<PlatformItem> out = new ArrayList<>();
+        boolean kid = Profiles.isKidActive();
         try {
             JSONArray arr = new JSONArray(App.prefs.getString(PREF_BOOKMARKS, "[]"));
             for (int i = 0; i < arr.length(); i++) {
@@ -313,10 +322,18 @@ final class AddonRepos {
                 it.baseUrl = o.optString("baseUrl");
                 it.sourceUrl = o.optString("sourceUrl");
                 it.searchQuery = o.optString("searchQuery");
+                it.isNsfw = o.optBoolean("isNsfw", false);
+                if (kid && (it.isNsfw || isAdultBookmarkText(it))) continue;
                 if (!it.id.isEmpty()) out.add(it);
             }
         } catch (Exception ignored) { }
         return out;
+    }
+
+    private static boolean isAdultBookmarkText(PlatformItem it) {
+        if (it == null) return false;
+        String blob = (it.name + " " + it.category + " " + it.description).toLowerCase(Locale.ROOT);
+        return blob.contains("hentai") || blob.contains("nsfw") || blob.contains("18+") || blob.contains("porn");
     }
 
     static boolean isBookmarked(String id) {
@@ -328,23 +345,6 @@ final class AddonRepos {
         List<PlatformItem> list = savedExternalBookmarks();
         boolean removed = list.removeIf(p -> p.id.equals(item.id));
         if (!removed) list.add(0, item);
-        JSONArray a = new JSONArray();
-        for (PlatformItem p : list) {
-            try {
-                a.put(new JSONObject()
-                    .put("id", p.id)
-                    .put("platform", p.platform)
-                    .put("repoName", p.repoName)
-                    .put("name", p.name)
-                    .put("description", p.description)
-                    .put("version", p.version)
-                    .put("lang", p.lang)
-                    .put("category", p.category)
-                    .put("baseUrl", p.baseUrl)
-                    .put("sourceUrl", p.sourceUrl)
-                    .put("searchQuery", p.searchQuery));
-            } catch (JSONException ignored) { }
-        }
         saveBookmarks(list);
     }
 
@@ -363,7 +363,8 @@ final class AddonRepos {
                     .put("category", p.category)
                     .put("baseUrl", p.baseUrl)
                     .put("sourceUrl", p.sourceUrl)
-                    .put("searchQuery", p.searchQuery));
+                    .put("searchQuery", p.searchQuery)
+                    .put("isNsfw", p.isNsfw));
             } catch (JSONException ignored) { }
         }
         App.prefs.edit().putString(PREF_BOOKMARKS, a.toString()).apply();
@@ -523,15 +524,20 @@ final class AddonRepos {
 
     static List<PlatformItem> fetchItems(String platform) {
         List<RepoEntry> repos = forPlatform(platform);
+        List<PlatformItem> out;
         switch (platform) {
-            case PLAT_STREMIO: return fetchStremioRepos(repos);
-            case PLAT_SEANIME: return fetchSeanimeRepos(repos);
-            case PLAT_MANGAYOMI: return fetchMangayomiRepos(repos);
-            case PLAT_CLOUDSTREAM: return fetchCloudStreamRepos(repos);
-            case PLAT_ANIYOMI: return fetchAniyomiRepos(repos);
-            case PLAT_KODI: return fetchKodiRepos(repos);
-            default: return new ArrayList<>();
+            case PLAT_STREMIO: out = fetchStremioRepos(repos); break;
+            case PLAT_SEANIME: out = fetchSeanimeRepos(repos); break;
+            case PLAT_MANGAYOMI: out = fetchMangayomiRepos(repos); break;
+            case PLAT_CLOUDSTREAM: out = fetchCloudStreamRepos(repos); break;
+            case PLAT_ANIYOMI: out = fetchAniyomiRepos(repos); break;
+            case PLAT_KODI: out = fetchKodiRepos(repos); break;
+            default: out = new ArrayList<>(); break;
         }
+        if (Profiles.isKidActive()) {
+            out.removeIf(it -> it.isNsfw || isAdultBookmarkText(it));
+        }
+        return out;
     }
 
     private static List<PlatformItem> fetchStremioRepos(List<RepoEntry> repos) {

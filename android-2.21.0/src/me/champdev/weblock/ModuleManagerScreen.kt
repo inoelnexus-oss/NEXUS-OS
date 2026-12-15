@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -45,7 +44,6 @@ fun ModuleManagerScreen(
     state: NexusControlUiState,
     onInstallModule: (String) -> Unit,
     onInstallAll: () -> Unit,
-    onCheckYtDlpUpdate: () -> Unit,
     onUninstallModule: (String) -> Unit
 ) {
     val busy = state.activeModuleId != null
@@ -91,7 +89,7 @@ fun ModuleManagerScreen(
                         }
 
                         Text(
-                            text = "Python 3.12, yt-dlp (+1000 sitios) y FFmpeg ya no inflan el APK. Instálalos o elimínalos aquí cuando los necesites.",
+                            text = "FFmpeg + FFprobe Media Toolkit modular ya no infla el APK. Instálalo o elimínalo aquí cuando lo necesites.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = NexusPalette.TextMuted
                         )
@@ -145,20 +143,9 @@ fun ModuleManagerScreen(
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
                                 Spacer(Modifier.widthIn(min = 6.dp))
                                 Text(
-                                    text = if (allInstalled) "Todo Instalado ✓" else "Instalar Pack Completo",
+                                    text = if (allInstalled) "Todo Instalado ✓" else "Instalar FFmpeg Toolkit",
                                     fontWeight = FontWeight.Bold
                                 )
-                            }
-                            OutlinedButton(
-                                onClick = onCheckYtDlpUpdate,
-                                enabled = !busy,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("update_ytdlp_btn")
-                            ) {
-                                Icon(Icons.Filled.SystemUpdate, contentDescription = "Actualizar yt-dlp")
-                                Spacer(Modifier.widthIn(min = 4.dp))
-                                Text("Actualizar")
                             }
                         }
                     }

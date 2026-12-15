@@ -6,7 +6,10 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,29 +48,34 @@ final class OfflineCache {
 
     private static synchronized void writeJson(String bucketName, String key, String json) {
         if (App.app == null || key == null || key.isEmpty() || json == null || json.isEmpty()) return;
+        File dir = bucket(bucketName);
+        File f = new File(dir, hashKey(key));
+        File tmp = new File(dir, f.getName() + ".tmp");
         try {
-            File dir = bucket(bucketName);
-            File f = new File(dir, hashKey(key));
-            File tmp = new File(dir, f.getName() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
-            if (!tmp.renameTo(f)) {
-                try (FileOutputStream out = new FileOutputStream(f)) {
-                    out.write(json.getBytes(StandardCharsets.UTF_8));
+            try {
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                try {
+                    Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException fallback) {
+                    if (!tmp.renameTo(f) && tmp.exists()) tmp.delete();
                 }
-                tmp.delete();
             }
             pruneBucketIfNeeded(dir);
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+            if (tmp.exists()) tmp.delete();
+        }
     }
 
     private static JSONObject readJsonObj(String bucketName, String key) {
         if (App.app == null || key == null || key.isEmpty()) return null;
-        try {
-            File f = new File(bucket(bucketName), hashKey(key));
-            if (!f.exists()) return null;
-            String raw = Sites.readAll(new FileInputStream(f));
+        File f = new File(bucket(bucketName), hashKey(key));
+        if (!f.exists()) return null;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            String raw = Sites.readAll(fis);
             if (raw.isEmpty()) return null;
             return new JSONObject(raw);
         } catch (Exception ignored) {

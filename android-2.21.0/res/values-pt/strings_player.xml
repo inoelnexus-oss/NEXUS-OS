@@ -90,9 +90,9 @@
     <string name="cast_channel">Transmitir</string>
     <string name="cast_ready">Pronto para receber vídeos do seu celular</string>
     <string name="cast_sending_video">Enviando um vídeo para a sua TV</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (Recomendado)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (Recomendado)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">A TV não abriu. Na TV: NEXUS OS V1.0, Configurações, Transmitir para esta TV, e permita</string>
+    <string name="cast_blocked">A TV não abriu. Na TV: Nexus OS, Configurações, Transmitir para esta TV, e permita</string>
     <string name="cast_tv_cant_open">A TV não conseguiu abrir este vídeo</string>
     <string name="cast_volume_down">Volume −</string>
     <string name="cast_volume_up">Volume +</string>

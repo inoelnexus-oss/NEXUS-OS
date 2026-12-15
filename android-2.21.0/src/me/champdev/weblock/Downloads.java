@@ -67,7 +67,11 @@ import javax.xml.parsers.DocumentBuilderFactory;
  */
 final class Downloads {
     static final String TAG = "Downloads";
-    static final int DEFAULT_CONNS = 12, MAX_CONNS = 24, PARALLEL = 4;
+    static final int DEFAULT_CONNS = 12, MAX_CONNS = 24, PARALLEL = 2;
+
+    static int maxParallelDownloads() {
+        return NexusVipEntitlements.maxDownloadThreads(App.app);
+    }
 
     private static final String KNOWN_EXT_REGEX =
         "mp4|mkv|webm|flv|avi|mov|m4v|ts|m2ts|mts|3gp|ogv|mpg|mpeg|wmv|m4a|mp3|aac|flac|ogg|opus|wav";
@@ -84,10 +88,18 @@ final class Downloads {
         int track, scale;
         int prefHeight;
         long prefBandwidth;
+        boolean audioOnly;
         volatile boolean stop;
         volatile int conns;
         long speed, lastDone, lastAt;
         Thread thread;
+
+        boolean isAudioItem() {
+            if (audioOnly) return true;
+            String e = ext == null ? "" : ext.toLowerCase(Locale.ROOT);
+            return e.equals("mp3") || e.equals("m4a") || e.equals("aac") || e.equals("flac")
+                || e.equals("ogg") || e.equals("opus") || e.equals("wav") || e.equals("mka");
+        }
 
         long doneBytes() {
             if (!kind.equals("file")) return done + aDone;
@@ -180,6 +192,7 @@ final class Downloads {
                     it.scale = o.optInt("scale");
                     it.prefHeight = o.optInt("prefH");
                     it.prefBandwidth = o.optLong("prefBw");
+                    it.audioOnly = o.optBoolean("audioOnly", false);
                     if (it.active()) it.status = "paused";
                     items.add(it);
                 }
@@ -210,7 +223,7 @@ final class Downloads {
                     .put("created", it.created).put("segs", it.segs).put("segDone", it.segDone).put("asegs", it.asegs).put("aSegDone", it.aSegDone).put("aDone", it.aDone)
                     .put("from", array(it.from)).put("pos", array(it.pos)).put("to", array(it.to))
                     .put("sizes", array(it.sizes)).put("pts0", it.pts0).put("sidxAt", it.sidxAt).put("track", it.track).put("scale", it.scale)
-                    .put("prefH", it.prefHeight).put("prefBw", it.prefBandwidth));
+                    .put("prefH", it.prefHeight).put("prefBw", it.prefBandwidth).put("audioOnly", it.audioOnly));
             }
         } catch (JSONException ignored) { }
         App.prefs.edit().putString("downloads", a.toString()).apply();
@@ -229,6 +242,7 @@ final class Downloads {
             String label = "";
             int height;
             long bandwidth;
+            long sizeBytes;
             String ext = "mp4";
         }
 
@@ -236,8 +250,67 @@ final class Downloads {
         String kind = "";   // "file", "hls", "dash"
         int height;
         long total;
+        boolean audioOnly;
         final List<QualityOption> qualities = new ArrayList<>();
         int selectedQuality;
+    }
+
+    /** Formats bytes into B, KB, MB, or GB cleanly for download quality selectors and dialogs. */
+    static String formatSize(long bytes) {
+        if (bytes <= 0L) return "";
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1024L * 1024L) {
+            double kb = bytes / 1024.0;
+            return kb < 100.0
+                ? String.format(Locale.US, "%.1f KB", kb)
+                : Math.round(kb) + " KB";
+        }
+        if (bytes < 1024L * 1024L * 1024L) {
+            double mb = bytes / (1024.0 * 1024.0);
+            return mb < 100.0
+                ? String.format(Locale.US, "%.1f MB", mb)
+                : String.format(Locale.US, "%.0f MB", mb);
+        }
+        double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+        return String.format(Locale.US, "%.2f GB", gb);
+    }
+
+    /** Sums #EXTINF segment durations inside a media HLS playlist (.m3u8) cleanly. */
+    static double parseHlsDurationSeconds(String mediaPlaylistText) {
+        if (mediaPlaylistText == null || mediaPlaylistText.isEmpty()) return 0.0;
+        double sum = 0.0;
+        for (String raw : mediaPlaylistText.split("\\r?\\n")) {
+            String l = raw.trim();
+            if (!l.startsWith("#EXTINF:")) continue;
+            String d = l.substring(8);
+            int comma = d.indexOf(',');
+            try {
+                double sec = Double.parseDouble((comma >= 0 ? d.substring(0, comma) : d).trim());
+                if (sec > 0 && Double.isFinite(sec)) sum += sec;
+            } catch (NumberFormatException ignored) { }
+        }
+        return sum;
+    }
+
+    /** Fast Content-Length probe (Range: bytes=0-0) without downloading media payload. */
+    static long probeContentLength(String url, String headersJson) {
+        if (url == null || !url.toLowerCase(Locale.ROOT).startsWith("http")) return 0L;
+        HttpURLConnection c = null;
+        try {
+            Item dummy = new Item();
+            dummy.url = url;
+            dummy.headers = (headersJson == null || headersJson.isEmpty()) ? "{}" : headersJson;
+            c = connect(dummy, url, 0, 0);
+            int code = c.getResponseCode();
+            if (code == 200 || code == 206) {
+                long len = parseTotalLength(c, code);
+                if (len > 0) return len;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
+        }
+        return 0L;
     }
 
     /** Inspects headers + playlist + magic bytes for ANY site, addon, or container format before confirming. Call off main thread. */
@@ -280,7 +353,8 @@ final class Downloads {
                     if (text.contains("#EXT-X-STREAM-INF")) {
                         List<String[]> variants = allVariants(text);
                         String fallbackExt = "ts";
-                        boolean checkedMap = false;
+                        double hlsDurationSec = 0.0;
+                        boolean checkedFirstVariant = false;
                         for (String[] v : variants) {
                             int vh = 0;
                             long vbw = 0;
@@ -288,11 +362,14 @@ final class Downloads {
                             try { vbw = Long.parseLong(v[3]); } catch (NumberFormatException ignored) { }
                             boolean hasAudioGroup = audioUri(text, v[2]) != null;
                             String vExt = hasAudioGroup ? "mp4" : "ts";
-                            if (!checkedMap && !hasAudioGroup) {
-                                checkedMap = true;
+                            if (!checkedFirstVariant) {
+                                checkedFirstVariant = true;
                                 try {
                                     String subTxt = fetchText(look, resolve(url, v[0]));
-                                    if (subTxt.contains("#EXT-X-MAP:")) vExt = "mp4";
+                                    hlsDurationSec = parseHlsDurationSeconds(subTxt);
+                                    if (!hasAudioGroup && subTxt.contains("#EXT-X-MAP:")) {
+                                        vExt = "mp4";
+                                    }
                                     fallbackExt = vExt;
                                 } catch (Exception ignored) { }
                             } else if (!hasAudioGroup) {
@@ -302,19 +379,42 @@ final class Downloads {
                             qo.height = vh;
                             qo.bandwidth = vbw;
                             qo.ext = vExt;
+                            if (vbw > 0 && hlsDurationSec > 0) {
+                                qo.sizeBytes = Math.round((vbw / 8.0) * hlsDurationSec);
+                            }
                             String kbps = vbw > 0 ? " · " + Math.max(1, vbw / 1000) + " kbps" : "";
-                            qo.label = (vh > 0 ? vh + "p" : App.t(R.string.dl_quality_auto)) + kbps;
+                            String sz = qo.sizeBytes > 0 ? " · ~" + formatSize(qo.sizeBytes) : "";
+                            qo.label = (vh > 0 ? vh + "p" : App.t(R.string.dl_quality_auto)) + sz + kbps;
                             p.qualities.add(qo);
                         }
                         if (!p.qualities.isEmpty()) {
-                            Plan.QualityOption top = p.qualities.get(0);
+                            int pickIdx = 0;
+                            if (!NexusVipEntitlements.isVipUnlocked(App.app)) {
+                                for (int qi = 0; qi < p.qualities.size(); qi++) {
+                                    int qh = p.qualities.get(qi).height;
+                                    if (qh > 0 && qh <= NexusVipEntitlements.FREE_MAX_VIDEO_HEIGHT) {
+                                        pickIdx = qi;
+                                        break;
+                                    }
+                                }
+                            }
+                            Plan.QualityOption top = p.qualities.get(pickIdx);
                             p.height = top.height;
                             p.ext = top.ext;
-                            p.selectedQuality = 0;
+                            if (top.sizeBytes > 0) p.total = top.sizeBytes;
+                            p.selectedQuality = pickIdx;
                             return p;
                         }
                     }
                     if (text.contains("#EXT-X-MAP:")) p.ext = "mp4";
+                    if (p.total <= 0) {
+                        double dur = parseHlsDurationSeconds(text);
+                        if (dur > 0) {
+                            long bw = 0;
+                            try { bw = Long.parseLong(String.valueOf(attr(text, "BANDWIDTH")).trim()); } catch (NumberFormatException ignored) { }
+                            if (bw > 0) p.total = Math.round((bw / 8.0) * dur);
+                        }
+                    }
                     return p;
                 }
 
@@ -327,18 +427,36 @@ final class Downloads {
                     if (dp != null) {
                         p.height = dp.height;
                         p.ext = dp.ext;
+                        int audioBw = dp.audio != null ? Math.max(0, dp.audio.bandwidth) : 0;
                         for (DashTrack dt : dp.videos) {
                             Plan.QualityOption qo = new Plan.QualityOption();
                             qo.height = dt.height;
                             qo.bandwidth = dt.bandwidth;
                             qo.ext = dt.mime.contains("webm") ? "webm" : "mp4";
+                            if ((dt.bandwidth + audioBw) > 0 && dp.durationSec > 0) {
+                                qo.sizeBytes = Math.round(((dt.bandwidth + audioBw) / 8.0) * dp.durationSec);
+                            }
                             String kbps = dt.bandwidth > 0 ? " · " + Math.max(1, dt.bandwidth / 1000) + " kbps" : "";
-                            qo.label = (dt.height > 0 ? dt.height + "p" : App.t(R.string.dl_quality_auto)) + kbps;
+                            String sz = qo.sizeBytes > 0 ? " · ~" + formatSize(qo.sizeBytes) : "";
+                            qo.label = (dt.height > 0 ? dt.height + "p" : App.t(R.string.dl_quality_auto)) + sz + kbps;
                             p.qualities.add(qo);
                         }
                         if (!p.qualities.isEmpty()) {
-                            p.height = p.qualities.get(0).height;
-                            p.ext = p.qualities.get(0).ext;
+                            int pickIdx = 0;
+                            if (!NexusVipEntitlements.isVipUnlocked(App.app)) {
+                                for (int qi = 0; qi < p.qualities.size(); qi++) {
+                                    int qh = p.qualities.get(qi).height;
+                                    if (qh > 0 && qh <= NexusVipEntitlements.FREE_MAX_VIDEO_HEIGHT) {
+                                        pickIdx = qi;
+                                        break;
+                                    }
+                                }
+                            }
+                            Plan.QualityOption top = p.qualities.get(pickIdx);
+                            p.height = top.height;
+                            p.ext = top.ext;
+                            if (top.sizeBytes > 0) p.total = top.sizeBytes;
+                            p.selectedQuality = pickIdx;
                         }
                     } else {
                         p.ext = "mp4";
@@ -383,6 +501,7 @@ final class Downloads {
         it.headers = headers == null || headers.isEmpty() ? "{}" : headers;
         it.created = System.currentTimeMillis();
         if (plan != null) {
+            it.audioOnly = plan.audioOnly;
             if (plan.total > 0) it.total = plan.total;
             if (!plan.qualities.isEmpty() && plan.selectedQuality >= 0 && plan.selectedQuality < plan.qualities.size()) {
                 Plan.QualityOption qo = plan.qualities.get(plan.selectedQuality);
@@ -518,9 +637,10 @@ final class Downloads {
 
     static void pump() {
         int running = 0;
+        int maxParallel = maxParallelDownloads();
         for (Item it : list()) if (it.status.equals("running")) running++;
         for (Item it : list()) {
-            if (running >= PARALLEL) break;
+            if (running >= maxParallel) break;
             if (!it.status.equals("queued")) continue;
             it.status = "running";
             it.stop = false;
@@ -595,6 +715,12 @@ final class Downloads {
             it.error = "";
             try { LevelsRewards.recordStat("downloads_done", 1); } catch (Throwable ignored) { }
             try { exportToGallery(it); } catch (Throwable ignored) { }
+            if (it.out != null && !it.out.isEmpty() && !it.out.startsWith("content://")) {
+                try {
+                    String mime = (it.isAudioItem() && "webm".equalsIgnoreCase(it.ext)) ? "audio/webm" : mimeOf(it.ext);
+                    android.media.MediaScannerConnection.scanFile(App.app, new String[]{it.out}, new String[]{mime}, null);
+                } catch (Throwable ignored) { }
+            }
             DownloadService.finished(it.name);
         } catch (Stopped e) {
             if (items.contains(it)) it.status = "paused";
@@ -921,6 +1047,7 @@ final class Downloads {
         final List<DashTrack> videos = new ArrayList<>();
         String ext = "mp4";
         int height;
+        double durationSec;
     }
 
     private static void dash(Item it) throws Exception {
@@ -1040,11 +1167,11 @@ final class Downloads {
         File vfile = tmp(it, "v"), afile = tmp(it, "a");
         Sink vsink = Sink.open(vfile), asink = Sink.open(afile);
         try {
-            it.conns = 1;
-            downloadSingleToSink(it, it.url, vsink, true);
-            long vLen = it.done;
-            downloadSingleToSink(it, it.audioUrl, asink, false);
-            it.total = vLen + it.aDone;
+            long vLen = downloadTempParallelOrSingle(it, it.url, vsink, true);
+            long aLen = downloadTempParallelOrSingle(it, it.audioUrl, asink, false);
+            it.done = vLen;
+            it.aDone = aLen;
+            it.total = vLen + aLen;
             vsink.finish();
             asink.finish();
         } finally {
@@ -1052,32 +1179,199 @@ final class Downloads {
             asink.close();
         }
         if (it.stop) throw new Stopped();
-        merge(it, vfile, afile);
+
+        String vExt = magicExtOfFile(vfile);
+        String aExt = magicExtOfFile(afile);
+        boolean vWebm = "webm".equals(vExt) || "mkv".equals(vExt);
+        boolean aWebm = "webm".equals(aExt) || "mkv".equals(aExt);
+        if (vWebm && (aWebm || aExt.isEmpty())) {
+            it.ext = "webm";
+        } else if (!vWebm && !"webm".equalsIgnoreCase(it.ext)) {
+            it.ext = "mp4";
+        }
+
+        try {
+            merge(it, vfile, afile);
+        } catch (Stopped s) {
+            throw s;
+        } catch (Exception muxErr) {
+            Log.w(TAG, "merge failed, keeping standalone video stream", muxErr);
+            if (!vExt.isEmpty()) it.ext = "mkv".equals(vExt) ? "webm" : vExt;
+            Sink out = Sink.open(it);
+            try {
+                out.ch.truncate(0);
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(vfile)) {
+                    byte[] buf = new byte[128 * 1024];
+                    long off = 0L;
+                    int r;
+                    while ((r = fis.read(buf)) > 0) {
+                        if (it.stop) throw new Stopped();
+                        Sink.write(out.ch, ByteBuffer.wrap(buf, 0, r), off);
+                        off += r;
+                    }
+                    it.total = off;
+                    it.done = off;
+                }
+                out.finish();
+            } finally {
+                out.close();
+            }
+        }
         vfile.delete();
         afile.delete();
     }
 
-    private static void downloadSingleToSink(Item it, String fileUrl, Sink sink, boolean isVideo) throws IOException {
-        HttpURLConnection c = connect(it, fileUrl, -1, -1);
-        try {
-            int code = c.getResponseCode();
-            if (code != 200 && code != 206) throw new IOException("HTTP " + code);
-            long len = c.getContentLengthLong();
-            if (isVideo && len > 0) it.total = len;
-            byte[] buf = new byte[128 * 1024];
-            long off = 0;
-            try (InputStream in = c.getInputStream()) {
-                int r;
-                while ((r = in.read(buf)) > 0) {
-                    if (it.stop) throw new Stopped();
-                    Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, r), off);
-                    off += r;
-                    if (isVideo) it.done = off; else it.aDone = off;
-                }
+    private static String magicExtOfFile(File f) {
+        if (f == null || !f.exists() || f.length() < 12) return "";
+        byte[] head = new byte[4096];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            int n = fis.read(head);
+            if (n <= 0) return "";
+            if (n < head.length) {
+                byte[] trimmed = new byte[n];
+                System.arraycopy(head, 0, trimmed, 0, n);
+                head = trimmed;
             }
-        } finally {
-            c.disconnect();
+            return extFromMagicBytes(head);
+        } catch (IOException ignored) {
+            return "";
         }
+    }
+
+    private static long downloadTempParallelOrSingle(Item it, String fileUrl, Sink sink, boolean isVideo) throws Exception {
+        long len = -1L;
+        boolean ranges = false;
+        HttpURLConnection probe = null;
+        try {
+            probe = connect(it, fileUrl, 0L, -1L);
+            int code = probe.getResponseCode();
+            if (code == 206) {
+                len = parseTotalLength(probe, code);
+                ranges = len > (512L << 10);
+            } else if (code == 200) {
+                len = probe.getContentLengthLong();
+            }
+        } catch (IOException ignored) {
+        } finally {
+            if (probe != null) probe.disconnect();
+        }
+        int maxConns = connections();
+        if (ranges && len > (512L << 10) && maxConns > 1) {
+            int n = (int) Math.max(1, Math.min(maxConns, len >> 18));
+            if (n > 1) {
+                if (isVideo) it.total = len;
+                it.conns = n;
+                final long[] doneParts = new long[n];
+                final Throwable[] failed = new Throwable[1];
+                Thread[] workers = new Thread[n];
+                for (int i = 0; i < n; i++) {
+                    final int idx = i;
+                    final long start = (len / n) * i;
+                    final long end = (i == n - 1) ? (len - 1) : ((len / n) * (i + 1) - 1);
+                    workers[i] = new Thread(() -> {
+                        byte[] buf = new byte[128 * 1024];
+                        long pos = start;
+                        int tries = 0;
+                        while (pos <= end) {
+                            if (it.stop || failed[0] != null) return;
+                            HttpURLConnection c = null;
+                            try {
+                                c = connect(it, fileUrl, pos, end);
+                                int code = c.getResponseCode();
+                                if (code != 206 && !(pos == 0L && code == 200)) {
+                                    throw new IOException("HTTP " + code);
+                                }
+                                try (InputStream in = c.getInputStream()) {
+                                    int r;
+                                    while ((r = in.read(buf)) > 0) {
+                                        if (it.stop || failed[0] != null) return;
+                                        int take = (int) Math.min(r, end - pos + 1);
+                                        if (take <= 0) break;
+                                        Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, take), pos);
+                                        pos += take;
+                                        doneParts[idx] = pos - start;
+                                        long sum = 0L;
+                                        for (long dpVal : doneParts) sum += dpVal;
+                                        if (isVideo) it.done = sum; else it.aDone = sum;
+                                    }
+                                }
+                                if (pos <= end) throw new IOException("Truncated range");
+                            } catch (Throwable t) {
+                                if (++tries > 4) {
+                                    synchronized (failed) { if (failed[0] == null) failed[0] = t; }
+                                    return;
+                                }
+                                try { nap(400L * tries, it); } catch (Stopped st) { return; }
+                            } finally {
+                                if (c != null) c.disconnect();
+                            }
+                        }
+                    }, "yt-av-" + it.id + "-" + (isVideo ? "v" : "a") + "-" + i);
+                    workers[i].start();
+                }
+                for (Thread w : workers) w.join();
+                if (it.stop) throw new Stopped();
+                if (failed[0] == null) {
+                    return len;
+                }
+                // Fall back to single stream cleanly if range throttling occurred
+                sink.ch.truncate(0);
+            }
+        }
+        it.conns = 1;
+        downloadSingleToSink(it, fileUrl, sink, isVideo);
+        return isVideo ? it.done : it.aDone;
+    }
+
+    static void downloadSingleToSink(Item it, String fileUrl, Sink sink, boolean isVideo) throws IOException {
+        long off = 0L;
+        long totalLen = -1L;
+        IOException last = null;
+        byte[] buf = new byte[128 * 1024];
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (it.stop) throw new Stopped();
+            HttpURLConnection c = null;
+            try {
+                c = connect(it, fileUrl, off > 0L ? off : -1L, -1L);
+                int code = c.getResponseCode();
+                if (code == 416 && off > 0L) {
+                    // Range past EOF: stream already completed
+                    return;
+                }
+                if (code != 200 && code != 206) throw new IOException("HTTP " + code);
+                if (code == 200 && off > 0L) {
+                    // Server ignored Range header and restarted from byte 0
+                    off = 0L;
+                }
+                long len = c.getContentLengthLong();
+                if (totalLen <= 0L && len > 0L) {
+                    totalLen = parseTotalLength(c, code);
+                    if (totalLen <= 0L) totalLen = off + len;
+                    if (isVideo && totalLen > 0L) it.total = totalLen;
+                }
+                try (InputStream in = c.getInputStream()) {
+                    int r;
+                    while ((r = in.read(buf)) > 0) {
+                        if (it.stop) throw new Stopped();
+                        Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, r), off);
+                        off += r;
+                        if (isVideo) it.done = off; else it.aDone = off;
+                    }
+                }
+                if (totalLen <= 0L || off >= totalLen) {
+                    return;
+                }
+                last = new IOException("Truncated stream at " + off + "/" + totalLen);
+            } catch (Stopped e) {
+                throw e;
+            } catch (IOException e) {
+                last = e;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            nap(500L * (attempt + 1), it);
+        }
+        throw last != null ? last : new IOException("Download failed");
     }
 
     private static DashPlan parseDash(String mpdUrl, String xml, int prefHeight, long prefBandwidth) {
@@ -1187,6 +1481,7 @@ final class Downloads {
             plan.audio = bestA;
             plan.height = bestV.height;
             plan.ext = bestV.mime.contains("webm") ? "webm" : "mp4";
+            plan.durationSec = periodSec;
             return plan;
         } catch (Exception e) {
             Log.w(TAG, "parseDash", e);
@@ -1802,16 +2097,39 @@ final class Downloads {
                 NetSpeedGuard.connectTimeoutMs(12000), NetSpeedGuard.readTimeoutMs(30000));
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Connection", "keep-alive");
+            boolean hasCookie = false;
+            boolean hasUa = false;
+            boolean nativeUrl = YouTubeEngine.isNativeStreamUrl(cur);
             try {
                 JSONObject h = new JSONObject(it.headers);
                 for (Iterator<String> k = h.keys(); k.hasNext(); ) {
                     String key = k.next();
-                    c.setRequestProperty(key, h.getString(key));
+                    String val = h.getString(key);
+                    if (nativeUrl
+                        && ("Cookie".equalsIgnoreCase(key) || "Origin".equalsIgnoreCase(key) || "Referer".equalsIgnoreCase(key))) {
+                        continue;
+                    }
+                    if ("Cookie".equalsIgnoreCase(key) && !val.isEmpty()) hasCookie = true;
+                    if ("User-Agent".equalsIgnoreCase(key) && !val.isEmpty()) hasUa = true;
+                    c.setRequestProperty(key, val);
                 }
             } catch (JSONException ignored) { }
+            if (nativeUrl || !hasUa) {
+                try {
+                    String matchedJson = YouTubeEngine.headersJsonForStreamUrl(cur, "");
+                    if (matchedJson != null && matchedJson.trim().startsWith("{")) {
+                        String matchedUa = new JSONObject(matchedJson).optString("User-Agent", "");
+                        if (!matchedUa.isEmpty() && (nativeUrl || !hasUa)) {
+                            c.setRequestProperty("User-Agent", matchedUa);
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
             try {
-                String cookie = CookieManager.getInstance().getCookie(cur);
-                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                if (!hasCookie && YouTubeEngine.shouldSendWebCookiesForStream(cur, it.headers)) {
+                    String cookie = CookieManager.getInstance().getCookie(cur);
+                    if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                }
             } catch (RuntimeException ignored) { }
             c.setRequestProperty("Accept-Encoding", "identity");
             if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
@@ -2095,15 +2413,23 @@ final class Downloads {
 
         private static void create(Item it) throws IOException {
             String file = it.name + "." + it.ext;
+            boolean isAud = it.isAudioItem();
             if (Build.VERSION.SDK_INT >= 29) {
-                String rel = folder().endsWith("/") ? folder() : folder() + "/";
+                String rel = isAud ? (Environment.DIRECTORY_MUSIC + "/NEXUS/")
+                    : (folder().endsWith("/") ? folder() : folder() + "/");
+                String mime = (isAud && "webm".equalsIgnoreCase(it.ext)) ? "audio/webm" : mimeOf(it.ext);
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, file);
-                v.put(MediaStore.MediaColumns.MIME_TYPE, mimeOf(it.ext));
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
                 v.put(MediaStore.MediaColumns.RELATIVE_PATH, rel);
                 v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                Uri collection = rel.startsWith("Movies/") ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    : MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                Uri collection = isAud
+                    ? ("webm".equalsIgnoreCase(it.ext) || "mka".equalsIgnoreCase(it.ext)
+                        ? MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        : MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
+                    : (rel.startsWith("Movies/")
+                        ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        : MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY));
                 try {
                     Uri u = App.app.getContentResolver().insert(collection, v);
                     if (u != null) { it.out = u.toString(); pathOf(it); return; }
@@ -2111,7 +2437,7 @@ final class Downloads {
                     Log.w(TAG, "folder " + rel, e);
                 }
             }
-            File dir = new File(App.app.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "NEXUS");
+            File dir = new File(App.app.getExternalFilesDir(isAud ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_MOVIES), "NEXUS");
             dir.mkdirs();
             File f = new File(dir, file);
             for (int n = 2; f.exists(); n++) f = new File(dir, it.name + " (" + n + ")." + it.ext);

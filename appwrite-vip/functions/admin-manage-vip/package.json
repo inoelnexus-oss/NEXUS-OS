@@ -1,0 +1,13 @@
+{
+  "name": "admin-manage-vip",
+  "version": "1.0.0",
+  "description": "Appwrite Function exclusiva de Nivel Dios (∞) para otorgar o revocar Nexus VIP sin costo por ID",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "test": "node --test test/adminManageVip.test.js"
+  },
+  "dependencies": {
+    "node-appwrite": "^14.1.0"
+  }
+}

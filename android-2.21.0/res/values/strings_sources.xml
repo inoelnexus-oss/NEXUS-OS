@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sources_title">Sources</string>
-    <string name="sources_hint">NEXUS OS V1.0 comes pre-configured with the 3 default sources. You can manage them or add more indexes below.</string>
+    <string name="sources_hint">Nexus OS comes pre-configured with the 3 default sources. You can manage them or add more indexes below.</string>
     <string name="sources_index_name">Default Source Index</string>
     <string name="sources_index_help">Default streaming sites, TV channels and title links</string>
     <string name="sources_index_add">Add this index</string>
@@ -14,7 +14,7 @@
     <string name="sources_unreachable">Could not load it. Select to try again</string>
     <string name="sources_unreachable_toast">Could not reach it, try again later</string>
     <string name="sources_added_toast">%1$s added</string>
-    <string name="sources_newer">Needs a newer NEXUS OS V1.0</string>
+    <string name="sources_newer">Needs a newer Nexus OS</string>
     <string name="sources_title_links">Title links</string>
     <string name="sources_type_sites">Sites</string>
     <string name="sources_type_playlist">Channels</string>
@@ -30,7 +30,7 @@
     <string name="sources_checking">Checking sources…</string>
     <string name="sources_updated">Sources updated</string>
     <string name="sources_current">Sources are up to date</string>
-    <string name="sources_notice_title">FMHYPlay is now NEXUS OS V1.0</string>
+    <string name="sources_notice_title">FMHYPlay is now Nexus OS</string>
     <string name="sources_notice_msg">Sites and channels now come from sources you pick in Settings, Sources. Yours were added for you.</string>
     <string name="sources_notice_open">Open Sources</string>
 </resources>

@@ -33,6 +33,7 @@ import android.view.animation.LinearInterpolator;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -131,18 +132,33 @@ final class Profiles {
 
     static final class Profile {
         String id = "p1";
+        String userId = "";
         String name = "Jugador 1";
+        String nickname = "";
+        int age = 0;
+        String description = "";
         int avatarIndex;
         String photoPath = "";
         int xp;
         int watched;
         boolean kidMode;
         String pinHash = "";
+        String patternHash = "";
+        boolean fingerprintLock;
+        String vipBadgeId = "";
         long createdAt;
         long lastUsedAt;
 
         boolean hasPin() {
             return pinHash != null && !pinHash.isEmpty();
+        }
+
+        boolean hasProtection() {
+            if (hasPin()) return true;
+            if (!kidMode && NexusVipEntitlements.canUseBiometricOrPatternLock(App.app)) {
+                return (patternHash != null && !patternHash.isEmpty()) || fingerprintLock;
+            }
+            return false;
         }
 
         boolean verifyPin(String candidate) {
@@ -203,7 +219,7 @@ final class Profiles {
         }
 
         boolean hasCustomPhoto() {
-            return photoPath != null && !photoPath.isEmpty() && new File(photoPath).exists();
+            return false;
         }
     }
 
@@ -253,22 +269,58 @@ final class Profiles {
         return dir;
     }
 
+    private static void purgeStoredAvatarImages() {
+        try {
+            File dir = new File(App.app.getFilesDir(), "avatars");
+            if (!dir.exists() || !dir.isDirectory()) return;
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f != null && f.isFile()) f.delete();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    static String generateUserId() {
+        final String alpha = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+        java.security.SecureRandom rng = new java.security.SecureRandom();
+        StringBuilder sb = new StringBuilder("NX-");
+        for (int i = 0; i < 6; i++) {
+            sb.append(alpha.charAt(rng.nextInt(alpha.length())));
+        }
+        return sb.toString();
+    }
+
     static synchronized List<Profile> list() {
         if (cache != null) return new ArrayList<>(cache);
+        purgeStoredAvatarImages();
         List<Profile> out = new ArrayList<>();
+        boolean dirty = false;
         try {
             JSONArray a = new JSONArray(App.prefs.getString(PREF_LIST, "[]"));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
                 Profile p = new Profile();
                 p.id = o.optString("id", "p" + (i + 1));
+                p.userId = o.optString("userId", "");
+                if (p.userId.isEmpty()) {
+                    p.userId = generateUserId();
+                    dirty = true;
+                }
                 p.name = o.optString("name", "Jugador " + (i + 1));
+                p.nickname = o.optString("nickname", "");
+                p.age = Math.max(0, o.optInt("age", 0));
+                p.description = o.optString("desc", "");
                 p.avatarIndex = o.optInt("avatar", i % AVATAR_ICONS.length);
-                p.photoPath = o.optString("photo", "");
+                if (!o.optString("photo", "").isEmpty()) dirty = true;
+                p.photoPath = "";
                 p.xp = o.optInt("xp", 0);
                 p.watched = o.optInt("watched", 0);
                 p.kidMode = o.optBoolean("kid", false);
                 p.pinHash = o.optString("pin", "");
+                p.patternHash = o.optString("pattern", "");
+                p.fingerprintLock = o.optBoolean("bio", false);
+                p.vipBadgeId = o.optString("vipBadge", "");
                 p.createdAt = o.optLong("created", System.currentTimeMillis());
                 p.lastUsedAt = o.optLong("last", p.createdAt);
                 out.add(p);
@@ -278,6 +330,7 @@ final class Profiles {
         if (out.isEmpty()) {
             Profile p1 = new Profile();
             p1.id = "p1";
+            p1.userId = generateUserId();
             p1.name = "Jugador 1";
             p1.avatarIndex = 0;
             p1.createdAt = System.currentTimeMillis();
@@ -286,6 +339,8 @@ final class Profiles {
             activeId = p1.id;
             save(out);
             App.prefs.edit().putString(PREF_ACTIVE, p1.id).apply();
+        } else if (dirty) {
+            save(out);
         }
         cache = out;
         return new ArrayList<>(out);
@@ -296,15 +351,24 @@ final class Profiles {
         JSONArray a = new JSONArray();
         for (Profile p : profiles) {
             try {
+                if (p.userId == null || p.userId.isEmpty()) p.userId = generateUserId();
+                p.photoPath = "";
                 a.put(new JSONObject()
                     .put("id", p.id)
+                    .put("userId", p.userId)
                     .put("name", p.name)
+                    .put("nickname", p.nickname == null ? "" : p.nickname)
+                    .put("age", Math.max(0, p.age))
+                    .put("desc", p.description == null ? "" : p.description)
                     .put("avatar", p.avatarIndex)
-                    .put("photo", p.photoPath == null ? "" : p.photoPath)
+                    .put("photo", "")
                     .put("xp", p.xp)
                     .put("watched", p.watched)
                     .put("kid", p.kidMode)
                     .put("pin", p.pinHash == null ? "" : p.pinHash)
+                    .put("pattern", p.patternHash == null ? "" : p.patternHash)
+                    .put("bio", p.fingerprintLock)
+                    .put("vipBadge", p.vipBadgeId == null ? "" : p.vipBadgeId)
                     .put("created", p.createdAt)
                     .put("last", p.lastUsedAt));
             } catch (JSONException ignored) { }
@@ -376,16 +440,25 @@ final class Profiles {
     }
 
     static synchronized Profile create(String name, int avatarIndex, String photoPath, boolean kidMode) {
-        return create(name, avatarIndex, photoPath, kidMode, "");
+        return create(name, avatarIndex, photoPath, kidMode, "", "", 0, "");
     }
 
     static synchronized Profile create(String name, int avatarIndex, String photoPath, boolean kidMode, String rawPin) {
+        return create(name, avatarIndex, photoPath, kidMode, rawPin, "", 0, "");
+    }
+
+    static synchronized Profile create(String name, int avatarIndex, String photoPath, boolean kidMode,
+                                         String rawPin, String nickname, int age, String description) {
         List<Profile> all = list();
         Profile p = new Profile();
         p.id = "p" + Long.toString(System.nanoTime(), 36);
+        p.userId = generateUserId();
         p.name = cleanName(name, "Jugador " + (all.size() + 1));
+        p.nickname = cleanText(nickname, 24);
+        p.age = Math.max(0, Math.min(120, age));
+        p.description = cleanText(description, 160);
         p.avatarIndex = Math.abs(avatarIndex) % AVATAR_ICONS.length;
-        p.photoPath = photoPath == null ? "" : photoPath;
+        p.photoPath = "";
         p.kidMode = kidMode;
         p.setPin(rawPin);
         p.createdAt = System.currentTimeMillis();
@@ -397,23 +470,43 @@ final class Profiles {
     }
 
     static synchronized void update(String id, String name, int avatarIndex, String photoPath, boolean kidMode) {
-        update(id, name, avatarIndex, photoPath, kidMode, null);
+        update(id, name, avatarIndex, photoPath, kidMode, null, null, null, null);
     }
 
     static synchronized void update(String id, String name, int avatarIndex, String photoPath, boolean kidMode, String rawPinOrNullToKeep) {
+        update(id, name, avatarIndex, photoPath, kidMode, rawPinOrNullToKeep, null, null, null);
+    }
+
+    static synchronized void update(String id, String name, int avatarIndex, String photoPath, boolean kidMode,
+                                    String rawPinOrNullToKeep, String nicknameOrNull, Integer ageOrNull, String descOrNull) {
         List<Profile> all = list();
         for (Profile p : all) {
             if (p.id.equals(id)) {
                 p.name = cleanName(name, p.name);
+                if (nicknameOrNull != null) p.nickname = cleanText(nicknameOrNull, 24);
+                if (ageOrNull != null) p.age = Math.max(0, Math.min(120, ageOrNull));
+                if (descOrNull != null) p.description = cleanText(descOrNull, 160);
                 p.avatarIndex = Math.abs(avatarIndex) % AVATAR_ICONS.length;
-                if (photoPath != null) {
-                    if (!p.photoPath.isEmpty() && !p.photoPath.equals(photoPath)) {
-                        new File(p.photoPath).delete();
-                    }
-                    p.photoPath = photoPath;
-                }
+                p.photoPath = "";
                 p.kidMode = kidMode;
                 if (rawPinOrNullToKeep != null) p.setPin(rawPinOrNullToKeep);
+                save(all);
+                return;
+            }
+        }
+    }
+
+    static synchronized void updateSecurityAndBadge(String id, String patternHashOrNull, Boolean fingerprintOrNull, String vipBadgeIdOrNull) {
+        List<Profile> all = list();
+        for (Profile p : all) {
+            if (p.id.equals(id)) {
+                if (patternHashOrNull != null) p.patternHash = patternHashOrNull;
+                if (fingerprintOrNull != null) p.fingerprintLock = fingerprintOrNull;
+                if (vipBadgeIdOrNull != null) p.vipBadgeId = vipBadgeIdOrNull;
+                if (p.kidMode) {
+                    p.patternHash = "";
+                    p.fingerprintLock = false;
+                }
                 save(all);
                 return;
             }
@@ -447,6 +540,12 @@ final class Profiles {
         String c = s == null ? "" : s.replaceAll("\\s+", " ").trim();
         if (c.length() > 22) c = c.substring(0, 22).trim();
         return c.isEmpty() ? fallback : c;
+    }
+
+    private static String cleanText(String s, int maxLen) {
+        String c = s == null ? "" : s.replaceAll("\\s+", " ").trim();
+        if (c.length() > maxLen) c = c.substring(0, maxLen).trim();
+        return c;
     }
 
     private static int savedCount(String profileId, String key) {
@@ -997,98 +1096,12 @@ final class Profiles {
     }
 
     static void bindAvatarImage(ImageView img, String customPhotoPath, int bundledResId, int reqPx) {
-        if (customPhotoPath != null && !customPhotoPath.isEmpty() && new File(customPhotoPath).exists()) {
-            String key = "avfile:" + customPhotoPath + "@" + reqPx;
-            img.setTag(key);
-            Bitmap hit = Home.images.get(key);
-            if (hit != null) {
-                img.setImageBitmap(hit);
-                return;
-            }
-            img.setImageResource(bundledResId);
-            App.io.execute(() -> {
-                Bitmap b = decodeSampledFile(customPhotoPath, reqPx);
-                if (b != null) {
-                    Home.images.put(key, b);
-                    App.main.post(() -> {
-                        if (key.equals(img.getTag())) img.setImageBitmap(b);
-                    });
-                }
-            });
-        } else {
-            img.setTag(null);
-            img.setImageResource(bundledResId);
-        }
-    }
-
-    private static Bitmap decodeSampledFile(String path, int reqPx) {
-        try {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, o);
-            int s = 1;
-            int minSide = Math.min(o.outWidth, o.outHeight);
-            while (minSide / (s * 2) >= reqPx) s *= 2;
-            o.inJustDecodeBounds = false;
-            o.inSampleSize = s;
-            return BitmapFactory.decodeFile(path, o);
-        } catch (Throwable t) {
-            return null;
-        }
+        img.setTag(null);
+        img.setImageResource(bundledResId);
     }
 
     static String saveUriToAvatarFile(Context c, Uri uri) {
-        if (uri == null) return "";
-        try (InputStream in = c.getContentResolver().openInputStream(uri)) {
-            if (in == null) return "";
-            File tmp = new File(avatarDir(), "pick_" + System.nanoTime() + ".tmp");
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[32768];
-                int n;
-                while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-            }
-            return normalizeSquareAvatarFile(tmp);
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private static String normalizeSquareAvatarFile(File srcTmp) {
-        try {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(srcTmp.getAbsolutePath(), o);
-            if (o.outWidth <= 0 || o.outHeight <= 0) {
-                srcTmp.delete();
-                return "";
-            }
-            int s = 1;
-            while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= 1024) s *= 2;
-            o.inJustDecodeBounds = false;
-            o.inSampleSize = s;
-            Bitmap bmp = BitmapFactory.decodeFile(srcTmp.getAbsolutePath(), o);
-            srcTmp.delete();
-            if (bmp == null) return "";
-            int side = Math.min(bmp.getWidth(), bmp.getHeight());
-            int x = (bmp.getWidth() - side) / 2;
-            int y = (bmp.getHeight() - side) / 2;
-            Bitmap cropped = Bitmap.createBitmap(bmp, x, y, side, side);
-            if (cropped != bmp) bmp.recycle();
-            if (side > 1080) {
-                Bitmap scaled = Bitmap.createScaledBitmap(cropped, 1080, 1080, true);
-                cropped.recycle();
-                cropped = scaled;
-            }
-            File out = new File(avatarDir(), "av_" + System.currentTimeMillis() + ".jpg");
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                cropped.compress(Bitmap.CompressFormat.JPEG, 94, fos);
-            }
-            cropped.recycle();
-            return out.getAbsolutePath();
-        } catch (Throwable t) {
-            srcTmp.delete();
-            return "";
-        }
+        return "";
     }
 
     // ---- Game Save-Slot Style Profile Picker & Creator Dialogs ----
@@ -1227,8 +1240,13 @@ final class Profiles {
         LinearLayout titleRow = new LinearLayout(c);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        String vipEmoji = NexusVipEntitlements.isGodModeActive(c)
+            ? "∞"
+            : NexusVipEntitlements.activeBadgeEmoji(c, p.vipBadgeId);
         TextView nameTv = new TextView(c);
-        nameTv.setText((p.hasPin() ? "🔒 " : "") + p.name);
+        String nickPart = (p.nickname != null && !p.nickname.isEmpty()) ? (" (@" + p.nickname + ")") : "";
+        String agePart = p.age > 0 ? (" · " + p.age + " años") : "";
+        nameTv.setText((p.hasProtection() ? "🔒 " : "") + (vipEmoji.isEmpty() ? "" : vipEmoji + " ") + p.name + nickPart + agePart);
         nameTv.setTextColor(Home.TEXT);
         nameTv.setTextSize(15);
         nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -1241,13 +1259,19 @@ final class Profiles {
 
         int hist = savedCount(p.id, "history");
         int mine = savedCount(p.id, "mylist");
+        boolean vipOn = NexusVipEntitlements.canUseBiometricOrPatternLock(c);
+        String lockDesc = (p.hasPin() ? " · PIN" : "")
+            + (vipOn && !p.kidMode && p.patternHash != null && !p.patternHash.isEmpty() ? " · Patrón" : "")
+            + (vipOn && !p.kidMode && p.fingerprintLock ? " · Huella" : "");
         TextView meta = new TextView(c);
+        String descSnippet = (p.description != null && !p.description.isEmpty()) ? ("\n" + p.description) : "";
         meta.setText((active ? "★ «" + LevelsRewards.equippedTitleText() + "» · " : "")
+            + "ID " + p.userId + " · "
             + hist + " " + App.t(R.string.profiles_watched_items) + " · " + mine + " " + App.t(R.string.profiles_saved_items)
-            + (p.kidMode ? " · Infantil" : "") + (p.hasPin() ? " · PIN" : ""));
+            + (p.kidMode ? " · Infantil" : "") + lockDesc + descSnippet);
         meta.setTextColor(active ? Home.GREEN : Home.MUTED);
         meta.setTextSize(11);
-        meta.setSingleLine();
+        meta.setMaxLines(2);
         meta.setEllipsize(TextUtils.TruncateAt.END);
         meta.setPadding(0, Home.dp(c, 2), 0, Home.dp(c, 4));
         info.addView(meta);
@@ -1304,21 +1328,33 @@ final class Profiles {
         sv.addView(box);
 
         final int[] picked = {existing != null ? Math.abs(existing.avatarIndex) % BUNDLED_RES.length : (8 + (list().size() % 11))};
-        final String[] customPhoto = {existing != null ? existing.photoPath : ""};
+        final String displayId = (existing != null && existing.userId != null && !existing.userId.isEmpty())
+            ? existing.userId : generateUserId();
 
         // Live Circular Preview ("Marco Redondo")
         FrameLayout previewWrap = new FrameLayout(a);
         final int previewLv = existing != null ? existing.level() : 1;
-        FrameLayout previewCircle = circularAvatar(a, customPhoto[0], BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 88, 3, previewLv);
+        FrameLayout previewCircle = circularAvatar(a, "", BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 88, 3, previewLv);
         FrameLayout.LayoutParams pvp = new FrameLayout.LayoutParams(Home.dp(a, 88), Home.dp(a, 88));
         pvp.gravity = Gravity.CENTER;
         previewWrap.addView(previewCircle, pvp);
         LinearLayout.LayoutParams pwlp = new LinearLayout.LayoutParams(-1, -2);
-        pwlp.bottomMargin = Home.dp(a, 12);
+        pwlp.bottomMargin = Home.dp(a, 8);
         box.addView(previewWrap, pwlp);
 
+        TextView idChip = actionBtn(a, "🆔 ID único: " + displayId + "  (tocar para copiar)", Home.CARD_HI, Home.ACCENT_LIGHT);
+        idChip.setTextSize(11.5f);
+        idChip.setOnClickListener(v -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Nexus Profile ID", displayId));
+            Toast.makeText(a, "ID copiado: " + displayId, Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams idlp = new LinearLayout.LayoutParams(-1, -2);
+        idlp.bottomMargin = Home.dp(a, 10);
+        box.addView(idChip, idlp);
+
         Runnable refreshPreview = () ->
-            updateCircularAvatar(previewCircle, customPhoto[0], BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 3, previewLv, Home.dp(a, 172));
+            updateCircularAvatar(previewCircle, "", BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 3, previewLv, Home.dp(a, 172));
 
         EditText nameIn = WebActivity.field(a, App.t(R.string.profiles_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         nameIn.setTextColor(Home.TEXT);
@@ -1328,20 +1364,52 @@ final class Profiles {
         if (existing != null) nameIn.setText(existing.name);
         box.addView(nameIn);
 
-        // Action Buttons: Gallery Picker (with Crop/Rotate/Zoom Editor) + 4K Portrait Browser
-        LinearLayout photoBtns = new LinearLayout(a);
-        photoBtns.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, -2);
-        pblp.topMargin = Home.dp(a, 10);
+        LinearLayout nickAgeRow = new LinearLayout(a);
+        LinearLayout.LayoutParams nalp = new LinearLayout.LayoutParams(-1, -2);
+        nalp.topMargin = Home.dp(a, 8);
+
+        EditText nickIn = WebActivity.field(a, "Apodo (ej: Ghost)", InputType.TYPE_CLASS_TEXT);
+        nickIn.setTextColor(Home.TEXT);
+        nickIn.setHintTextColor(Home.MUTED);
+        nickIn.setBackground(Home.rounded(Home.CARD, Home.dp(a, 10)));
+        nickIn.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
+        if (existing != null && existing.nickname != null) nickIn.setText(existing.nickname);
+        LinearLayout.LayoutParams nklp = new LinearLayout.LayoutParams(0, -2, 1.5f);
+        nklp.rightMargin = Home.dp(a, 8);
+        nickAgeRow.addView(nickIn, nklp);
+
+        EditText ageIn = WebActivity.field(a, "Edad", InputType.TYPE_CLASS_NUMBER);
+        ageIn.setTextColor(Home.TEXT);
+        ageIn.setHintTextColor(Home.MUTED);
+        ageIn.setBackground(Home.rounded(Home.CARD, Home.dp(a, 10)));
+        ageIn.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
+        if (existing != null && existing.age > 0) ageIn.setText(String.valueOf(existing.age));
+        nickAgeRow.addView(ageIn, new LinearLayout.LayoutParams(0, -2, 0.8f));
+        box.addView(nickAgeRow, nalp);
+
+        EditText descIn = WebActivity.field(a, "Descripción breve (gustos, bio...)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        descIn.setTextColor(Home.TEXT);
+        descIn.setHintTextColor(Home.MUTED);
+        descIn.setBackground(Home.rounded(Home.CARD, Home.dp(a, 10)));
+        descIn.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
+        descIn.setMaxLines(2);
+        if (existing != null && existing.description != null) descIn.setText(existing.description);
+        LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(-1, -2);
+        dslp.topMargin = Home.dp(a, 8);
+        box.addView(descIn, dslp);
+
+        TextView liteNote = new TextView(a);
+        liteNote.setText("⚡ Perfil ligero: solo guarda tus datos, listas y ajustes (cero fotos en disco para no ocupar espacio).");
+        liteNote.setTextColor(Home.GREEN);
+        liteNote.setTextSize(11f);
+        liteNote.setPadding(0, Home.dp(a, 8), 0, Home.dp(a, 2));
+        box.addView(liteNote);
 
         FrameLayout[] tiles = new FrameLayout[BUNDLED_RES.length];
-        TextView adjustBtn = actionBtn(a, "✂  " + App.t(R.string.profiles_crop_reedit), Home.CARD_HI, Home.BORDER);
         Runnable paintTiles = () -> {
-            boolean custom = customPhoto[0] != null && !customPhoto[0].isEmpty();
-            adjustBtn.setVisibility(custom ? View.VISIBLE : View.GONE);
             for (int i = 0; i < tiles.length; i++) {
                 if (tiles[i] == null) continue;
-                boolean sel = !custom && i == picked[0];
+                boolean sel = i == picked[0];
                 if (tiles[i] instanceof AnimatedAvatarFrame) {
                     ((AnimatedAvatarFrame) tiles[i]).setBorderStyle(sel ? 3 : 2, sel ? 0xFFFFFFFF : AVATAR_COLORS[i], sel ? Math.max(6, previewLv) : 1);
                 }
@@ -1349,64 +1417,12 @@ final class Profiles {
             }
         };
 
-        TextView galleryBtn = actionBtn(a, "🖼  " + App.t(R.string.profiles_pick_gallery), Home.CARD_HI, Home.ACCENT_LIGHT);
-        galleryBtn.setOnClickListener(v -> a.pickProfilePhoto(AVATAR_COLORS[picked[0]], savedPath -> {
-            if (savedPath != null && !savedPath.isEmpty()) {
-                customPhoto[0] = savedPath;
-                paintTiles.run();
-                refreshPreview.run();
-                Toast.makeText(a, App.t(R.string.profiles_avatar_saved), Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(a, App.t(R.string.profiles_avatar_err), Toast.LENGTH_SHORT).show();
-            }
-        }));
-        photoBtns.addView(galleryBtn);
-
-        LinearLayout.LayoutParams adjp = new LinearLayout.LayoutParams(-1, -2);
-        adjp.topMargin = Home.dp(a, 8);
-        adjustBtn.setLayoutParams(adjp);
-        adjustBtn.setOnClickListener(v -> {
-            if (customPhoto[0] == null || customPhoto[0].isEmpty()) return;
-            AvatarCropEditor.openFile(a, customPhoto[0], AVATAR_COLORS[picked[0]], editedPath -> {
-                if (editedPath != null && !editedPath.isEmpty()) {
-                    customPhoto[0] = editedPath;
-                    paintTiles.run();
-                    refreshPreview.run();
-                    Toast.makeText(a, App.t(R.string.profiles_avatar_saved), Toast.LENGTH_SHORT).show();
-                }
-            });
-        });
-        photoBtns.addView(adjustBtn);
-
-        TextView search4kBtn = actionBtn(a, "✨  " + App.t(R.string.profiles_search_4k), Home.ACCENT, 0);
-        LinearLayout.LayoutParams s4p = new LinearLayout.LayoutParams(-1, -2);
-        s4p.topMargin = Home.dp(a, 8);
-        search4kBtn.setLayoutParams(s4p);
-        search4kBtn.setOnClickListener(v -> show4kAvatarGallery(a, picked[0], selIdx -> {
-            picked[0] = selIdx;
-            customPhoto[0] = "";
-            paintTiles.run();
-            refreshPreview.run();
-            Toast.makeText(a, App.t(R.string.profiles_avatar_saved), Toast.LENGTH_SHORT).show();
-        }, onlineSavedPath -> {
-            if (onlineSavedPath != null && !onlineSavedPath.isEmpty()) {
-                customPhoto[0] = onlineSavedPath;
-                paintTiles.run();
-                refreshPreview.run();
-                Toast.makeText(a, App.t(R.string.profiles_avatar_saved), Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(a, App.t(R.string.profiles_avatar_err), Toast.LENGTH_SHORT).show();
-            }
-        }));
-        photoBtns.addView(search4kBtn);
-        box.addView(photoBtns, pblp);
-
         TextView vipLabel = new TextView(a);
-        vipLabel.setText("⭐  " + App.t(R.string.profiles_vip_collection));
+        vipLabel.setText("⭐  Elige un emblema ligero");
         vipLabel.setTextColor(Home.ACCENT_LIGHT);
         vipLabel.setTextSize(12);
         vipLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        vipLabel.setPadding(0, Home.dp(a, 14), 0, Home.dp(a, 6));
+        vipLabel.setPadding(0, Home.dp(a, 10), 0, Home.dp(a, 6));
         box.addView(vipLabel);
 
         // 11 Requested Character Portraits (indices 8..18) in a 3-column circular grid with Name & Category
@@ -1454,7 +1470,6 @@ final class Profiles {
 
             cell.setOnClickListener(v -> {
                 picked[0] = selIdx;
-                customPhoto[0] = "";
                 paintTiles.run();
                 refreshPreview.run();
             });
@@ -1487,7 +1502,6 @@ final class Profiles {
                 tlp.setMargins(Home.dp(a, 5), Home.dp(a, 5), Home.dp(a, 5), Home.dp(a, 5));
                 tile.setOnClickListener(v -> {
                     picked[0] = idx;
-                    customPhoto[0] = "";
                     paintTiles.run();
                     refreshPreview.run();
                 });
@@ -1538,23 +1552,176 @@ final class Profiles {
             box.addView(remPin, rplp);
         }
 
+        final String[] pendingPatternHash = {existing != null ? existing.patternHash : ""};
+        final boolean[] pendingFingerprint = {existing != null && existing.fingerprintLock};
+        final String[] pendingBadgeId = {existing != null ? existing.vipBadgeId : ""};
+        final String lockScopeId = existing != null ? existing.id : ("new_profile_" + System.currentTimeMillis());
+
+        boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(a);
+        LinearLayout adultLockBox = new LinearLayout(a);
+        adultLockBox.setOrientation(LinearLayout.VERTICAL);
+        adultLockBox.setPadding(Home.dp(a, 10), Home.dp(a, 10), Home.dp(a, 10), Home.dp(a, 10));
+        adultLockBox.setBackground(Home.roundedCard(Home.CARD_HI, Home.BORDER, Home.dp(a, 10)));
+        LinearLayout.LayoutParams albLp = new LinearLayout.LayoutParams(-1, -2);
+        albLp.topMargin = Home.dp(a, 10);
+        adultLockBox.setLayoutParams(albLp);
+
+        TextView adultSecLbl = new TextView(a);
+        adultSecLbl.setText("🛡️ Protección Parental Adulto (Patrón + Huella VIP)");
+        adultSecLbl.setTextColor(vipUnlocked ? Home.ACCENT_LIGHT : Home.AMBER);
+        adultSecLbl.setTextSize(12f);
+        adultSecLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        adultLockBox.addView(adultSecLbl);
+
+        CheckBox bioCheck = new CheckBox(a);
+        bioCheck.setText((vipUnlocked ? "🖐️ " : "👑 VIP · 🖐️ ") + "Bloquear con Huella dactilar");
+        bioCheck.setTextColor(vipUnlocked ? Home.TEXT : Home.AMBER);
+        bioCheck.setChecked(vipUnlocked && pendingFingerprint[0]);
+        bioCheck.setOnCheckedChangeListener((bv, checked) -> {
+            if (checked && !NexusVipEntitlements.canUseBiometricOrPatternLock(a)) {
+                bioCheck.setChecked(false);
+                NexusVipEntitlements.showVipUpgradeDialog(a,
+                    "La protección parental con Huella y Patrón 3x3 en perfiles de adultos es exclusiva de Nexus VIP (7 USDT/mes).");
+                return;
+            }
+            if (checked && !AdultParentalLock.isBiometricAvailable(a)) {
+                bioCheck.setChecked(false);
+                Toast.makeText(a, "Este dispositivo no tiene huella biométrica configurada.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            pendingFingerprint[0] = checked;
+        });
+        adultLockBox.addView(bioCheck);
+
+        TextView patternBtn = actionBtn(a,
+            (vipUnlocked ? "🔐 " : "👑 VIP · 🔐 ") + (pendingPatternHash[0].isEmpty() ? "Configurar Patrón 3x3" : "Cambiar Patrón 3x3 ✓"),
+            Home.CARD, vipUnlocked ? Home.ACCENT_LIGHT : Home.AMBER);
+        patternBtn.setOnClickListener(v -> {
+            AdultParentalLock.showPatternCreateDialog(a, lockScopeId, "Patrón del perfil adulto", hashed -> {
+                pendingPatternHash[0] = hashed;
+                patternBtn.setText("🔐 Patrón 3x3 configurado ✓");
+                return kotlin.Unit.INSTANCE;
+            });
+        });
+        LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(-1, -2);
+        ptlp.topMargin = Home.dp(a, 6);
+        adultLockBox.addView(patternBtn, ptlp);
+
+        if (!pendingPatternHash[0].isEmpty() && vipUnlocked) {
+            TextView remPat = actionBtn(a, "🔓 Quitar Patrón 3x3", Home.CARD, 0xFFF87171);
+            remPat.setOnClickListener(v -> {
+                pendingPatternHash[0] = "";
+                patternBtn.setText("🔐 Configurar Patrón 3x3");
+                remPat.setVisibility(View.GONE);
+            });
+            LinearLayout.LayoutParams rpt = new LinearLayout.LayoutParams(-1, -2);
+            rpt.topMargin = Home.dp(a, 6);
+            adultLockBox.addView(remPat, rpt);
+        }
+
+        adultLockBox.setVisibility(kid.isChecked() ? View.GONE : View.VISIBLE);
+        kid.setOnCheckedChangeListener((cv, isKid) -> {
+            adultLockBox.setVisibility(isKid ? View.GONE : View.VISIBLE);
+            if (isKid) {
+                pendingPatternHash[0] = "";
+                pendingFingerprint[0] = false;
+                bioCheck.setChecked(false);
+            }
+        });
+        box.addView(adultLockBox);
+
+        // Exclusive VIP Profile Badges Selector
+        LinearLayout badgeBox = new LinearLayout(a);
+        badgeBox.setOrientation(LinearLayout.VERTICAL);
+        badgeBox.setPadding(Home.dp(a, 10), Home.dp(a, 10), Home.dp(a, 10), Home.dp(a, 10));
+        badgeBox.setBackground(Home.roundedCard(Home.CARD_HI, vipUnlocked ? Home.AMBER : Home.BORDER, Home.dp(a, 10)));
+        LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(-1, -2);
+        bblp.topMargin = Home.dp(a, 10);
+        badgeBox.setLayoutParams(bblp);
+
+        TextView badgeLbl = new TextView(a);
+        badgeLbl.setText(vipUnlocked
+            ? "👑 Insignia Exclusiva de Perfil VIP"
+            : "👑 Insignias Exclusivas VIP (Nexus VIP · 7 USDT/mes)");
+        badgeLbl.setTextColor(Home.AMBER);
+        badgeLbl.setTextSize(12f);
+        badgeLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        badgeBox.addView(badgeLbl);
+
+        HorizontalScrollView badgeScroll = new HorizontalScrollView(a);
+        badgeScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout badgeRow = new LinearLayout(a);
+        badgeRow.setPadding(0, Home.dp(a, 6), 0, 0);
+        Runnable[] paintBadges = new Runnable[1];
+        paintBadges[0] = () -> {
+            badgeRow.removeAllViews();
+            for (NexusVipEntitlements.BadgeDef bd : NexusVipEntitlements.VIP_BADGES) {
+                boolean sel = bd.getId().equals(pendingBadgeId[0]);
+                TextView chip = new TextView(a);
+                chip.setText(bd.getEmoji() + " " + bd.getName() + (sel ? " ✓" : ""));
+                chip.setTextColor(sel ? 0xFF0B0B0B : Home.TEXT);
+                chip.setTextSize(11.5f);
+                chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                chip.setPadding(Home.dp(a, 10), Home.dp(a, 7), Home.dp(a, 10), Home.dp(a, 7));
+                chip.setBackground(Home.roundedCard(sel ? Home.AMBER : Home.CARD, sel ? 0xFFFFFFFF : bd.getColor(), Home.dp(a, 16)));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+                clp.rightMargin = Home.dp(a, 6);
+                chip.setLayoutParams(clp);
+                chip.setOnClickListener(v -> {
+                    if (!NexusVipEntitlements.isVipUnlocked(a)) {
+                        NexusVipEntitlements.showVipUpgradeDialog(a,
+                            "Las insignias exclusivas para perfiles y comentarios («" + bd.getEmoji() + " " + bd.getName() + "») requieren Nexus VIP (7 USDT/mes).");
+                        return;
+                    }
+                    pendingBadgeId[0] = sel ? "" : bd.getId();
+                    paintBadges[0].run();
+                });
+                badgeRow.addView(chip);
+            }
+        };
+        paintBadges[0].run();
+        badgeScroll.addView(badgeRow);
+        badgeBox.addView(badgeScroll);
+        box.addView(badgeBox);
+
         new AlertDialog.Builder(a)
             .setTitle(existing == null ? App.t(R.string.profiles_create) : App.t(R.string.profiles_edit))
             .setView(sv)
             .setPositiveButton(App.t(R.string.home_save), (d, w) -> {
                 String nm = nameIn.getText().toString().trim();
+                String nick = nickIn.getText().toString().trim();
+                int ageVal = 0;
+                try {
+                    String ageStr = ageIn.getText().toString().trim();
+                    if (!ageStr.isEmpty()) ageVal = Math.max(0, Math.min(120, Integer.parseInt(ageStr)));
+                } catch (Exception ignored) { }
+                String descVal = descIn.getText().toString().trim();
                 String newPin = pinIn.getText().toString().trim();
                 if (!newPin.isEmpty() && (newPin.length() < 4 || newPin.length() > 8)) {
                     Toast.makeText(a, "El PIN debe tener entre 4 y 8 dígitos", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (existing == null) {
-                    Profile created = create(nm, picked[0], customPhoto[0], kid.isChecked(), newPin);
+                    Profile created = create(nm, picked[0], "", kid.isChecked(), newPin, nick, ageVal, descVal);
+                    created.userId = displayId;
+                    save(list());
+                    String remappedPattern = "";
+                    if (!kid.isChecked() && !pendingPatternHash[0].isEmpty()) {
+                        remappedPattern = pendingPatternHash[0];
+                    }
+                    updateSecurityAndBadge(created.id, remappedPattern, !kid.isChecked() && pendingFingerprint[0], pendingBadgeId[0]);
                     switchTo(created.id);
                     Toast.makeText(a, App.t(R.string.profiles_created_ok, created.name), Toast.LENGTH_SHORT).show();
                 } else {
                     String pinAction = clearPin[0] ? "" : (newPin.isEmpty() ? null : newPin);
-                    update(existing.id, nm, picked[0], customPhoto[0], kid.isChecked(), pinAction);
+                    update(existing.id, nm, picked[0], "", kid.isChecked(), pinAction, nick, ageVal, descVal);
+                    updateSecurityAndBadge(existing.id,
+                        kid.isChecked() ? "" : pendingPatternHash[0],
+                        !kid.isChecked() && pendingFingerprint[0],
+                        pendingBadgeId[0]);
+                }
+                if (!pendingBadgeId[0].isEmpty() && vipUnlocked) {
+                    NexusVipEntitlements.setGlobalBadgeId(a, pendingBadgeId[0]);
                 }
                 if (onDone != null) onDone.run();
             })
@@ -1567,29 +1734,25 @@ final class Profiles {
     }
 
     static void requirePin(Activity a, Profile p, String actionTitle, Runnable onUnlocked) {
-        if (p == null || !p.hasPin()) {
+        if (p == null || !p.hasProtection()) {
             if (onUnlocked != null) onUnlocked.run();
             return;
         }
         if (a == null || a.isFinishing()) return;
-        EditText input = new EditText(a);
-        input.setHint("PIN de 4-8 dígitos");
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setGravity(Gravity.CENTER);
-        input.setTextSize(20);
-        new AlertDialog.Builder(a)
-            .setTitle("🔒 " + actionTitle)
-            .setMessage("Ingresa el PIN de seguridad del perfil «" + p.name + "».")
-            .setView(WebActivity.box(a, input))
-            .setPositiveButton("Desbloquear", (d, w) -> {
-                if (p.verifyPin(input.getText().toString())) {
-                    if (onUnlocked != null) onUnlocked.run();
-                } else {
-                    Toast.makeText(a, "❌ PIN incorrecto", Toast.LENGTH_SHORT).show();
-                }
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+        AdultParentalLock.verifyAdultProtection(
+            a,
+            p.id,
+            actionTitle,
+            "Ingresa tu autenticación del perfil «" + p.name + "».",
+            p.hasPin(),
+            candidate -> {
+                if (p.verifyPin(candidate)) return true;
+                return false;
+            },
+            p.kidMode ? "" : p.patternHash,
+            !p.kidMode && p.fingerprintLock,
+            onUnlocked != null ? onUnlocked : () -> { }
+        );
     }
 
     private static TextView actionBtn(Context c, String label, int fillColor, int strokeColor) {
@@ -1608,728 +1771,5 @@ final class Profiles {
         return btn;
     }
 
-    // ---- Local & Online 4K Circular Avatar Gallery (with strict one-by-one progressive loading) ----
-
-    private static boolean isAnimeLocalAvatar(int idx) {
-        // Indices 0..7: NEXUS anime/gamer originals; 8..13: Gojo, Lelouch, Vegeta, Nezuko, Sukuna, Muichiro
-        return idx <= 13;
-    }
-
-    private static final class OnlineAvatarItem {
-        final String label, category, thumbUrl, fullUrl;
-        final int ringColor;
-        OnlineAvatarItem(String label, String category, String thumbUrl, String fullUrl, int ringColor) {
-            this.label = label;
-            this.category = category;
-            this.thumbUrl = thumbUrl;
-            this.fullUrl = fullUrl;
-            this.ringColor = ringColor;
-        }
-    }
-
-    private static final String[][] ONLINE_PRESETS = {
-        {"all", "✨ Todos (11)", "", "", ""},
-        {"gojo", "🤞 Satoru Gojo", "Satoru Gojo", "Satoru Gojou", "gojou_satoru"},
-        {"lelouch", "👁 Lelouch", "Lelouch Lamperouge", "Lelouch Lamperouge", "lelouch_lamperouge"},
-        {"vegeta", "💥 Vegeta", "Vegeta Dragon Ball", "Vegeta", "vegeta"},
-        {"nezuko", "🎋 Nezuko", "Nezuko Kamado", "Nezuko Kamado", "kamado_nezuko"},
-        {"sukuna", "👹 Sukuna", "Ryomen Sukuna", "Sukuna", "ryomen_sukuna"},
-        {"muichiro", "🌫 Muichiro", "Muichiro Tokito", "Muichirou Tokitou", "tokitou_muichirou"},
-        {"tony", "🕶 Tony Montana", "Scarface Tony Montana", "", ""},
-        {"thanos", "💎 Thanos", "Thanos Avengers Endgame", "", ""},
-        {"joe", "🧢 Joe Goldberg", "Joe Goldberg You", "", ""},
-        {"miles", "🕷 Miles Morales", "Miles Morales Spider-Verse", "", "miles_morales"},
-        {"vergil", "⚔ Vergil DMC5", "Vergil Devil May Cry", "", "vergil_(devil_may_cry)"}
-    };
-
-    private static final java.util.concurrent.ConcurrentHashMap<String, List<OnlineAvatarItem>> ONLINE_CACHE =
-        new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static void show4kAvatarGallery(Home host, int currentIdx,
-                                            java.util.function.Consumer<Integer> onPickedLocal,
-                                            java.util.function.Consumer<String> onPickedOnlineFile) {
-        LinearLayout root = new LinearLayout(host);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Home.BG);
-        root.setPadding(Home.dp(host, 16), Home.dp(host, 12), Home.dp(host, 16), Home.dp(host, 12));
-
-        // Top Source Switch: Local 4K vs Online 4K
-        final boolean[] onlineSource = {false};
-        LinearLayout sourceRow = new LinearLayout(host);
-        TextView srcLocal = new TextView(host), srcOnline = new TextView(host);
-        for (TextView sb : new TextView[]{srcLocal, srcOnline}) {
-            sb.setTextSize(12);
-            sb.setGravity(Gravity.CENTER);
-            sb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            sb.setPadding(Home.dp(host, 10), Home.dp(host, 8), Home.dp(host, 10), Home.dp(host, 8));
-            sb.setFocusable(true);
-            sb.setClickable(true);
-        }
-        srcLocal.setText("📱  " + App.t(R.string.profiles_tab_local));
-        srcOnline.setText("🌐  " + App.t(R.string.profiles_tab_online));
-        LinearLayout.LayoutParams slp1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        slp1.rightMargin = Home.dp(host, 6);
-        sourceRow.addView(srcLocal, slp1);
-        sourceRow.addView(srcOnline, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout.LayoutParams srWrap = new LinearLayout.LayoutParams(-1, -2);
-        srWrap.bottomMargin = Home.dp(host, 10);
-        root.addView(sourceRow, srWrap);
-
-        // Local Category Tabs: All / Anime & Heroes / Movies, Series & Games
-        final String[] mode = {"all"};
-        LinearLayout localTabs = new LinearLayout(host);
-        localTabs.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tabAll = new TextView(host), tabAnime = new TextView(host), tabFamous = new TextView(host);
-        Runnable paintLocalTabs = () -> {
-            boolean isAll = "all".equals(mode[0]);
-            boolean isAn = "anime".equals(mode[0]);
-            boolean isFm = "famous".equals(mode[0]);
-            tabAll.setBackground(Home.rounded(isAll ? Home.ACCENT : Home.CARD, Home.dp(host, 18)));
-            tabAll.setTextColor(isAll ? 0xFFFFFFFF : Home.MUTED);
-            tabAnime.setBackground(Home.rounded(isAn ? Home.ACCENT : Home.CARD, Home.dp(host, 18)));
-            tabAnime.setTextColor(isAn ? 0xFFFFFFFF : Home.MUTED);
-            tabFamous.setBackground(Home.rounded(isFm ? Home.ACCENT : Home.CARD, Home.dp(host, 18)));
-            tabFamous.setTextColor(isFm ? 0xFFFFFFFF : Home.MUTED);
-        };
-        for (TextView tb : new TextView[]{tabAll, tabAnime, tabFamous}) {
-            tb.setTextSize(11);
-            tb.setGravity(Gravity.CENTER);
-            tb.setSingleLine();
-            tb.setEllipsize(TextUtils.TruncateAt.END);
-            tb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            tb.setPadding(Home.dp(host, 8), Home.dp(host, 7), Home.dp(host, 8), Home.dp(host, 7));
-            tb.setFocusable(true);
-            tb.setClickable(true);
-        }
-        tabAll.setText("✨ " + App.t(R.string.profiles_tab_all));
-        tabAnime.setText("🎌 " + App.t(R.string.profiles_tab_anime));
-        tabFamous.setText("🎬 " + App.t(R.string.profiles_tab_famous));
-        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, -2, 0.8f);
-        tlp1.rightMargin = Home.dp(host, 5);
-        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp2.rightMargin = Home.dp(host, 5);
-        localTabs.addView(tabAll, tlp1);
-        localTabs.addView(tabAnime, tlp2);
-        localTabs.addView(tabFamous, new LinearLayout.LayoutParams(0, -2, 1.15f));
-        paintLocalTabs.run();
-        root.addView(localTabs);
-
-        // Online 11-character Preset Chips
-        final String[] onlinePreset = {"all"};
-        final int[] onlinePage = {1};
-        android.widget.HorizontalScrollView onlineChipsScroll = new android.widget.HorizontalScrollView(host);
-        onlineChipsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout onlineChips = new LinearLayout(host);
-        onlineChipsScroll.addView(onlineChips);
-        onlineChipsScroll.setVisibility(View.GONE);
-        root.addView(onlineChipsScroll);
-
-        // Search input + optional Online search trigger button
-        LinearLayout searchRow = new LinearLayout(host);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText qIn = WebActivity.field(host, App.t(R.string.profiles_search_4k_hint), InputType.TYPE_CLASS_TEXT);
-        qIn.setTextColor(Home.TEXT);
-        qIn.setHintTextColor(Home.MUTED);
-        qIn.setBackground(Home.rounded(Home.CARD, Home.dp(host, 10)));
-        qIn.setPadding(Home.dp(host, 12), Home.dp(host, 9), Home.dp(host, 12), Home.dp(host, 9));
-        TextView onlineGoBtn = actionBtn(host, "Buscar 4K", Home.ACCENT, 0);
-        onlineGoBtn.setPadding(Home.dp(host, 12), Home.dp(host, 9), Home.dp(host, 12), Home.dp(host, 9));
-        onlineGoBtn.setVisibility(View.GONE);
-        searchRow.addView(qIn, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout.LayoutParams oglp = new LinearLayout.LayoutParams(-2, -2);
-        oglp.leftMargin = Home.dp(host, 6);
-        searchRow.addView(onlineGoBtn, oglp);
-
-        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(-1, -2);
-        qlp.topMargin = Home.dp(host, 8);
-        qlp.bottomMargin = Home.dp(host, 8);
-        root.addView(searchRow, qlp);
-
-        TextView status = new TextView(host);
-        status.setTextColor(Home.MUTED);
-        status.setTextSize(12);
-        status.setPadding(0, 0, 0, Home.dp(host, 8));
-        root.addView(status);
-
-        ScrollView sc = new ScrollView(host);
-        LinearLayout grid = new LinearLayout(host);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        sc.addView(grid);
-        root.addView(sc, new LinearLayout.LayoutParams(-1, Home.dp(host, 340)));
-
-        AlertDialog dlg = new AlertDialog.Builder(host)
-            .setTitle("🖼  " + App.t(R.string.profiles_search_4k))
-            .setView(root)
-            .setNegativeButton(App.t(R.string.home_close), null)
-            .create();
-
-        final int[] loadGen = {0};
-        final ExecutorService oneByOnePool = Executors.newSingleThreadExecutor();
-        dlg.setOnDismissListener(d -> {
-            loadGen[0]++;
-            oneByOnePool.shutdownNow();
-        });
-
-        Runnable renderLocal = () -> {
-            String q = qIn.getText().toString().trim().toLowerCase(Locale.ROOT);
-            String m = mode[0];
-            List<Integer> matched = new ArrayList<>();
-            // Put the 11 iconic character portraits (8..18) first, then the 8 original NEXUS heroes (0..7)
-            for (int pass = 0; pass < 2; pass++) {
-                int start = pass == 0 ? 8 : 0;
-                int end = pass == 0 ? BUNDLED_RES.length : 8;
-                for (int i = start; i < end; i++) {
-                    if ("anime".equals(m) && !isAnimeLocalAvatar(i)) continue;
-                    if ("famous".equals(m) && isAnimeLocalAvatar(i)) continue;
-                    String hay = (AVATAR_LABELS[i] + " " + AVATAR_CATS[i]).toLowerCase(Locale.ROOT);
-                    if (!q.isEmpty() && !hay.contains(q)) continue;
-                    matched.add(i);
-                }
-            }
-            grid.removeAllViews();
-            if (matched.isEmpty()) {
-                status.setVisibility(View.VISIBLE);
-                status.setText(App.t(R.string.profiles_no_avatars));
-                return;
-            }
-            status.setVisibility(View.VISIBLE);
-            status.setText(matched.size() + " avatares locales 4K disponibles al instante");
-            LinearLayout curRow = null;
-            for (int i = 0; i < matched.size(); i++) {
-                if (i % 3 == 0) {
-                    curRow = new LinearLayout(host);
-                    curRow.setGravity(Gravity.CENTER_HORIZONTAL);
-                    grid.addView(curRow);
-                }
-                final int avIdx = matched.get(i);
-                boolean selected = avIdx == currentIdx;
-                LinearLayout cell = new LinearLayout(host);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(Gravity.CENTER);
-                cell.setPadding(Home.dp(host, 4), Home.dp(host, 6), Home.dp(host, 4), Home.dp(host, 8));
-                cell.setFocusable(true);
-                cell.setClickable(true);
-
-                FrameLayout circle = circularAvatar(host, "", BUNDLED_RES[avIdx], selected ? 0xFFFFFFFF : AVATAR_COLORS[avIdx], 76, selected ? 3 : 2);
-                cell.addView(circle, new LinearLayout.LayoutParams(Home.dp(host, 76), Home.dp(host, 76)));
-
-                TextView nm = new TextView(host);
-                nm.setText(AVATAR_LABELS[avIdx]);
-                nm.setTextColor(Home.TEXT);
-                nm.setTextSize(11);
-                nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                nm.setGravity(Gravity.CENTER);
-                nm.setMaxLines(1);
-                nm.setEllipsize(TextUtils.TruncateAt.END);
-                nm.setPadding(0, Home.dp(host, 4), 0, 0);
-                cell.addView(nm);
-
-                TextView cat = new TextView(host);
-                cat.setText(AVATAR_CATS[avIdx]);
-                cat.setTextColor(Home.MUTED);
-                cat.setTextSize(9);
-                cat.setGravity(Gravity.CENTER);
-                cat.setMaxLines(1);
-                cat.setEllipsize(TextUtils.TruncateAt.END);
-                cell.addView(cat);
-
-                cell.setOnClickListener(v -> {
-                    dlg.dismiss();
-                    onPickedLocal.accept(avIdx);
-                });
-                curRow.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
-            }
-            if (matched.size() % 3 != 0 && curRow != null) {
-                int rem = 3 - (matched.size() % 3);
-                for (int k = 0; k < rem; k++) curRow.addView(new View(host), new LinearLayout.LayoutParams(0, 1, 1));
-            }
-        };
-
-        Runnable[] startOnline = new Runnable[1];
-        Runnable paintOnlineChips = () -> {
-            onlineChips.removeAllViews();
-            for (String[] pr : ONLINE_PRESETS) {
-                boolean active = pr[0].equals(onlinePreset[0]);
-                TextView c = new TextView(host);
-                c.setText(pr[1]);
-                c.setTextSize(11);
-                c.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                c.setTextColor(active ? 0xFFFFFFFF : Home.TEXT);
-                c.setBackground(host.roundedCard(active ? Home.ACCENT : Home.CARD_HI, active ? Home.ACCENT_LIGHT : Home.BORDER, Home.dp(host, 18)));
-                c.setPadding(Home.dp(host, 10), Home.dp(host, 6), Home.dp(host, 10), Home.dp(host, 6));
-                c.setFocusable(true);
-                c.setClickable(true);
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
-                clp.rightMargin = Home.dp(host, 6);
-                c.setOnClickListener(v -> {
-                    onlinePreset[0] = pr[0];
-                    onlinePage[0] = 1;
-                    if (!"all".equals(pr[0])) qIn.setText("");
-                    startOnline[0].run();
-                });
-                onlineChips.addView(c, clp);
-            }
-        };
-
-        startOnline[0] = () -> {
-            paintOnlineChips.run();
-            final int gen = ++loadGen[0];
-            final String customQ = qIn.getText().toString().trim();
-            final String presetKey = customQ.isEmpty() ? onlinePreset[0] : "q:" + customQ.toLowerCase(Locale.ROOT);
-            final int pg = onlinePage[0];
-            final String cacheKey = presetKey + "#p" + pg;
-
-            if (pg == 1) grid.removeAllViews();
-            status.setVisibility(View.VISIBLE);
-            status.setText(App.t(R.string.profiles_loading_avatars));
-
-            App.io.execute(() -> {
-                List<OnlineAvatarItem> list = ONLINE_CACHE.get(cacheKey);
-                if (list == null) {
-                    list = fetchOnline4kAvatars(presetKey, customQ, pg);
-                    if (!list.isEmpty()) ONLINE_CACHE.put(cacheKey, list);
-                }
-                final List<OnlineAvatarItem> items = list;
-                host.runOnUiThread(() -> {
-                    if (gen != loadGen[0] || host.isFinishing() || !dlg.isShowing()) return;
-                    if (pg == 1) grid.removeAllViews();
-                    View oldMore = grid.findViewWithTag("load_more_4k");
-                    if (oldMore != null) grid.removeView(oldMore);
-                    if (items.isEmpty()) {
-                        if (pg == 1) status.setText(App.t(R.string.profiles_no_avatars));
-                        else status.setText("Sin más resultados por ahora.");
-                        return;
-                    }
-                    final int total = items.size();
-                    status.setText(App.t(R.string.profiles_loading_one_by_one, 0, total));
-
-                    List<ImageView> imgViews = new ArrayList<>();
-                    List<ProgressBar> spinners = new ArrayList<>();
-                    LinearLayout curRow = null;
-                    for (int i = 0; i < items.size(); i++) {
-                        if (i % 3 == 0) {
-                            curRow = new LinearLayout(host);
-                            curRow.setGravity(Gravity.CENTER_HORIZONTAL);
-                            grid.addView(curRow);
-                        }
-                        final OnlineAvatarItem item = items.get(i);
-                        LinearLayout cell = new LinearLayout(host);
-                        cell.setOrientation(LinearLayout.VERTICAL);
-                        cell.setGravity(Gravity.CENTER);
-                        cell.setPadding(Home.dp(host, 4), Home.dp(host, 6), Home.dp(host, 4), Home.dp(host, 8));
-                        cell.setFocusable(true);
-                        cell.setClickable(true);
-
-                        int px = Home.dp(host, 76);
-                        int st = Home.dp(host, 2);
-                        FrameLayout circle = new FrameLayout(host);
-                        GradientDrawable ringBg = new GradientDrawable();
-                        ringBg.setShape(GradientDrawable.OVAL);
-                        ringBg.setColor(Home.CARD);
-                        ringBg.setStroke(st, item.ringColor);
-                        circle.setBackground(ringBg);
-                        circle.setPadding(st, st, st, st);
-
-                        ImageView img = new ImageView(host);
-                        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                        makeCircular(img);
-                        img.setAlpha(0f);
-                        circle.addView(img, new FrameLayout.LayoutParams(-1, -1));
-                        imgViews.add(img);
-
-                        ProgressBar sp = new ProgressBar(host);
-                        sp.setIndeterminateTintList(ColorStateList.valueOf(item.ringColor));
-                        FrameLayout.LayoutParams splp = new FrameLayout.LayoutParams(Home.dp(host, 22), Home.dp(host, 22));
-                        splp.gravity = Gravity.CENTER;
-                        circle.addView(sp, splp);
-                        spinners.add(sp);
-
-                        cell.addView(circle, new LinearLayout.LayoutParams(px, px));
-
-                        TextView nm = new TextView(host);
-                        nm.setText(item.label);
-                        nm.setTextColor(Home.TEXT);
-                        nm.setTextSize(11);
-                        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                        nm.setGravity(Gravity.CENTER);
-                        nm.setMaxLines(1);
-                        nm.setEllipsize(TextUtils.TruncateAt.END);
-                        nm.setPadding(0, Home.dp(host, 4), 0, 0);
-                        cell.addView(nm);
-
-                        TextView cat = new TextView(host);
-                        cat.setText(item.category);
-                        cat.setTextColor(Home.MUTED);
-                        cat.setTextSize(9);
-                        cat.setGravity(Gravity.CENTER);
-                        cat.setMaxLines(1);
-                        cat.setEllipsize(TextUtils.TruncateAt.END);
-                        cell.addView(cat);
-
-                        cell.setOnClickListener(v -> downloadAndPickOnlineAvatar(host, dlg, item, onPickedOnlineFile));
-                        curRow.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
-                    }
-                    if (items.size() % 3 != 0 && curRow != null) {
-                        int rem = 3 - (items.size() % 3);
-                        for (int k = 0; k < rem; k++) curRow.addView(new View(host), new LinearLayout.LayoutParams(0, 1, 1));
-                    }
-
-                    TextView moreBtn = actionBtn(host, "⬇  " + App.t(R.string.profiles_load_more) + " (Pág. " + (pg + 1) + ")", Home.CARD_HI, Home.ACCENT_LIGHT);
-                    moreBtn.setTag("load_more_4k");
-                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
-                    mlp.topMargin = Home.dp(host, 10);
-                    mlp.bottomMargin = Home.dp(host, 6);
-                    moreBtn.setOnClickListener(v -> {
-                        onlinePage[0] = pg + 1;
-                        startOnline[0].run();
-                    });
-                    grid.addView(moreBtn, mlp);
-
-                    // Strict ONE-BY-ONE sequential thumbnail download on single-thread executor (100 KB/s safe)
-                    oneByOnePool.execute(() -> {
-                        int done = 0;
-                        for (int i = 0; i < items.size(); i++) {
-                            if (gen != loadGen[0] || Thread.currentThread().isInterrupted()) return;
-                            final int idx = i;
-                            OnlineAvatarItem it = items.get(idx);
-                            Bitmap bmp = fetchCircularThumbBitmap(it.thumbUrl, Home.dp(host, 152));
-                            if (gen != loadGen[0]) return;
-                            done++;
-                            final int curDone = done;
-                            final Bitmap resBmp = bmp;
-                            host.runOnUiThread(() -> {
-                                if (gen != loadGen[0] || host.isFinishing() || !dlg.isShowing()) return;
-                                ProgressBar sp = spinners.get(idx);
-                                sp.setVisibility(View.GONE);
-                                ImageView iv = imgViews.get(idx);
-                                if (resBmp != null) {
-                                    iv.setImageBitmap(resBmp);
-                                    iv.animate().alpha(1f).setDuration(180).start();
-                                } else {
-                                    iv.setImageResource(R.drawable.img_char_gojo);
-                                    iv.setAlpha(0.35f);
-                                }
-                                status.setText(curDone >= total
-                                    ? App.t(R.string.profiles_online_ready, total)
-                                    : App.t(R.string.profiles_loading_one_by_one, curDone, total));
-                            });
-                        }
-                    });
-                });
-            });
-        };
-
-        Runnable paintSourceToggle = () -> {
-            boolean on = onlineSource[0];
-            srcLocal.setBackground(host.roundedCard(!on ? Home.ACCENT : Home.CARD, !on ? Home.ACCENT_LIGHT : Home.BORDER, Home.dp(host, 14)));
-            srcLocal.setTextColor(!on ? 0xFFFFFFFF : Home.MUTED);
-            srcOnline.setBackground(host.roundedCard(on ? Home.ACCENT : Home.CARD, on ? Home.ACCENT_LIGHT : Home.BORDER, Home.dp(host, 14)));
-            srcOnline.setTextColor(on ? 0xFFFFFFFF : Home.MUTED);
-            localTabs.setVisibility(on ? View.GONE : View.VISIBLE);
-            onlineChipsScroll.setVisibility(on ? View.VISIBLE : View.GONE);
-            onlineGoBtn.setVisibility(on ? View.VISIBLE : View.GONE);
-            if (!on) {
-                loadGen[0]++;
-                renderLocal.run();
-            } else {
-                onlinePage[0] = 1;
-                startOnline[0].run();
-            }
-        };
-
-        srcLocal.setOnClickListener(v -> { if (onlineSource[0]) { onlineSource[0] = false; paintSourceToggle.run(); } });
-        srcOnline.setOnClickListener(v -> { if (!onlineSource[0]) { onlineSource[0] = true; paintSourceToggle.run(); } });
-        tabAll.setOnClickListener(v -> { mode[0] = "all"; paintLocalTabs.run(); renderLocal.run(); });
-        tabAnime.setOnClickListener(v -> { mode[0] = "anime"; paintLocalTabs.run(); renderLocal.run(); });
-        tabFamous.setOnClickListener(v -> { mode[0] = "famous"; paintLocalTabs.run(); renderLocal.run(); });
-        onlineGoBtn.setOnClickListener(v -> {
-            if (onlineSource[0]) {
-                onlinePage[0] = 1;
-                startOnline[0].run();
-            }
-        });
-        qIn.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) { }
-            @Override public void onTextChanged(CharSequence s, int st, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) {
-                if (!onlineSource[0]) renderLocal.run();
-            }
-        });
-
-        dlg.show();
-        paintSourceToggle.run();
-    }
-
-    private static Bitmap fetchCircularThumbBitmap(String url, int reqPx) {
-        if (url == null || url.isEmpty()) return null;
-        String cacheKey = "avthumb:" + url;
-        Bitmap hit = Home.images.get(cacheKey);
-        if (hit != null) return hit;
-        try {
-            byte[] raw;
-            try (InputStream in = Warp.openPublic(url, 8000, 15000)) {
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0 && bos.size() < (6 << 20)) bos.write(buf, 0, n);
-                raw = bos.toByteArray();
-            }
-            if (raw.length == 0) return null;
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(raw, 0, raw.length, o);
-            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
-            int s = 1;
-            int minSide = Math.min(o.outWidth, o.outHeight);
-            while (minSide / (s * 2) >= Math.max(128, reqPx)) s *= 2;
-            o.inJustDecodeBounds = false;
-            o.inSampleSize = s;
-            Bitmap bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length, o);
-            if (bmp != null) Home.images.put(cacheKey, bmp);
-            return bmp;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static void downloadAndPickOnlineAvatar(Home host, AlertDialog parentDlg, OnlineAvatarItem item,
-                                                    java.util.function.Consumer<String> onPickedOnlineFile) {
-        AlertDialog waitDlg = new AlertDialog.Builder(host)
-            .setMessage(App.t(R.string.profiles_downloading_avatar))
-            .setCancelable(false)
-            .show();
-        App.io.execute(() -> {
-            String saved = downloadUrlToAvatarFile(item.fullUrl);
-            if ((saved == null || saved.isEmpty()) && !item.fullUrl.equals(item.thumbUrl)) {
-                saved = downloadUrlToAvatarFile(item.thumbUrl);
-            }
-            final String finalSaved = saved;
-            host.runOnUiThread(() -> {
-                try { waitDlg.dismiss(); } catch (Exception ignored) { }
-                if (!host.isFinishing()) {
-                    if (finalSaved != null && !finalSaved.isEmpty()) parentDlg.dismiss();
-                    onPickedOnlineFile.accept(finalSaved);
-                }
-            });
-        });
-    }
-
-    private static String downloadUrlToAvatarFile(String url) {
-        if (url == null || url.isEmpty()) return "";
-        File tmp = new File(avatarDir(), "on4k_" + System.nanoTime() + ".tmp");
-        try (InputStream in = Warp.openPublic(url, 10000, 25000);
-             FileOutputStream fos = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[32768];
-            int n;
-            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-            fos.flush();
-            return normalizeSquareAvatarFile(tmp);
-        } catch (Exception e) {
-            tmp.delete();
-            return "";
-        }
-    }
-
-    private static List<OnlineAvatarItem> fetchOnline4kAvatars(String presetKey, String customQ, int page) {
-        List<OnlineAvatarItem> out = new ArrayList<>();
-        try {
-            if ("all".equals(presetKey)) {
-                if (page == 1) out.addAll(fetchAniListBatch());
-                String[][] whBatch = {
-                    {"Satoru Gojo", "JJK · 4K", "Satoru Gojo", "3", String.valueOf(AVATAR_COLORS[8])},
-                    {"Lelouch", "Code Geass · 4K", "Lelouch Lamperouge", "2", String.valueOf(AVATAR_COLORS[9])},
-                    {"Vegeta", "Dragon Ball · 4K", "Vegeta", "3", String.valueOf(AVATAR_COLORS[10])},
-                    {"Nezuko Kamado", "Demon Slayer · 4K", "Nezuko Kamado", "2", String.valueOf(AVATAR_COLORS[11])},
-                    {"Ryomen Sukuna", "JJK · 4K", "Ryomen Sukuna", "2", String.valueOf(AVATAR_COLORS[12])},
-                    {"Muichiro", "Demon Slayer · 4K", "Muichiro Tokito", "2", String.valueOf(AVATAR_COLORS[13])},
-                    {"Tony Montana", "Scarface · 4K", "Scarface", "3", String.valueOf(AVATAR_COLORS[14])},
-                    {"Thanos", "Avengers · 4K", "Thanos", "3", String.valueOf(AVATAR_COLORS[15])},
-                    {"Joe Goldberg", "You · 4K", "Joe Goldberg", "2", String.valueOf(AVATAR_COLORS[16])},
-                    {"Miles Morales", "Spider-Verse · 4K", "Miles Morales", "3", String.valueOf(AVATAR_COLORS[17])},
-                    {"Vergil", "DMC5 · 4K", "Vergil Devil May Cry", "3", String.valueOf(AVATAR_COLORS[18])}
-                };
-                for (String[] wb : whBatch) {
-                    int lim = 2;
-                    try { lim = Integer.parseInt(wb[3]); } catch (Exception ignored) { }
-                    int col = Home.ACCENT;
-                    try { col = Integer.parseInt(wb[4]); } catch (Exception ignored) { }
-                    out.addAll(fetchWallhavenAvatars(wb[0], wb[1], wb[2], lim, col, page, page > 1 ? "favorites" : "relevance"));
-                }
-                for (int i = 1; i < ONLINE_PRESETS.length; i++) {
-                    String tag = ONLINE_PRESETS[i][4];
-                    if (!tag.isEmpty()) {
-                        out.addAll(fetchSafebooruAvatars(ONLINE_PRESETS[i][2], "Art · 4K", tag, 2,
-                            AVATAR_COLORS[Math.min(7 + i, AVATAR_COLORS.length - 1)], Math.max(0, page - 1)));
-                    }
-                }
-                return dedupOnline(out);
-            }
-
-            if (!customQ.isEmpty()) {
-                out.addAll(fetchAniListSingle(customQ, customQ + " · 4K", Home.ACCENT_LIGHT, page));
-                out.addAll(fetchWallhavenAvatars(customQ, "Online 4K", customQ, 24, Home.ACCENT, page, "relevance"));
-                if (page == 1) out.addAll(fetchWallhavenAvatars(customQ, "Top 4K", customQ, 12, Home.ACCENT_LIGHT, 1, "favorites"));
-                return dedupOnline(out);
-            }
-
-            for (int idx = 1; idx < ONLINE_PRESETS.length; idx++) {
-                String[] pr = ONLINE_PRESETS[idx];
-                if (pr[0].equals(presetKey)) {
-                    String catLabel = AVATAR_CATS[Math.min(7 + idx, AVATAR_CATS.length - 1)];
-                    int ringCol = AVATAR_COLORS[Math.min(7 + idx, AVATAR_COLORS.length - 1)];
-                    if (!pr[3].isEmpty()) {
-                        out.addAll(fetchAniListSingle(pr[3], catLabel, ringCol, page));
-                    }
-                    out.addAll(fetchWallhavenAvatars(pr[2], catLabel, pr[2], 24, ringCol, page, "relevance"));
-                    out.addAll(fetchWallhavenAvatars(pr[2], "Top · " + catLabel, pr[2], 12, ringCol, page, "favorites"));
-                    if (!pr[4].isEmpty()) {
-                        out.addAll(fetchSafebooruAvatars(pr[2], catLabel, pr[4], 16, ringCol, Math.max(0, page - 1)));
-                    }
-                    if (pr[2].contains(" ")) {
-                        String shortQ = pr[2].split("\\s+")[0];
-                        if (shortQ.length() >= 3) {
-                            out.addAll(fetchWallhavenAvatars(pr[2], catLabel, shortQ, 12, ringCol, page, "toplist"));
-                        }
-                    }
-                    break;
-                }
-            }
-        } catch (Exception ignored) { }
-        return dedupOnline(out);
-    }
-
-    private static List<OnlineAvatarItem> dedupOnline(List<OnlineAvatarItem> src) {
-        java.util.LinkedHashMap<String, OnlineAvatarItem> map = new java.util.LinkedHashMap<>();
-        for (OnlineAvatarItem it : src) {
-            if (it.thumbUrl != null && !it.thumbUrl.isEmpty()) {
-                map.putIfAbsent(it.thumbUrl, it);
-            }
-        }
-        return new ArrayList<>(map.values());
-    }
-
-    private static List<OnlineAvatarItem> fetchAniListBatch() {
-        List<OnlineAvatarItem> out = new ArrayList<>();
-        try {
-            String gql = "{ "
-                + "gojo: Character(search: \"Satoru Gojou\") { name { full } image { large } } "
-                + "lelouch: Character(search: \"Lelouch Lamperouge\") { name { full } image { large } } "
-                + "vegeta: Character(search: \"Vegeta\") { name { full } image { large } } "
-                + "nezuko: Character(search: \"Nezuko Kamado\") { name { full } image { large } } "
-                + "sukuna: Character(search: \"Sukuna\") { name { full } image { large } } "
-                + "muichiro: Character(search: \"Muichirou Tokitou\") { name { full } image { large } } "
-                + "}";
-            JSONObject data = postAniListGraphQl(gql).optJSONObject("data");
-            if (data == null) return out;
-            String[][] keys = {
-                {"gojo", "Satoru Gojo", "Anime · JJK", String.valueOf(AVATAR_COLORS[8])},
-                {"lelouch", "Lelouch", "Anime · Geass", String.valueOf(AVATAR_COLORS[9])},
-                {"vegeta", "Vegeta", "Anime · DBZ", String.valueOf(AVATAR_COLORS[10])},
-                {"nezuko", "Nezuko Kamado", "Anime · KNY", String.valueOf(AVATAR_COLORS[11])},
-                {"sukuna", "Sukuna", "Anime · JJK", String.valueOf(AVATAR_COLORS[12])},
-                {"muichiro", "Muichiro", "Anime · KNY", String.valueOf(AVATAR_COLORS[13])}
-            };
-            for (String[] k : keys) {
-                JSONObject ch = data.optJSONObject(k[0]);
-                if (ch == null) continue;
-                JSONObject im = ch.optJSONObject("image");
-                String u = im == null ? "" : im.optString("large");
-                if (!u.isEmpty()) {
-                    out.add(new OnlineAvatarItem(k[1], k[2], u, u, Integer.parseInt(k[3])));
-                }
-            }
-        } catch (Exception ignored) { }
-        return out;
-    }
-
-    private static List<OnlineAvatarItem> fetchAniListSingle(String charName, String cat, int color, int page) {
-        List<OnlineAvatarItem> out = new ArrayList<>();
-        try {
-            String escaped = charName.replace("\"", "\\\"");
-            String gql = "{ Page(page: " + Math.max(1, page) + ", perPage: 10) { characters(search: \"" + escaped + "\") { name { full } image { large } } } }";
-            JSONObject data = postAniListGraphQl(gql).optJSONObject("data");
-            JSONObject pageObj = data == null ? null : data.optJSONObject("Page");
-            JSONArray chars = pageObj == null ? null : pageObj.optJSONArray("characters");
-            if (chars != null) {
-                for (int i = 0; i < chars.length(); i++) {
-                    JSONObject ch = chars.getJSONObject(i);
-                    JSONObject im = ch.optJSONObject("image");
-                    String u = im == null ? "" : im.optString("large");
-                    String nm = ch.optJSONObject("name") != null ? ch.optJSONObject("name").optString("full", charName) : charName;
-                    if (!u.isEmpty()) out.add(new OnlineAvatarItem(nm, cat, u, u, color));
-                }
-            }
-        } catch (Exception ignored) { }
-        return out;
-    }
-
-    private static JSONObject postAniListGraphQl(String query) throws Exception {
-        String body = new JSONObject().put("query", query).toString();
-        HttpURLConnection c = (HttpURLConnection) new URL("https://graphql.anilist.co").openConnection();
-        c.setRequestMethod("POST");
-        c.setConnectTimeout(6000);
-        c.setReadTimeout(10000);
-        c.setDoOutput(true);
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setRequestProperty("Accept", "application/json");
-        try (OutputStream os = c.getOutputStream()) {
-            os.write(body.getBytes(StandardCharsets.UTF_8));
-        }
-        try (InputStream in = c.getInputStream()) {
-            return new JSONObject(Sites.readAll(in));
-        } finally {
-            c.disconnect();
-        }
-    }
-
-    private static List<OnlineAvatarItem> fetchWallhavenAvatars(String label, String cat, String query, int limit, int color, int page, String sorting) {
-        List<OnlineAvatarItem> out = new ArrayList<>();
-        try {
-            String url = "https://wallhaven.cc/api/v1/search?q=" + Uri.encode(query)
-                + "&purity=100&sorting=" + Uri.encode(sorting) + "&page=" + Math.max(1, page);
-            String raw = StremioAddons.httpGet(url, 6000, 12000);
-            JSONArray data = new JSONObject(raw).optJSONArray("data");
-            if (data == null) return out;
-            int n = Math.min(limit, data.length());
-            for (int i = 0; i < n; i++) {
-                JSONObject o = data.getJSONObject(i);
-                String full = o.optString("path");
-                JSONObject thumbs = o.optJSONObject("thumbs");
-                String th = thumbs != null ? thumbs.optString("large", thumbs.optString("original", full)) : full;
-                if (th.isEmpty()) th = full;
-                if (full.isEmpty()) full = th;
-                String res = o.optString("resolution", "4K");
-                if (!th.isEmpty()) {
-                    out.add(new OnlineAvatarItem(label, res + " · " + cat, th, full, color));
-                }
-            }
-        } catch (Exception ignored) { }
-        return out;
-    }
-
-    private static List<OnlineAvatarItem> fetchSafebooruAvatars(String label, String cat, String tag, int limit, int color, int pid) {
-        List<OnlineAvatarItem> out = new ArrayList<>();
-        try {
-            String url = "https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=" + Math.min(30, Math.max(4, limit))
-                + "&pid=" + Math.max(0, pid) + "&tags=" + Uri.encode(tag);
-            String raw = StremioAddons.httpGet(url, 6000, 12000);
-            if (raw == null || !raw.trim().startsWith("[")) return out;
-            JSONArray data = new JSONArray(raw);
-            for (int i = 0; i < data.length() && out.size() < limit; i++) {
-                JSONObject o = data.getJSONObject(i);
-                String dir = o.optString("directory");
-                String imgName = o.optString("image");
-                if (dir.isEmpty() || imgName.isEmpty()) continue;
-                String lower = imgName.toLowerCase(Locale.ROOT);
-                if (!lower.endsWith(".jpg") && !lower.endsWith(".jpeg") && !lower.endsWith(".png") && !lower.endsWith(".webp")) continue;
-                String full = o.optString("file_url");
-                if (full.isEmpty()) full = "https://safebooru.org/images/" + dir + "/" + Uri.encode(imgName);
-                String th = o.optString("sample_url");
-                if (th.isEmpty()) th = "https://safebooru.org/samples/" + dir + "/sample_" + imgName.replaceFirst("\\.[^.]+$", ".jpg");
-                String res = o.optInt("width", 0) > 0 ? o.optInt("width") + "x" + o.optInt("height") : "HD";
-                out.add(new OnlineAvatarItem(label, res + " · " + cat, th, full, color));
-            }
-        } catch (Exception ignored) { }
-        return out;
-    }
+    // Online 4K image downloads intentionally removed so profiles remain zero-disk-footprint.
 }

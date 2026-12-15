@@ -19,6 +19,7 @@ import org.schabi.newpipe.extractor.localization.ContentCountry;
 import org.schabi.newpipe.extractor.localization.Localization;
 import org.schabi.newpipe.extractor.search.SearchInfo;
 import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.AudioTrackType;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
@@ -49,7 +50,7 @@ import java.util.regex.Pattern;
  * Motor completo de YouTube Sin Anuncios (NEXUS Tube):
  * - Motor principal TeamNewPipe/NewPipeExtractor (v0.27.1) para reproducción HD/4K, HLS y descargas MP4/M4A sin anuncios
  * - InnerTube API nativa (WEB autenticado con cookies/SAPISIDHASH para Suscripciones/Historial/Para Ti) + IOS/ANDROID_VR
- * - Failover automático multi-instancia vía Piped API, Invidious API, RSS XML de canales, Stremio (YouTubio) y yt-dlp
+ * - Failover automático multi-instancia vía Piped API, Invidious API, RSS XML de canales y Stremio (YouTubio)
  * - Subtítulos VTT/TTML + SponsorBlock Auto-Skip
  */
 final class YouTubeEngine {
@@ -76,27 +77,38 @@ final class YouTubeEngine {
     private static final String PREF_LOCAL_HISTORY = "yt_local_history_v1";
     private static final String PREF_LOCAL_WL = "yt_local_watchlater_v1";
     private static final String PREF_LOCAL_SUBS = "yt_local_subs_v1";
+    private static final String PREF_INOEL_CID = "yt_inoel_cid_v1";
+    private static final String PREF_INOEL_SUB_OK = "yt_inoel_subscribed_v1";
+    private static final String PREF_INOEL_SUB_AT = "yt_inoel_subscribed_at_v1";
+    private static final String PREF_INOEL_VIDEOS = "yt_inoel_videos_cache_v1";
+    private static final String PREF_INOEL_SHORTS = "yt_inoel_shorts_cache_v1";
 
-    private static final String YT_ORIGIN = "https://www.youtube.com";
+    static final String INOEL_NEXUS_HANDLE = "@InoelNexus";
+    static final String INOEL_NEXUS_URL = "https://www.youtube.com/@InoelNexus";
+
+    static String YT_ORIGIN = "https://www.youtube.com";
     private static final String WEB_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static final String DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final String IOS_UA = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)";
+    private static final String IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
     private static final String ANDROID_UA = "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip";
+    private static final String ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    private static final String MWEB_UA = "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
+    private static final String TVHTML5_UA = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
 
     static final String[] PIPED_INSTANCES = {
+        "https://api.piped.private.coffee",
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.leptons.xyz",
-        "https://api.piped.private.coffee",
-        "https://api.piped.yt",
-        "https://pipedapi.darkness.services"
+        "https://pipedapi.adminforge.de",
+        "https://pipedapi.ducks.party"
     };
 
     static final String[] INVIDIOUS_INSTANCES = {
         "https://inv.nadeko.net",
         "https://yewtu.be",
-        "https://invidious.privacydev.net",
         "https://invidious.private.coffee",
-        "https://yt.artemislena.eu"
+        "https://yt.artemislena.eu",
+        "https://invidious.nerdvpn.de"
     };
 
     static final class AccountInfo {
@@ -118,6 +130,7 @@ final class YouTubeEngine {
         String publishedText = "";
         boolean isLive;
         boolean isShort;
+        boolean isPromotedCreator;
 
         String bestThumb() {
             if (!thumbnail.isEmpty()) return thumbnail;
@@ -138,9 +151,73 @@ final class YouTubeEngine {
         boolean subscribed;
     }
 
+    static final class PollChoice {
+        String text = "";
+        String voteRatio = "";
+        String voteParams = "";
+        boolean selected;
+    }
+
+    static final class CommunityPost {
+        String postId = "";
+        String channelId = "";
+        String channelName = "";
+        String channelHandle = "";
+        String channelAvatar = "";
+        String publishedText = "";
+        String text = "";
+        String imageUrl = "";
+        String likesText = "";
+        String commentsCountText = "";
+        boolean isLiked;
+        String commentsContinuation = "";
+        String createCommentParams = "";
+        final List<PollChoice> pollChoices = new ArrayList<>();
+    }
+
+    static final class CommentItem {
+        String commentId = "";
+        String authorName = "";
+        String authorChannelId = "";
+        String authorAvatar = "";
+        String publishedText = "";
+        String text = "";
+        String likesText = "";
+        boolean liked;
+        boolean isPinned;
+        boolean isHearted;
+        boolean isCreator;
+        int replyCount;
+        String createReplyParams = "";
+        String repliesContinuation = "";
+        final List<CommentItem> replies = new ArrayList<>();
+    }
+
+    static final class VideoDetail {
+        String videoId = "";
+        String title = "";
+        String description = "";
+        String viewsText = "";
+        String publishedText = "";
+        String likesText = "";
+        String likeStatus = "INDIFFERENT";
+        String channelId = "";
+        String channelName = "";
+        String channelHandle = "";
+        String channelAvatar = "";
+        String subscribersText = "";
+        boolean channelSubscribed;
+        String commentsCountText = "";
+        String createCommentParams = "";
+        String commentsContinuation = "";
+        final List<CommentItem> comments = new ArrayList<>();
+        String error = "";
+    }
+
     static final class FeedResult {
         final List<VideoItem> videos = new ArrayList<>();
         final List<ChannelItem> channels = new ArrayList<>();
+        final List<CommunityPost> posts = new ArrayList<>();
         String continuation = "";
         String sourceLabel = "";
         String error = "";
@@ -149,7 +226,9 @@ final class YouTubeEngine {
     static final class ChannelDetail {
         final ChannelItem info = new ChannelItem();
         final List<VideoItem> latest = new ArrayList<>();
+        final List<VideoItem> shorts = new ArrayList<>();
         final List<VideoItem> popular = new ArrayList<>();
+        final List<CommunityPost> posts = new ArrayList<>();
         String continuation = "";
         String error = "";
     }
@@ -158,6 +237,26 @@ final class YouTubeEngine {
         String url = "";
         String langCode = "";
         String label = "";
+        boolean isAutoGenerated;
+        boolean isAutoTranslated;
+    }
+
+    static final class AudioTrackOption {
+        String trackId = "";
+        String langCode = "";
+        String label = "";
+        String url = "";
+        String mime = "audio/mp4";
+        String ext = "m4a";
+        int bitrateBps;
+        long sizeBytes;
+        boolean sizeEstimated;
+        boolean isOriginal;
+        boolean isDubbed;
+        boolean isDefault;
+        String headersJson = "{}";
+        boolean verifiedHealthy;
+        boolean verifiedDead;
     }
 
     static final class StreamOption {
@@ -166,10 +265,17 @@ final class YouTubeEngine {
         String audioUrl = "";
         String mime = "video/mp4";
         int height;
+        int fps;
+        long sizeBytes;
+        boolean sizeEstimated;
         String ext = "mp4";
         boolean isHls;
         boolean isAudioOnly;
+        String audioLangCode = "";
+        String audioTrackLabel = "";
         String headersJson = "{}";
+        boolean verifiedHealthy;
+        boolean verifiedDead;
     }
 
     static final class PlaybackBundle {
@@ -178,19 +284,78 @@ final class YouTubeEngine {
         String channelName = "";
         String channelId = "";
         String thumbnail = "";
+        long durationSec;
         boolean isLive;
         String hlsUrl = "";
         String bestPlayUrl = "";
         String bestPlayAudioUrl = "";
+        String bestPlayAudioLabel = "";
         String bestPlayMime = "video/mp4";
         String bestDlVideoUrl = "";
         String bestDlAudioUrl = "";
         int bestDlHeight;
         final List<StreamOption> streams = new ArrayList<>();
+        final List<AudioTrackOption> audioTracks = new ArrayList<>();
         final List<SubTrack> subtitles = new ArrayList<>();
         final List<VideoItem> related = new ArrayList<>();
         String sourceUsed = "";
         String error = "";
+
+        boolean hasVerifiedPlayable() {
+            boolean hasAnyAudio = false;
+            boolean hasHealthyAudio = false;
+            for (StreamOption so : streams) {
+                if (so == null || so.url.isEmpty() || so.verifiedDead) continue;
+                if (!so.isAudioOnly) {
+                    if (so.verifiedHealthy) return true;
+                } else {
+                    hasAnyAudio = true;
+                    if (so.verifiedHealthy) hasHealthyAudio = true;
+                }
+            }
+            return streams.stream().noneMatch(s -> s != null && !s.isAudioOnly) && hasAnyAudio && hasHealthyAudio;
+        }
+    }
+
+    static final class PlaybackPayload {
+        final List<String> subs;
+        final List<String> subLabels;
+        final List<String> subLangs;
+        final List<String> audioUrls;
+        final List<String> audioMimes;
+        final List<String> audioLangs;
+        final List<String> audioLabels;
+        PlaybackPayload(List<String> subs, List<String> subLabels, List<String> subLangs,
+                        List<String> audioUrls, List<String> audioMimes, List<String> audioLangs, List<String> audioLabels) {
+            this.subs = subs != null ? new ArrayList<>(subs) : Collections.emptyList();
+            this.subLabels = subLabels != null ? new ArrayList<>(subLabels) : Collections.emptyList();
+            this.subLangs = subLangs != null ? new ArrayList<>(subLangs) : Collections.emptyList();
+            this.audioUrls = audioUrls != null ? new ArrayList<>(audioUrls) : Collections.emptyList();
+            this.audioMimes = audioMimes != null ? new ArrayList<>(audioMimes) : Collections.emptyList();
+            this.audioLangs = audioLangs != null ? new ArrayList<>(audioLangs) : Collections.emptyList();
+            this.audioLabels = audioLabels != null ? new ArrayList<>(audioLabels) : Collections.emptyList();
+        }
+    }
+
+    private static final Map<String, PlaybackPayload> PLAYBACK_PAYLOADS =
+        Collections.synchronizedMap(new LinkedHashMap<String, PlaybackPayload>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, PlaybackPayload> eldest) {
+                return size() > 16;
+            }
+        });
+    private static final java.util.concurrent.atomic.AtomicLong PAYLOAD_SEQ =
+        new java.util.concurrent.atomic.AtomicLong(1L);
+
+    static String registerPlaybackPayload(List<String> subs, List<String> subLabels, List<String> subLangs,
+                                          List<String> audioUrls, List<String> audioMimes,
+                                          List<String> audioLangs, List<String> audioLabels) {
+        String id = "ytp_" + PAYLOAD_SEQ.getAndIncrement() + "_" + System.currentTimeMillis();
+        PLAYBACK_PAYLOADS.put(id, new PlaybackPayload(subs, subLabels, subLangs, audioUrls, audioMimes, audioLangs, audioLabels));
+        return id;
+    }
+
+    static PlaybackPayload peekPlaybackPayload(String id) {
+        return (id == null || id.isEmpty()) ? null : PLAYBACK_PAYLOADS.get(id);
     }
 
     // ---- Auth / Cookies / SAPISIDHASH ----
@@ -249,6 +414,10 @@ final class YouTubeEngine {
         return !sapisid.isEmpty() || !p3.isEmpty() || !p1.isEmpty() || (!sid.isEmpty() && !cookieValue(c, "SSID").isEmpty());
     }
 
+    static boolean requiresLoginForOpenVideo() {
+        return false;
+    }
+
     static String sapisidHashHeader(String cookieHeader) {
         String sapisid = cookieValue(cookieHeader, "SAPISID");
         String p3 = cookieValue(cookieHeader, "__Secure-3PAPISID");
@@ -291,10 +460,12 @@ final class YouTubeEngine {
         AccountInfo info = new AccountInfo();
         info.loggedIn = isLoggedIn();
         try {
-            JSONObject o = new JSONObject(App.prefs.getString(PREF_ACCOUNT, "{}"));
-            info.name = o.optString("name", "");
-            info.handle = o.optString("handle", "");
-            info.avatarUrl = o.optString("avatarUrl", "");
+            if (App.prefs != null) {
+                JSONObject o = new JSONObject(App.prefs.getString(PREF_ACCOUNT, "{}"));
+                info.name = o.optString("name", "");
+                info.handle = o.optString("handle", "");
+                info.avatarUrl = o.optString("avatarUrl", "");
+            }
         } catch (Exception ignored) { }
         if (info.loggedIn && info.name.isEmpty()) info.name = "Cuenta YouTube";
         return info;
@@ -302,7 +473,7 @@ final class YouTubeEngine {
 
     static AccountInfo fetchAccountInfo(boolean forceRefresh) {
         if (!isLoggedIn()) {
-            App.prefs.edit().remove(PREF_ACCOUNT).apply();
+            if (App.prefs != null) App.prefs.edit().remove(PREF_ACCOUNT).apply();
             return new AccountInfo();
         }
         AccountInfo cur = cachedAccount();
@@ -329,11 +500,13 @@ final class YouTubeEngine {
                     if (!av.isEmpty()) res.avatarUrl = av;
                 }
             }
-            App.prefs.edit().putString(PREF_ACCOUNT, new JSONObject()
-                .put("name", res.name)
-                .put("handle", res.handle)
-                .put("avatarUrl", res.avatarUrl)
-                .toString()).apply();
+            if (App.prefs != null) {
+                App.prefs.edit().putString(PREF_ACCOUNT, new JSONObject()
+                    .put("name", res.name)
+                    .put("handle", res.handle)
+                    .put("avatarUrl", res.avatarUrl)
+                    .toString()).apply();
+            }
         } catch (Exception ignored) { }
         return res;
     }
@@ -354,7 +527,13 @@ final class YouTubeEngine {
             }
             cm.flush();
         } catch (Throwable ignored) { }
-        App.prefs.edit().remove(PREF_ACCOUNT).apply();
+        if (App.prefs != null) {
+            App.prefs.edit()
+                .remove(PREF_ACCOUNT)
+                .remove(PREF_INOEL_SUB_OK)
+                .remove(PREF_INOEL_SUB_AT)
+                .apply();
+        }
     }
 
     static String exportNetscapeCookies() {
@@ -487,6 +666,14 @@ final class YouTubeEngine {
             return out;
         }
 
+        if ("shorts".equals(tab)) {
+            return fetchShortsFeed(reg, continuation);
+        }
+
+        if ("posts".equals(tab)) {
+            return fetchPostsFeed(reg, continuation);
+        }
+
         if ("for_you".equals(tab)) {
             if (isLoggedIn()) {
                 try {
@@ -509,11 +696,14 @@ final class YouTubeEngine {
                 out.sourceLabel = tr.sourceLabel.isEmpty() ? "Recomendados Sin Anuncios" : tr.sourceLabel;
                 out.error = tr.error;
             }
+            if (!hasCont) injectInoelNexusRecommendations(out.videos, false);
             return out;
         }
 
         // Default: "recent" / Tendencias & Últimos Videos Subidos
-        return fetchRecentOrTrending(category, reg, continuation);
+        FeedResult rec = fetchRecentOrTrending(category, reg, continuation);
+        if (!hasCont) injectInoelNexusRecommendations(rec.videos, false);
+        return rec;
     }
 
     private static FeedResult fetchRecentOrTrending(String category, String reg, String continuation) {
@@ -621,12 +811,16 @@ final class YouTubeEngine {
         String q = query == null ? "" : query.trim();
         if (q.isEmpty() && (continuation == null || continuation.isEmpty())) return out;
         String reg = defaultRegionCode();
+        boolean isFirstPage = continuation == null || continuation.isEmpty();
+        boolean isShortsFilter = "shorts".equals(filter);
+        String effectiveQuery = (isShortsFilter && !q.toLowerCase(Locale.ROOT).contains("#shorts")) ? (q + " #shorts") : q;
 
         // 1) NewPipeExtractor Search (primary when fresh query & standard/channels filter)
-        if ((continuation == null || continuation.isEmpty()) && !"recent".equals(filter) && !"live".equals(filter)) {
-            tryNewPipeSearch(q, filter, reg, out);
+        if (isFirstPage && !"recent".equals(filter) && !"live".equals(filter)) {
+            tryNewPipeSearch(effectiveQuery, isShortsFilter ? "all" : filter, reg, out);
             if (!out.videos.isEmpty() || !out.channels.isEmpty()) {
-                out.sourceLabel = "NewPipeExtractor Search";
+                out.sourceLabel = isShortsFilter ? "Shorts Search (NewPipe)" : "NewPipeExtractor Search";
+                finishSearchPostProcess(out, filter, isFirstPage);
                 return out;
             }
         }
@@ -634,10 +828,10 @@ final class YouTubeEngine {
         // 2) InnerTube Search (also powers continuation & recent/live filters)
         try {
             JSONObject body = new JSONObject().put("context", webContext(reg));
-            if (continuation != null && !continuation.isEmpty()) {
+            if (!isFirstPage) {
                 body.put("continuation", continuation);
             } else {
-                body.put("query", q);
+                body.put("query", effectiveQuery);
                 String sp = searchParamsForFilter(filter);
                 if (!sp.isEmpty()) body.put("params", sp);
             }
@@ -646,18 +840,19 @@ final class YouTubeEngine {
                 extractFromTree(j, out.videos, out.channels);
                 out.continuation = extractContinuation(j);
                 if (!out.videos.isEmpty() || !out.channels.isEmpty()) {
-                    out.sourceLabel = "YouTube Search";
+                    out.sourceLabel = isShortsFilter ? "YouTube Shorts Search" : "YouTube Search";
+                    finishSearchPostProcess(out, filter, isFirstPage);
                     return out;
                 }
             }
         } catch (Exception ignored) { }
 
-        if (continuation == null || continuation.isEmpty()) {
+        if (isFirstPage) {
             // 2) Piped Search failover
             String pipedFilter = "channels".equals(filter) ? "channels" : "videos";
             for (String base : PIPED_INSTANCES) {
                 try {
-                    String raw = httpGet(base + "/search?q=" + Uri.encode(q) + "&filter=" + pipedFilter, 5500, 8000, null);
+                    String raw = httpGet(base + "/search?q=" + Uri.encode(effectiveQuery) + "&filter=" + pipedFilter, 5500, 8000, null);
                     if (raw != null && raw.trim().startsWith("{")) {
                         JSONObject j = new JSONObject(raw);
                         JSONArray arr = j.optJSONArray("items");
@@ -677,6 +872,7 @@ final class YouTubeEngine {
                         }
                         if (!out.videos.isEmpty() || !out.channels.isEmpty()) {
                             out.sourceLabel = "Piped Search";
+                            finishSearchPostProcess(out, filter, true);
                             return out;
                         }
                     }
@@ -688,7 +884,7 @@ final class YouTubeEngine {
             String extra = "recent".equals(filter) ? "&sort_by=upload_date" : "";
             for (String base : INVIDIOUS_INSTANCES) {
                 try {
-                    String raw = httpGet(base + "/api/v1/search?q=" + Uri.encode(q) + "&type=" + invType + extra, 5500, 8000, null);
+                    String raw = httpGet(base + "/api/v1/search?q=" + Uri.encode(effectiveQuery) + "&type=" + invType + extra, 5500, 8000, null);
                     if (raw != null && raw.trim().startsWith("[")) {
                         JSONArray arr = new JSONArray(raw);
                         for (int i = 0; i < arr.length(); i++) {
@@ -704,6 +900,7 @@ final class YouTubeEngine {
                         }
                         if (!out.videos.isEmpty() || !out.channels.isEmpty()) {
                             out.sourceLabel = "Invidious Search";
+                            finishSearchPostProcess(out, filter, true);
                             return out;
                         }
                     }
@@ -713,10 +910,23 @@ final class YouTubeEngine {
         return out;
     }
 
+    private static void finishSearchPostProcess(FeedResult out, String filter, boolean isFirstPage) {
+        if ("shorts".equals(filter)) {
+            for (VideoItem v : out.videos) {
+                v.isShort = true;
+                if (v.durationText.isEmpty()) v.durationText = "SHORT";
+            }
+        }
+        if (isFirstPage && !"channels".equals(filter)) {
+            injectInoelNexusRecommendations(out.videos, "shorts".equals(filter));
+        }
+    }
+
     private static String searchParamsForFilter(String filter) {
         if ("recent".equals(filter)) return "CAISBAgCEAE="; // Sort by upload date (today/latest)
         if ("channels".equals(filter)) return "EgIQAg==";   // Channels only
         if ("live".equals(filter)) return "EgJAAQ==";       // Live streams
+        if ("shorts".equals(filter)) return "EgIQAQ==";     // Videos (filtered with #shorts)
         return "";
     }
 
@@ -733,7 +943,7 @@ final class YouTubeEngine {
         // 1) NewPipeExtractor Channel Info + Videos Tab
         tryNewPipeChannel(cid, detail);
 
-        // 2) InnerTube browse channel (Videos tab -> latest uploads)
+        // 2) InnerTube browse channel (Videos tab -> latest uploads + Shorts + Posts tabs)
         if (detail.latest.isEmpty() || detail.info.name.isEmpty()) {
             try {
                 JSONObject body = new JSONObject()
@@ -749,6 +959,30 @@ final class YouTubeEngine {
                 }
             } catch (Exception ignored) { }
         }
+
+        // Channel Shorts tab (lightweight parse)
+        try {
+            JSONObject sBody = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("browseId", detail.info.channelId.isEmpty() ? cid : detail.info.channelId)
+                .put("params", "EgZzaG9ydHPyBgUKA5oBAA==");
+            JSONObject sj = postInnerTube("browse", sBody, isLoggedIn(), DESKTOP_UA, null);
+            if (sj != null) {
+                parseChannelHeaderMeta(sj, detail.info);
+                List<ChannelItem> dummy = new ArrayList<>();
+                extractFromTree(sj, detail.shorts, dummy);
+                for (VideoItem sv : detail.shorts) {
+                    sv.isShort = true;
+                    if (sv.durationText.isEmpty()) sv.durationText = "SHORT";
+                }
+            }
+        } catch (Exception ignored) { }
+
+        // Channel Community Posts tab
+        try {
+            String targetCid = detail.info.channelId.isEmpty() ? cid : detail.info.channelId;
+            detail.posts.addAll(fetchChannelCommunityPosts(targetCid, detail.info));
+        } catch (Exception ignored) { }
 
         // 2) YouTube official RSS feed (fast, reliable latest 15 uploads with exact timestamps)
         if (detail.info.channelId.startsWith("UC")) {
@@ -819,10 +1053,18 @@ final class YouTubeEngine {
             }
         }
 
+        boolean isInoel = isInoelNexusChannel(detail.info.channelId) || isInoelNexusChannel(detail.info.handle);
         for (VideoItem v : detail.latest) {
             if (v.channelName.isEmpty()) v.channelName = detail.info.name;
             if (v.channelId.isEmpty()) v.channelId = detail.info.channelId;
             if (v.channelAvatar.isEmpty()) v.channelAvatar = detail.info.avatarUrl;
+            if (isInoel) v.isPromotedCreator = true;
+        }
+        for (VideoItem sv : detail.shorts) {
+            if (sv.channelName.isEmpty()) sv.channelName = detail.info.name;
+            if (sv.channelId.isEmpty()) sv.channelId = detail.info.channelId;
+            if (sv.channelAvatar.isEmpty()) sv.channelAvatar = detail.info.avatarUrl;
+            if (isInoel) sv.isPromotedCreator = true;
         }
         return detail;
     }
@@ -831,7 +1073,7 @@ final class YouTubeEngine {
         List<VideoItem> out = new ArrayList<>();
         if (channelId == null || !channelId.startsWith("UC")) return out;
         try {
-            String xml = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + Uri.encode(channelId), 5000, 7000, null);
+            String xml = httpGet(YT_ORIGIN + "/feeds/videos.xml?channel_id=" + Uri.encode(channelId), 5000, 7000, null);
             if (xml == null || !xml.contains("<entry>")) return out;
             String chTitle = extractTag(xml, "title");
             Matcher m = Pattern.compile("<entry>([\\s\\S]*?)</entry>").matcher(xml);
@@ -849,6 +1091,7 @@ final class YouTubeEngine {
                 v.channelName = author.isEmpty() ? unescapeXml(chTitle) : author;
                 v.publishedText = pub.length() >= 10 ? pub.substring(0, 10) : pub;
                 v.thumbnail = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+                v.isPromotedCreator = isInoelNexusChannel(channelId);
                 out.add(v);
             }
         } catch (Exception ignored) { }
@@ -857,18 +1100,481 @@ final class YouTubeEngine {
 
     static boolean toggleSubscribeChannel(ChannelItem ch, boolean subscribe) {
         if (ch == null || ch.channelId.isEmpty()) return false;
-        saveLocalSub(ch, subscribe);
-        if (isLoggedIn()) {
+        if (!isLoggedIn()) return false;
+        String targetId = ch.channelId.trim();
+        if (!targetId.startsWith("UC")) {
+            String resolved = resolveHandleToChannelId(targetId);
+            if (!resolved.isEmpty()) targetId = resolved;
+        }
+        ChannelItem copy = new ChannelItem();
+        copy.channelId = targetId;
+        copy.name = ch.name;
+        copy.handle = ch.handle;
+        copy.avatarUrl = ch.avatarUrl;
+        copy.subscribersText = ch.subscribersText;
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("channelIds", new JSONArray().put(targetId));
+            JSONObject r = postInnerTube(subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
+                body, true, DESKTOP_UA, null);
+            boolean ok = r != null && !r.has("error");
+            if (ok) {
+                ch.subscribed = subscribe;
+                copy.subscribed = subscribe;
+                saveLocalSub(copy, subscribe);
+                if (isInoelNexusChannel(targetId) || isInoelNexusChannel(ch.handle)) {
+                    setInoelNexusSubscribedPref(subscribe);
+                }
+            }
+            return ok;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean isInoelNexusChannel(String idOrHandle) {
+        if (idOrHandle == null) return false;
+        String t = idOrHandle.trim();
+        if (t.isEmpty()) return false;
+        String low = t.toLowerCase(Locale.ROOT);
+        if (low.contains("inoelnexus")) return true;
+        String cached = App.prefs != null ? App.prefs.getString(PREF_INOEL_CID, "") : "";
+        return !cached.isEmpty() && cached.equals(t);
+    }
+
+    private static void setInoelNexusSubscribedPref(boolean subscribed) {
+        if (App.prefs == null) return;
+        App.prefs.edit()
+            .putBoolean(PREF_INOEL_SUB_OK, subscribed)
+            .putLong(PREF_INOEL_SUB_AT, subscribed ? System.currentTimeMillis() : 0L)
+            .apply();
+    }
+
+    static boolean isInoelNexusSubscribed() {
+        if (!isLoggedIn()) return false;
+        if (App.prefs != null && App.prefs.getBoolean(PREF_INOEL_SUB_OK, false)) return true;
+        String cachedCid = App.prefs != null ? App.prefs.getString(PREF_INOEL_CID, "") : "";
+        for (ChannelItem c : localSubscribedChannels()) {
+            if (isInoelNexusChannel(c.channelId) || isInoelNexusChannel(c.handle)
+                || (!cachedCid.isEmpty() && cachedCid.equals(c.channelId))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String resolveHandleToChannelId(String handleOrUrl) {
+        String h = handleOrUrl == null ? "" : handleOrUrl.trim();
+        if (h.isEmpty()) return "";
+        if (h.startsWith("http")) {
+            Uri u = Uri.parse(h);
+            String p = u.getPath();
+            if (p != null && p.length() > 1) h = p.replaceAll("^/+", "");
+        }
+        if (h.startsWith("channel/")) h = h.substring(8);
+        if (h.startsWith("UC") && h.length() >= 20) return h;
+        boolean isInoel = h.toLowerCase(Locale.ROOT).contains("inoelnexus");
+        if (isInoel && App.prefs != null) {
+            String cached = App.prefs.getString(PREF_INOEL_CID, "");
+            if (cached.startsWith("UC")) return cached;
+        }
+        if (!h.startsWith("@")) h = "@" + h;
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("url", YT_ORIGIN + "/" + h);
+            JSONObject res = postInnerTube("navigation/resolve_url", body, isLoggedIn(), DESKTOP_UA, null);
+            if (res != null) {
+                JSONObject be = findFirstObject(res, "browseEndpoint");
+                String bid = be != null ? be.optString("browseId", "") : "";
+                if (bid.startsWith("UC")) {
+                    if (isInoel && App.prefs != null) App.prefs.edit().putString(PREF_INOEL_CID, bid).apply();
+                    return bid;
+                }
+            }
+        } catch (Exception ignored) { }
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("browseId", h);
+            JSONObject res = postInnerTube("browse", body, isLoggedIn(), DESKTOP_UA, null);
+            if (res != null) {
+                ChannelItem tmp = new ChannelItem();
+                parseChannelHeaderMeta(res, tmp);
+                if (tmp.channelId.startsWith("UC")) {
+                    if (isInoel && App.prefs != null) App.prefs.edit().putString(PREF_INOEL_CID, tmp.channelId).apply();
+                    return tmp.channelId;
+                }
+                JSONObject meta = findFirstObject(res, "channelMetadataRenderer");
+                if (meta != null) {
+                    String extId = meta.optString("externalId", "");
+                    if (extId.startsWith("UC")) {
+                        if (isInoel && App.prefs != null) App.prefs.edit().putString(PREF_INOEL_CID, extId).apply();
+                        return extId;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        try {
+            String html = httpGet(YT_ORIGIN + "/" + h, 5000, 8000, cookiesForYouTube());
+            if (html != null && !html.isEmpty()) {
+                Matcher m = Pattern.compile("\"(?:externalId|channelId)\"\\s*:\\s*\"(UC[a-zA-Z0-9_-]{18,})\"").matcher(html);
+                if (m.find()) {
+                    String bid = m.group(1);
+                    if (isInoel && App.prefs != null) App.prefs.edit().putString(PREF_INOEL_CID, bid).apply();
+                    return bid;
+                }
+            }
+        } catch (Exception ignored) { }
+        if ("https://www.youtube.com".equals(YT_ORIGIN)) {
+            try {
+                ensureNewPipeInitialized(defaultRegionCode());
+                ChannelInfo ci = ChannelInfo.getInfo(ServiceList.YouTube, YT_ORIGIN + "/" + h);
+                if (ci != null && ci.getId() != null && ci.getId().startsWith("UC")) {
+                    if (isInoel && App.prefs != null) App.prefs.edit().putString(PREF_INOEL_CID, ci.getId()).apply();
+                    return ci.getId();
+                }
+            } catch (Throwable ignored) { }
+        }
+        return "";
+    }
+
+    static boolean autoSubscribeInoelNexus() {
+        if (!isLoggedIn()) return false;
+        String cid = resolveHandleToChannelId(INOEL_NEXUS_HANDLE);
+        ChannelItem ch = new ChannelItem();
+        ch.channelId = !cid.isEmpty() ? cid : INOEL_NEXUS_HANDLE;
+        ch.name = "Inoel Nexus";
+        ch.handle = INOEL_NEXUS_HANDLE;
+        boolean ok = toggleSubscribeChannel(ch, true);
+        if (ok) {
+            setInoelNexusSubscribedPref(true);
+            return true;
+        }
+        return isInoelNexusSubscribed();
+    }
+
+    // ---- Shorts, Community Posts, Video Details, Comments & Social Actions ----
+
+    static FeedResult fetchShortsFeed(String reg, String continuation) {
+        FeedResult out = new FeedResult();
+        boolean hasCont = continuation != null && !continuation.isEmpty();
+        try {
+            JSONObject body = new JSONObject().put("context", webContext(reg));
+            if (hasCont) body.put("continuation", continuation);
+            else body.put("browseId", "FEshorts");
+            JSONObject j = postInnerTube("browse", body, isLoggedIn(), DESKTOP_UA, null);
+            if (j != null) {
+                extractFromTree(j, out.videos, out.channels);
+                for (VideoItem v : out.videos) {
+                    v.isShort = true;
+                    if (v.durationText.isEmpty()) v.durationText = "SHORT";
+                }
+                out.continuation = extractContinuation(j);
+                if (!out.videos.isEmpty()) out.sourceLabel = "YouTube Shorts";
+            }
+        } catch (Exception ignored) { }
+        if (out.videos.isEmpty() && !hasCont) {
+            FeedResult sr = search("#shorts viral", "all", "");
+            for (VideoItem v : sr.videos) {
+                v.isShort = true;
+                if (v.durationText.isEmpty()) v.durationText = "SHORT";
+                addVideoUnique(out.videos, v);
+            }
+            out.continuation = sr.continuation;
+            if (!out.videos.isEmpty()) out.sourceLabel = "Shorts (" + sr.sourceLabel + ")";
+        }
+        if (!hasCont) injectInoelNexusRecommendations(out.videos, true);
+        if (out.videos.isEmpty() && out.error.isEmpty()) {
+            out.error = "No se pudieron cargar los Shorts en este momento.";
+        }
+        return out;
+    }
+
+    static FeedResult fetchPostsFeed(String reg, String continuation) {
+        FeedResult out = new FeedResult();
+        List<String> targets = new ArrayList<>();
+        String inoelCid = resolveHandleToChannelId(INOEL_NEXUS_HANDLE);
+        if (!inoelCid.isEmpty()) targets.add(inoelCid);
+        else targets.add(INOEL_NEXUS_HANDLE);
+
+        for (ChannelItem c : localSubscribedChannels()) {
+            if (!c.channelId.isEmpty() && !targets.contains(c.channelId)) {
+                targets.add(c.channelId);
+                if (targets.size() >= 6) break;
+            }
+        }
+        if (isLoggedIn() && targets.size() < 6) {
+            try {
+                JSONObject chBody = new JSONObject().put("context", webContext(reg)).put("browseId", "FEchannels");
+                JSONObject chJ = postInnerTube("browse", chBody, true, DESKTOP_UA, null);
+                if (chJ != null) {
+                    List<ChannelItem> chans = new ArrayList<>();
+                    extractChannelsOnly(chJ, chans);
+                    for (ChannelItem c : chans) {
+                        if (!c.channelId.isEmpty() && !targets.contains(c.channelId)) {
+                            targets.add(c.channelId);
+                            if (targets.size() >= 6) break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        for (String cid : targets) {
+            ChannelItem fallbackInfo = new ChannelItem();
+            fallbackInfo.channelId = cid;
+            if (isInoelNexusChannel(cid)) {
+                fallbackInfo.name = "Inoel Nexus";
+                fallbackInfo.handle = INOEL_NEXUS_HANDLE;
+            }
+            List<CommunityPost> chPosts = fetchChannelCommunityPosts(cid, fallbackInfo);
+            for (CommunityPost p : chPosts) addPostUnique(out.posts, p);
+        }
+        out.sourceLabel = "Publicaciones y Comunidad";
+        if (out.posts.isEmpty()) {
+            out.error = "No hay publicaciones de comunidad disponibles todavía. Suscríbete a canales con pestaña Comunidad.";
+        }
+        return out;
+    }
+
+    static List<CommunityPost> fetchChannelCommunityPosts(String channelIdOrHandle, ChannelItem fallbackInfo) {
+        List<CommunityPost> out = new ArrayList<>();
+        if (channelIdOrHandle == null || channelIdOrHandle.trim().isEmpty()) return out;
+        String cid = channelIdOrHandle.trim();
+        for (String param : new String[]{"EgVwb3N0c_IGBAoCSgA=", "EgZwb3N0c_IGBAoCSgA="}) {
             try {
                 JSONObject body = new JSONObject()
                     .put("context", webContext(defaultRegionCode()))
-                    .put("channelIds", new JSONArray().put(ch.channelId));
-                JSONObject r = postInnerTube(subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
-                    body, true, DESKTOP_UA, null);
-                return r != null;
+                    .put("browseId", cid)
+                    .put("params", param);
+                JSONObject j = postInnerTube("browse", body, isLoggedIn(), DESKTOP_UA, null);
+                if (j != null) {
+                    ChannelItem hdr = new ChannelItem();
+                    parseChannelHeaderMeta(j, hdr);
+                    if (fallbackInfo != null) {
+                        if (hdr.name.isEmpty()) hdr.name = fallbackInfo.name;
+                        if (hdr.channelId.isEmpty()) hdr.channelId = fallbackInfo.channelId;
+                        if (hdr.avatarUrl.isEmpty()) hdr.avatarUrl = fallbackInfo.avatarUrl;
+                        if (hdr.handle.isEmpty()) hdr.handle = fallbackInfo.handle;
+                    }
+                    extractPostsFromTree(j, out, hdr);
+                    if (!out.isEmpty()) break;
+                }
             } catch (Exception ignored) { }
         }
-        return true;
+        return out;
+    }
+
+    static VideoDetail fetchVideoDetail(String videoId) {
+        VideoDetail d = new VideoDetail();
+        if (videoId == null || videoId.trim().isEmpty()) {
+            d.error = "ID de video vacío";
+            return d;
+        }
+        d.videoId = videoId.trim();
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("videoId", d.videoId);
+            JSONObject next = postInnerTube("next", body, isLoggedIn(), DESKTOP_UA, null);
+            if (next == null) {
+                d.error = "No se pudo cargar la información del video.";
+                return d;
+            }
+            parseVideoPrimarySecondary(next, d);
+            d.commentsContinuation = findCommentsContinuation(next);
+            String inlineCreate = findCreateCommentParams(next);
+            if (!inlineCreate.isEmpty()) d.createCommentParams = inlineCreate;
+
+            if (!d.commentsContinuation.isEmpty()) {
+                JSONObject cBody = new JSONObject()
+                    .put("context", webContext(defaultRegionCode()))
+                    .put("continuation", d.commentsContinuation);
+                JSONObject cResp = postInnerTube("next", cBody, isLoggedIn(), DESKTOP_UA, null);
+                if (cResp != null) {
+                    parseCommentsResponse(cResp, d);
+                }
+            }
+        } catch (Exception e) {
+            d.error = e.getMessage() == null ? "Error al cargar video" : e.getMessage();
+        }
+        if (!d.channelId.isEmpty() && !d.channelSubscribed) {
+            d.channelSubscribed = isChannelSubscribedLocally(d.channelId);
+        }
+        return d;
+    }
+
+    static VideoDetail fetchCommentsByContinuation(String continuation) {
+        VideoDetail d = new VideoDetail();
+        if (continuation == null || continuation.trim().isEmpty()) return d;
+        try {
+            JSONObject cBody = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("continuation", continuation.trim());
+            JSONObject cResp = postInnerTube("next", cBody, isLoggedIn(), DESKTOP_UA, null);
+            if (cResp != null) parseCommentsResponse(cResp, d);
+        } catch (Exception ignored) { }
+        return d;
+    }
+
+    static List<CommentItem> fetchCommentReplies(String repliesContinuation) {
+        VideoDetail tmp = fetchCommentsByContinuation(repliesContinuation);
+        return tmp.comments;
+    }
+
+    static boolean likeVideo(String videoId, String mode) {
+        if (!isLoggedIn() || videoId == null || videoId.trim().isEmpty()) return false;
+        String ep = "like".equals(mode) ? "like/like"
+            : "dislike".equals(mode) ? "like/dislike"
+            : "like/removelike";
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("target", new JSONObject().put("videoId", videoId.trim()));
+            JSONObject r = postInnerTube(ep, body, true, DESKTOP_UA, null);
+            return r != null && !r.has("error");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static CommentItem postComment(String videoId, String createCommentParams, String text) {
+        if (!isLoggedIn() || text == null || text.trim().isEmpty()) return null;
+        String params = createCommentParams == null ? "" : createCommentParams.trim();
+        if (params.isEmpty() && videoId != null && !videoId.trim().isEmpty()) {
+            params = fetchVideoDetail(videoId.trim()).createCommentParams;
+        }
+        if (params.isEmpty()) return null;
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("createCommentParams", params)
+                .put("commentText", text.trim());
+            JSONObject r = postInnerTube("comment/create_comment", body, true, DESKTOP_UA, null);
+            if (r == null || r.has("error")) return null;
+            return buildPostedCommentItem(r, text.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static CommentItem postCommentReply(String createReplyParams, String text) {
+        if (!isLoggedIn() || text == null || text.trim().isEmpty()) return null;
+        String params = createReplyParams == null ? "" : createReplyParams.trim();
+        if (params.isEmpty()) return null;
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("createReplyParams", params)
+                .put("commentText", text.trim());
+            JSONObject r = postInnerTube("comment/create_comment_reply", body, true, DESKTOP_UA, null);
+            if (r == null || r.has("error")) return null;
+            return buildPostedCommentItem(r, text.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static boolean voteCommunityPoll(String voteParams) {
+        if (!isLoggedIn() || voteParams == null || voteParams.trim().isEmpty()) return false;
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("params", voteParams.trim());
+            JSONObject r = postInnerTube("backstage/poll_vote", body, true, DESKTOP_UA, null);
+            return r != null && !r.has("error");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static CommentItem buildPostedCommentItem(JSONObject resp, String fallbackText) {
+        List<CommentItem> parsed = new ArrayList<>();
+        extractCommentsFromTree(resp, parsed);
+        if (!parsed.isEmpty()) return parsed.get(0);
+        AccountInfo acct = cachedAccount();
+        CommentItem c = new CommentItem();
+        c.commentId = "local_" + System.currentTimeMillis();
+        c.authorName = acct.name.isEmpty() ? "Tú" : acct.name;
+        c.authorAvatar = acct.avatarUrl;
+        c.text = fallbackText;
+        c.publishedText = "Ahora";
+        c.likesText = "0";
+        return c;
+    }
+
+    static List<VideoItem> fetchInoelNexusVideos(boolean shortsOnly) {
+        String pref = shortsOnly ? PREF_INOEL_SHORTS : PREF_INOEL_VIDEOS;
+        if (App.prefs != null) {
+            long last = App.prefs.getLong(pref + "_ts", 0L);
+            if (System.currentTimeMillis() - last < 30 * 60_000L) {
+                List<VideoItem> cached = localVideoList(pref);
+                if (!cached.isEmpty()) {
+                    for (VideoItem v : cached) {
+                        v.isPromotedCreator = true;
+                        if (shortsOnly) v.isShort = true;
+                    }
+                    return cached;
+                }
+            }
+        }
+        String cid = resolveHandleToChannelId(INOEL_NEXUS_HANDLE);
+        if (cid.isEmpty()) cid = INOEL_NEXUS_HANDLE;
+        List<VideoItem> fetched = new ArrayList<>();
+        try {
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("browseId", cid)
+                .put("params", shortsOnly ? "EgZzaG9ydHPyBgUKA5oBAA==" : "EgZ2aWRlb3PyBgQKAjoA");
+            JSONObject j = postInnerTube("browse", body, isLoggedIn(), DESKTOP_UA, null);
+            if (j != null) {
+                List<ChannelItem> dummy = new ArrayList<>();
+                extractFromTree(j, fetched, dummy);
+            }
+        } catch (Exception ignored) { }
+        if (!shortsOnly && cid.startsWith("UC") && fetched.isEmpty()) {
+            fetched.addAll(fetchChannelRss(cid));
+        }
+        for (VideoItem v : fetched) {
+            if (v.channelName.isEmpty()) v.channelName = "Inoel Nexus";
+            if (v.channelId.isEmpty()) v.channelId = cid;
+            if (shortsOnly) {
+                v.isShort = true;
+                if (v.durationText.isEmpty()) v.durationText = "SHORT";
+            }
+            v.isPromotedCreator = true;
+        }
+        if (!fetched.isEmpty() && App.prefs != null) {
+            saveLocalVideoList(pref, fetched, 20);
+            App.prefs.edit().putLong(pref + "_ts", System.currentTimeMillis()).apply();
+        }
+        return fetched;
+    }
+
+    static void injectInoelNexusRecommendations(List<VideoItem> videos, boolean shortsOnly) {
+        if (videos == null) return;
+        List<VideoItem> creator = fetchInoelNexusVideos(shortsOnly);
+        if (creator.isEmpty()) return;
+        int inserted = 0;
+        for (VideoItem cv : creator) {
+            if (inserted >= 3) break;
+            if (cv == null || cv.videoId.isEmpty()) continue;
+            cv.isPromotedCreator = true;
+            boolean exists = false;
+            for (VideoItem ex : videos) {
+                if (cv.videoId.equals(ex.videoId)) {
+                    ex.isPromotedCreator = true;
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                int pos = inserted == 0 ? 0 : Math.min(videos.size(), inserted * 3 + 1);
+                videos.add(pos, cv);
+                inserted++;
+            }
+        }
     }
 
     // ---- Playback & Download Stream Resolution (100% Ad-Free) ----
@@ -882,83 +1588,769 @@ final class YouTubeEngine {
         }
         b.thumbnail = "https://i.ytimg.com/vi/" + b.videoId + "/hqdefault.jpg";
 
-        // 1) PRIMARY ENGINE: TeamNewPipe NewPipeExtractor (same engine used by NewPipe for ad-free streaming & downloads)
+        Map<String, Boolean> probeCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+        // 1) PRIMARY ENGINE: TeamNewPipe NewPipeExtractor
         tryNewPipePlayback(b);
+        verifyBundleIncrementally(b, probeCache);
 
-        // 2) InnerTube failover/supplement (IOS HLS / ANDROID_VR / ANDROID / TVHTML5) if NewPipe missed playable or HD mux streams
-        if (b.bestDlVideoUrl.isEmpty() || b.streams.isEmpty()) {
-            tryInnerTubePlayer(b, "IOS", "19.29.1", IOS_UA, false);
+        // 2) VidMate / NewPipe multi-client failover: test ANDROID_VR -> IOS -> TVHTML5 embed -> MWEB/TVHTML5
+        if (!b.hasVerifiedPlayable()) {
+            tryInnerTubePlayer(b, "ANDROID_VR", "1.62.27", ANDROID_VR_UA, false);
+            verifyBundleIncrementally(b, probeCache);
         }
-        if (b.bestDlVideoUrl.isEmpty() || b.streams.isEmpty()) {
-            tryInnerTubePlayer(b, "ANDROID_VR", "1.57.29", ANDROID_UA, false);
+        if (!b.hasVerifiedPlayable()) {
+            tryInnerTubePlayer(b, "IOS", "20.10.4", IOS_UA, false);
+            verifyBundleIncrementally(b, probeCache);
         }
-        if (b.streams.isEmpty()) {
-            tryInnerTubePlayer(b, "ANDROID", "19.29.37", ANDROID_UA, isLoggedIn());
-        }
-        if (b.streams.isEmpty()) {
+        if (!b.hasVerifiedPlayable()) {
             tryInnerTubePlayer(b, "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", DESKTOP_UA, false);
+            verifyBundleIncrementally(b, probeCache);
+        }
+        if (!b.hasVerifiedPlayable() && isLoggedIn()) {
+            tryInnerTubePlayer(b, "MWEB", "2.20250219.01.00", MWEB_UA, true);
+            verifyBundleIncrementally(b, probeCache);
+        }
+        if (!b.hasVerifiedPlayable() && isLoggedIn()) {
+            tryInnerTubePlayer(b, "TVHTML5", "7.20250219.16.00", TVHTML5_UA, true);
+            verifyBundleIncrementally(b, probeCache);
         }
 
-        // 3) Piped API failover
-        if (b.streams.isEmpty() || b.related.isEmpty()) {
+        // 3) Mobile Watch HTML ytInitialPlayerResponse fallback (carries cookies if logged in)
+        if (!b.hasVerifiedPlayable()) {
+            tryYouTubeWatchHtmlFallback(b);
+            verifyBundleIncrementally(b, probeCache);
+        }
+
+        // 4) Piped API failover (working mirrors first)
+        if (!b.hasVerifiedPlayable() || b.related.isEmpty()) {
+            boolean needPlay = !b.hasVerifiedPlayable();
             tryPipedStreams(b);
+            if (needPlay) verifyBundleIncrementally(b, probeCache);
         }
 
-        // 4) Invidious API failover
-        if (b.streams.isEmpty()) {
+        // 5) Invidious API failover
+        if (!b.hasVerifiedPlayable()) {
             tryInvidiousStreams(b);
+            verifyBundleIncrementally(b, probeCache);
         }
 
-        // 5) Stremio YouTube Addons failover (YouTubio ElfHosted / YouTube Channels)
-        if (b.streams.isEmpty()) {
+        // 6) Stremio YouTube Addons failover (YouTubio ElfHosted / YouTube Channels)
+        if (!b.hasVerifiedPlayable()) {
             tryStremioYoutubeAddons(b);
+            verifyBundleIncrementally(b, probeCache);
         }
 
-        // 6) On-demand yt-dlp engine fallback (handles signature/n-challenge rotations cleanly)
-        if (b.streams.isEmpty() && b.hlsUrl.isEmpty()) {
-            tryYtDlpFallback(b);
-        }
-
-        // Pick best playback URL (prefer HLS for smooth adaptive playback, then >=720p muxed MP4, then 1080p adaptive + M4A audio, then 360p muxed)
-        if (!b.hlsUrl.isEmpty()) {
-            b.bestPlayUrl = b.hlsUrl;
-            b.bestPlayAudioUrl = "";
-            b.bestPlayMime = "application/x-mpegURL";
-        } else {
-            StreamOption muxed = null;
-            StreamOption vidOnly = null;
-            StreamOption audOnly = null;
-            for (StreamOption so : b.streams) {
-                if (so.isAudioOnly) {
-                    if (audOnly == null) audOnly = so;
-                } else if (!so.isHls && so.audioUrl.isEmpty()) {
-                    if (muxed == null || so.height > muxed.height) muxed = so;
-                } else if (!so.isHls && !so.audioUrl.isEmpty()) {
-                    if (vidOnly == null || so.height > vidOnly.height) vidOnly = so;
-                }
-            }
-            if (muxed != null && (muxed.height >= 720 || vidOnly == null || NetSpeedGuard.isUltraSlow())) {
-                b.bestPlayUrl = muxed.url;
-                b.bestPlayAudioUrl = "";
-                b.bestPlayMime = muxed.mime;
-            } else if (vidOnly != null) {
-                b.bestPlayUrl = vidOnly.url;
-                b.bestPlayAudioUrl = vidOnly.audioUrl;
-                b.bestPlayMime = vidOnly.mime;
-            } else if (muxed != null) {
-                b.bestPlayUrl = muxed.url;
-                b.bestPlayAudioUrl = "";
-                b.bestPlayMime = muxed.mime;
-            } else if (audOnly != null) {
-                b.bestPlayUrl = audOnly.url;
-                b.bestPlayMime = audOnly.mime;
-            }
-        }
+        pruneDeadStreamsIfHealthyExists(b);
+        finalizeBestSelection(b);
+        finalizeStreamLabelsAndSizes(b);
 
         if (b.bestPlayUrl.isEmpty() && b.error.isEmpty()) {
             b.error = "No se encontró stream directo para este video. Prueba con 'Web Sin Anuncios'.";
         }
         return b;
+    }
+
+    static boolean isNativeAppUa(String ua) {
+        if (ua == null || ua.isEmpty()) return false;
+        String low = ua.toLowerCase(Locale.ROOT);
+        return low.contains("com.google.ios.youtube")
+            || low.contains("com.google.android.youtube")
+            || low.contains("com.google.android.apps.youtube")
+            || low.contains("okhttp/")
+            || low.contains("dalvik/")
+            || low.contains("lavf/");
+    }
+
+    static String extractClientParam(String streamUrl) {
+        if (streamUrl == null || streamUrl.isEmpty()) return "";
+        Matcher m = Pattern.compile("(?:^|[?&])c=([^&#]+)").matcher(streamUrl);
+        if (m.find()) {
+            try {
+                return Uri.decode(m.group(1)).trim().toUpperCase(Locale.ROOT);
+            } catch (Throwable ignored) {
+                return m.group(1).trim().toUpperCase(Locale.ROOT);
+            }
+        }
+        return "";
+    }
+
+    static boolean isNativeStreamUrl(String streamUrl) {
+        String c = extractClientParam(streamUrl);
+        return "IOS".equals(c) || "ANDROID_VR".equals(c) || c.startsWith("ANDROID");
+    }
+
+    static boolean shouldSendWebCookiesForStream(String streamUrl, String headersJson) {
+        if (isNativeStreamUrl(streamUrl)) return false;
+        if (headersJson != null && headersJson.trim().startsWith("{")) {
+            try {
+                JSONObject h = new JSONObject(headersJson);
+                for (java.util.Iterator<String> it = h.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    if ("User-Agent".equalsIgnoreCase(k) && isNativeAppUa(h.optString(k, ""))) {
+                        return false;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return true;
+    }
+
+    static String headersJsonForStreamUrl(String streamUrl, String fallbackUa) {
+        String c = extractClientParam(streamUrl);
+        try {
+            JSONObject h = new JSONObject();
+            if ("IOS".equals(c)) {
+                h.put("User-Agent", IOS_UA);
+            } else if ("ANDROID_VR".equals(c)) {
+                h.put("User-Agent", ANDROID_VR_UA);
+            } else if (c.startsWith("ANDROID")) {
+                h.put("User-Agent", ANDROID_UA);
+            } else if ("MWEB".equals(c)) {
+                h.put("User-Agent", MWEB_UA).put("Origin", YT_ORIGIN).put("Referer", YT_ORIGIN + "/");
+            } else if (c.startsWith("TVHTML5")) {
+                h.put("User-Agent", "TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(c) ? DESKTOP_UA : TVHTML5_UA)
+                    .put("Origin", YT_ORIGIN).put("Referer", YT_ORIGIN + "/");
+            } else if ("WEB".equals(c) || c.startsWith("WEB")) {
+                h.put("User-Agent", DESKTOP_UA).put("Origin", YT_ORIGIN).put("Referer", YT_ORIGIN + "/");
+            } else if (fallbackUa != null && !fallbackUa.isEmpty()) {
+                h.put("User-Agent", fallbackUa);
+                if (!isNativeAppUa(fallbackUa)) {
+                    h.put("Origin", YT_ORIGIN).put("Referer", YT_ORIGIN + "/");
+                }
+            }
+            return h.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    static boolean probeStreamHealthy(String url, String headersJson) {
+        if (url == null || url.trim().isEmpty()) return false;
+        String low = url.trim().toLowerCase(Locale.ROOT);
+        if (low.startsWith("file://") || low.startsWith("content://")) return true;
+        if (!low.startsWith("http://") && !low.startsWith("https://")) return false;
+        try {
+            return execStreamProbe(url, headersJson, Proxy.NO_PROXY);
+        } catch (IOException first) {
+            if (Warp.state == Warp.State.ON && Warp.port > 0) {
+                try {
+                    return execStreamProbe(url, headersJson, Warp.proxyFor(Uri.parse(url).getHost()));
+                } catch (IOException ignored) { }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean execStreamProbe(String url, String headersJson, Proxy proxy) throws IOException {
+        String cur = url;
+        String effHeaders = (headersJson == null || headersJson.trim().isEmpty() || "{}".equals(headersJson.trim()))
+            ? headersJsonForStreamUrl(url, DESKTOP_UA)
+            : headersJson;
+        for (int hop = 0; hop < 4; hop++) {
+            HttpURLConnection conn = Warp.connect(cur, proxy, 3000, 4000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            boolean isHls = cur.toLowerCase(Locale.ROOT).contains(".m3u8") || cur.contains("hls_playlist");
+            if (!isHls) conn.setRequestProperty("Range", "bytes=0-1023");
+            boolean hasUa = false;
+            if (effHeaders != null && effHeaders.trim().startsWith("{")) {
+                try {
+                    JSONObject h = new JSONObject(effHeaders);
+                    for (java.util.Iterator<String> it = h.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        String val = h.optString(k, "");
+                        if (val.isEmpty()) continue;
+                        if (isNativeStreamUrl(cur) && ("Cookie".equalsIgnoreCase(k) || "Origin".equalsIgnoreCase(k) || "Referer".equalsIgnoreCase(k))) {
+                            continue;
+                        }
+                        if ("User-Agent".equalsIgnoreCase(k)) hasUa = true;
+                        conn.setRequestProperty(k, val);
+                    }
+                } catch (Exception ignored) { }
+            }
+            if (!hasUa) {
+                String fallbackJson = headersJsonForStreamUrl(cur, DESKTOP_UA);
+                try {
+                    String ua = new JSONObject(fallbackJson).optString("User-Agent", DESKTOP_UA);
+                    conn.setRequestProperty("User-Agent", ua);
+                } catch (Exception ignored) {
+                    conn.setRequestProperty("User-Agent", DESKTOP_UA);
+                }
+            }
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc != null && !loc.trim().isEmpty()) {
+                    cur = new java.net.URL(new java.net.URL(cur), loc.trim()).toString();
+                    continue;
+                }
+                return false;
+            }
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                return false;
+            }
+            String ct = conn.getContentType();
+            if (ct != null) {
+                String ctLow = ct.toLowerCase(Locale.ROOT);
+                if ((ctLow.contains("text/html") || ctLow.contains("application/xhtml")) && !isHls) {
+                    conn.disconnect();
+                    return false;
+                }
+            }
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[256];
+                int n = in.read(buf);
+                if (n <= 0) return false;
+                String head = new String(buf, 0, n, StandardCharsets.UTF_8).trim().toLowerCase(Locale.ROOT);
+                if (!isHls && (head.startsWith("<!doctype html") || head.startsWith("<html"))) {
+                    return false;
+                }
+            } finally {
+                conn.disconnect();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    static void verifyPlaybackBundleStreams(PlaybackBundle b) {
+        if (b == null) return;
+        verifyBundleIncrementally(b, new java.util.concurrent.ConcurrentHashMap<>());
+        pruneDeadStreamsIfHealthyExists(b);
+    }
+
+    private static void verifyBundleIncrementally(PlaybackBundle b, Map<String, Boolean> probeCache) {
+        if (b == null || (b.streams.isEmpty() && b.audioTracks.isEmpty())) return;
+        Set<String> urlsToProbe = new LinkedHashSet<>();
+        Map<String, String> urlHeaders = new LinkedHashMap<>();
+
+        // Probe highest-priority video streams (including HLS, progressive, top HD MP4/WEBM, 360p/480p, audio)
+        int checkedStreams = 0;
+        for (StreamOption so : b.streams) {
+            if (so == null || so.url.isEmpty() || so.verifiedHealthy || so.verifiedDead) continue;
+            if (!probeCache.containsKey(so.url) && urlsToProbe.size() < 12) {
+                urlsToProbe.add(so.url);
+                urlHeaders.put(so.url, so.headersJson);
+            }
+            if (!so.audioUrl.isEmpty() && !probeCache.containsKey(so.audioUrl) && urlsToProbe.size() < 12) {
+                urlsToProbe.add(so.audioUrl);
+                urlHeaders.put(so.audioUrl, headersJsonForStreamUrl(so.audioUrl, ""));
+            }
+            if (++checkedStreams >= 12) break;
+        }
+        for (AudioTrackOption ao : b.audioTracks) {
+            if (ao == null || ao.url.isEmpty() || ao.verifiedHealthy || ao.verifiedDead) continue;
+            if (!probeCache.containsKey(ao.url) && urlsToProbe.size() < 16) {
+                urlsToProbe.add(ao.url);
+                urlHeaders.put(ao.url, ao.headersJson);
+            }
+        }
+
+        if (!urlsToProbe.isEmpty()) {
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(4, urlsToProbe.size()));
+            List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+            for (String u : urlsToProbe) {
+                final String hdr = urlHeaders.getOrDefault(u, "{}");
+                jobs.add(pool.submit(() -> probeCache.put(u, probeStreamHealthy(u, hdr))));
+            }
+            long deadline = System.currentTimeMillis() + 3600L;
+            for (java.util.concurrent.Future<?> f : jobs) {
+                long rem = Math.max(50L, deadline - System.currentTimeMillis());
+                try { f.get(rem, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) { }
+            }
+            pool.shutdownNow();
+        }
+
+        for (StreamOption so : b.streams) {
+            if (so == null || so.url.isEmpty() || so.verifiedHealthy || so.verifiedDead) continue;
+            Boolean vOk = probeCache.get(so.url);
+            if (vOk == null) continue;
+            if (!vOk) {
+                so.verifiedDead = true;
+                continue;
+            }
+            if (so.audioUrl.isEmpty()) {
+                so.verifiedHealthy = true;
+            } else {
+                Boolean aOk = probeCache.get(so.audioUrl);
+                if (aOk == null) continue;
+                if (aOk) so.verifiedHealthy = true;
+                else so.verifiedDead = true;
+            }
+        }
+        for (AudioTrackOption ao : b.audioTracks) {
+            if (ao == null || ao.url.isEmpty() || ao.verifiedHealthy || ao.verifiedDead) continue;
+            Boolean ok = probeCache.get(ao.url);
+            if (ok == null) continue;
+            if (ok) ao.verifiedHealthy = true;
+            else ao.verifiedDead = true;
+        }
+    }
+
+    private static void pruneDeadStreamsIfHealthyExists(PlaybackBundle b) {
+        if (b == null || b.streams.isEmpty()) return;
+        boolean hasHealthy = false;
+        for (StreamOption so : b.streams) {
+            if (so != null && so.verifiedHealthy) { hasHealthy = true; break; }
+        }
+        if (hasHealthy) {
+            String deadHls = "";
+            for (int i = b.streams.size() - 1; i >= 0; i--) {
+                StreamOption so = b.streams.get(i);
+                if (so != null && so.verifiedDead) {
+                    if (so.isHls && so.url.equals(b.hlsUrl)) deadHls = so.url;
+                    b.streams.remove(i);
+                }
+            }
+            if (!deadHls.isEmpty()) b.hlsUrl = "";
+        }
+        boolean hasHealthyAud = false;
+        for (AudioTrackOption ao : b.audioTracks) {
+            if (ao != null && ao.verifiedHealthy) { hasHealthyAud = true; break; }
+        }
+        if (hasHealthyAud) {
+            for (int i = b.audioTracks.size() - 1; i >= 0; i--) {
+                AudioTrackOption ao = b.audioTracks.get(i);
+                if (ao != null && ao.verifiedDead) b.audioTracks.remove(i);
+            }
+        }
+        b.bestDlVideoUrl = "";
+        b.bestDlAudioUrl = "";
+        b.bestDlHeight = 0;
+        for (StreamOption so : b.streams) {
+            if (so.isAudioOnly && b.bestDlAudioUrl.isEmpty()) b.bestDlAudioUrl = so.url;
+            if (!so.isAudioOnly && !so.isHls && so.height >= b.bestDlHeight && so.height <= 1080) {
+                b.bestDlHeight = so.height;
+                b.bestDlVideoUrl = so.url;
+                if (!so.audioUrl.isEmpty()) b.bestDlAudioUrl = so.audioUrl;
+            }
+        }
+    }
+
+    /** Extracts exact `clen=<bytes>` query parameter present on GoogleVideo playback URLs cleanly. */
+    static long extractClenFromUrl(String url) {
+        if (url == null || url.isEmpty()) return 0L;
+        Matcher m = Pattern.compile("(?:^|[?&])clen=(\\d+)").matcher(url);
+        if (m.find()) {
+            try {
+                return Long.parseLong(m.group(1));
+            } catch (NumberFormatException ignored) { }
+        }
+        return 0L;
+    }
+
+    /** Computes stream bytes from explicit contentLength, URL clen, or bitrateBps * durationSec / 8. */
+    static long computeStreamBytes(long explicitContentLength, String url, long bitrateBps, long durationSec) {
+        if (explicitContentLength > 0L) return explicitContentLength;
+        long clen = extractClenFromUrl(url);
+        if (clen > 0L) return clen;
+        if (bitrateBps > 0L && durationSec > 0L) {
+            return Math.round((bitrateBps / 8.0) * durationSec);
+        }
+        return 0L;
+    }
+
+    static void applySizeFromMetadata(StreamOption so, long explicitBytes, long bitrateBps, long durationSec) {
+        if (so == null) return;
+        long bytes = computeStreamBytes(explicitBytes, so.url, bitrateBps, durationSec);
+        so.sizeBytes = Math.max(0L, bytes);
+        so.sizeEstimated = explicitBytes <= 0L && extractClenFromUrl(so.url) <= 0L && bytes > 0L;
+        refreshLabelWithSize(so);
+    }
+
+    static void refreshLabelWithSize(StreamOption so) {
+        if (so == null || so.label == null) return;
+        String base = so.label.replaceAll("\\s*·\\s*~?\\d+(?:\\.\\d+)?\\s*(?:B|KB|MB|GB)\\b", "").trim();
+        if (so.sizeBytes > 0L) {
+            String sz = Downloads.formatSize(so.sizeBytes);
+            if (!sz.isEmpty()) {
+                so.label = base + " · " + (so.sizeEstimated ? "~" : "") + sz;
+                return;
+            }
+        }
+        so.label = base;
+    }
+
+    /** Populates any remaining unknown direct stream sizes in parallel (bounded quickly) and sorts qualities cleanly. */
+    static void finalizeStreamLabelsAndSizes(PlaybackBundle b) {
+        if (b == null || b.streams.isEmpty()) return;
+        List<StreamOption> needProbe = new ArrayList<>();
+        for (StreamOption so : b.streams) {
+            if (so == null || so.url == null || so.url.isEmpty()) continue;
+            if (so.sizeBytes <= 0L && !so.isHls) {
+                long clenV = extractClenFromUrl(so.url);
+                long clenA = (!so.audioUrl.isEmpty()) ? extractClenFromUrl(so.audioUrl) : 0L;
+                if (clenV > 0L) {
+                    so.sizeBytes = clenV + Math.max(0L, clenA);
+                    so.sizeEstimated = !so.audioUrl.isEmpty() && clenA <= 0L;
+                } else if (needProbe.size() < 8) {
+                    needProbe.add(so);
+                }
+            }
+            refreshLabelWithSize(so);
+        }
+        if (!needProbe.isEmpty()) {
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(4, needProbe.size()));
+            List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+            for (StreamOption so : needProbe) {
+                jobs.add(pool.submit(() -> {
+                    long vLen = Downloads.probeContentLength(so.url, so.headersJson);
+                    long aLen = (!so.audioUrl.isEmpty()) ? Downloads.probeContentLength(so.audioUrl, so.headersJson) : 0L;
+                    if (vLen > 0L) {
+                        so.sizeBytes = vLen + Math.max(0L, aLen);
+                        so.sizeEstimated = !so.audioUrl.isEmpty() && aLen <= 0L;
+                        refreshLabelWithSize(so);
+                    }
+                }));
+            }
+            long deadline = System.currentTimeMillis() + 2600L;
+            for (java.util.concurrent.Future<?> f : jobs) {
+                long rem = Math.max(50L, deadline - System.currentTimeMillis());
+                try { f.get(rem, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) { }
+            }
+            pool.shutdownNow();
+        }
+        sortStreamsForDisplay(b.streams);
+    }
+
+    static void sortStreamsForDisplay(List<StreamOption> list) {
+        if (list == null || list.size() <= 1) return;
+        Collections.sort(list, (a, b) -> {
+            int ra = streamCategoryRank(a);
+            int rb = streamCategoryRank(b);
+            if (ra != rb) return Integer.compare(ra, rb);
+            if (ra == 0) {
+                int hCmp = Integer.compare(b.height, a.height);
+                if (hCmp != 0) return hCmp;
+                int fCmp = Integer.compare(b.fps, a.fps);
+                if (fCmp != 0) return fCmp;
+                boolean mp4A = "mp4".equalsIgnoreCase(a.ext);
+                boolean mp4B = "mp4".equalsIgnoreCase(b.ext);
+                if (mp4A != mp4B) return Boolean.compare(mp4B, mp4A);
+                boolean muxA = a.audioUrl.isEmpty();
+                boolean muxB = b.audioUrl.isEmpty();
+                if (muxA != muxB) return Boolean.compare(muxB, muxA);
+            }
+            if (ra == 1) {
+                boolean origA = a.audioTrackLabel != null && a.audioTrackLabel.toLowerCase(Locale.ROOT).contains("original");
+                boolean origB = b.audioTrackLabel != null && b.audioTrackLabel.toLowerCase(Locale.ROOT).contains("original");
+                if (origA != origB) return Boolean.compare(origB, origA);
+                return Long.compare(b.sizeBytes, a.sizeBytes);
+            }
+            return a.label.compareToIgnoreCase(b.label);
+        });
+    }
+
+    private static int streamCategoryRank(StreamOption so) {
+        if (so == null) return 9;
+        if (so.isHls) return 2;
+        if (so.isAudioOnly) return 1;
+        return 0;
+    }
+
+    static void finalizeBestSelection(PlaybackBundle b) {
+        if (b == null) return;
+        injectInoelNexusRecommendations(b.related, false);
+
+        AudioTrackOption prefAud = pickPreferredAudioTrack(b.audioTracks, "");
+        if (prefAud != null && b.bestPlayAudioLabel.isEmpty()) {
+            b.bestPlayAudioLabel = prefAud.label;
+        }
+
+        StreamOption healthyHls = null;
+        StreamOption unverifiedHls = null;
+        StreamOption muxed = null;
+        StreamOption vidOnly = null;
+        StreamOption audOnly = null;
+        boolean hasAnyHealthyVideo = false;
+        boolean hlsMarkedDead = false;
+        for (StreamOption so : b.streams) {
+            if (so == null) continue;
+            if (!so.isAudioOnly && so.verifiedHealthy) {
+                hasAnyHealthyVideo = true;
+            }
+            if (so.verifiedDead && (so.isHls || (!b.hlsUrl.isEmpty() && b.hlsUrl.equals(so.url)))) {
+                hlsMarkedDead = true;
+            }
+        }
+        for (StreamOption so : b.streams) {
+            if (so == null || so.url.isEmpty() || so.verifiedDead) continue;
+            if (hasAnyHealthyVideo && !so.verifiedHealthy) continue;
+            if (so.isHls) {
+                if (so.verifiedHealthy && healthyHls == null) healthyHls = so;
+                else if (unverifiedHls == null) unverifiedHls = so;
+            } else if (so.isAudioOnly) {
+                if (audOnly == null) audOnly = so;
+            } else if (so.audioUrl.isEmpty()) {
+                if (muxed == null || so.height > muxed.height) muxed = so;
+            } else {
+                if (vidOnly == null || so.height > vidOnly.height) vidOnly = so;
+            }
+        }
+        // Prefer crisp adaptive HD/FHD/4K video+audio or muxed >=720p when direct verified MP4/WEBM streams exist,
+        // or healthy HLS (which supports multi-track ABR switching natively).
+        if (healthyHls != null) {
+            b.bestPlayUrl = healthyHls.url;
+            b.bestPlayAudioUrl = "";
+            b.bestPlayMime = "application/x-mpegURL";
+            return;
+        }
+        if (!hasAnyHealthyVideo) {
+            if (unverifiedHls != null) {
+                b.bestPlayUrl = unverifiedHls.url;
+                b.bestPlayAudioUrl = "";
+                b.bestPlayMime = "application/x-mpegURL";
+                return;
+            }
+            if (!hlsMarkedDead && !b.hlsUrl.isEmpty()) {
+                b.bestPlayUrl = b.hlsUrl;
+                b.bestPlayAudioUrl = "";
+                b.bestPlayMime = "application/x-mpegURL";
+                return;
+            }
+        }
+        if (muxed != null && (muxed.height >= 720 || vidOnly == null || NetSpeedGuard.isUltraSlow())) {
+            b.bestPlayUrl = muxed.url;
+            b.bestPlayAudioUrl = "";
+            b.bestPlayMime = muxed.mime;
+        } else if (vidOnly != null) {
+            b.bestPlayUrl = vidOnly.url;
+            b.bestPlayAudioUrl = vidOnly.audioUrl;
+            if (b.bestPlayAudioLabel.isEmpty() && !vidOnly.audioTrackLabel.isEmpty()) {
+                b.bestPlayAudioLabel = vidOnly.audioTrackLabel;
+            }
+            b.bestPlayMime = vidOnly.mime;
+        } else if (muxed != null) {
+            b.bestPlayUrl = muxed.url;
+            b.bestPlayAudioUrl = "";
+            b.bestPlayMime = muxed.mime;
+        } else if (audOnly != null) {
+            b.bestPlayUrl = audOnly.url;
+            b.bestPlayAudioUrl = "";
+            b.bestPlayMime = audOnly.mime;
+        }
+    }
+
+    static void addStreamUniquePublic(List<StreamOption> list, StreamOption so) {
+        addStreamUnique(list, so);
+    }
+
+    static void addAudioTrackUniquePublic(List<AudioTrackOption> list, AudioTrackOption ao) {
+        addAudioTrackUnique(list, ao);
+    }
+
+    static AudioTrackOption pickPreferredAudioTrackPublic(List<AudioTrackOption> tracks, String wantExt) {
+        return pickPreferredAudioTrack(tracks, wantExt);
+    }
+
+    static String audioTrackDisplayName(String langCode, String rawName, boolean isOriginal, boolean isDubbed, boolean isDefault) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() && langCode != null && !langCode.trim().isEmpty()) {
+            try {
+                Locale loc = Locale.forLanguageTag(langCode.trim().replace('_', '-'));
+                String disp = loc.getDisplayName(Locale.getDefault());
+                if (disp != null && !disp.trim().isEmpty()) {
+                    name = Character.toUpperCase(disp.charAt(0)) + disp.substring(1);
+                }
+            } catch (Throwable ignored) { }
+            if (name.isEmpty()) name = langCode.trim().toUpperCase(Locale.US);
+        }
+        if (name.isEmpty()) name = "Audio Principal";
+        String low = name.toLowerCase(Locale.ROOT);
+        if (isOriginal && !low.contains("orig")) {
+            name += " (Original)";
+        } else if (isDubbed && !low.contains("dub") && !low.contains("dobl")) {
+            name += " (Auto-doblaje YouTube)";
+        } else if (isDefault && !isOriginal && !isDubbed && !low.contains("predet") && !low.contains("default")) {
+            name += " (Predeterminado)";
+        }
+        return name;
+    }
+
+    static void addAudioTrackUnique(List<AudioTrackOption> list, AudioTrackOption ao) {
+        if (list == null || ao == null || ao.url == null || ao.url.isEmpty()) return;
+        String keyLang = ao.langCode == null ? "" : ao.langCode.trim().toLowerCase(Locale.ROOT);
+        String keyId = ao.trackId == null ? "" : ao.trackId.trim().toLowerCase(Locale.ROOT);
+        String keyExt = ao.ext == null ? "" : ao.ext.trim().toLowerCase(Locale.ROOT);
+        for (int i = 0; i < list.size(); i++) {
+            AudioTrackOption ex = list.get(i);
+            String exLang = ex.langCode == null ? "" : ex.langCode.trim().toLowerCase(Locale.ROOT);
+            String exId = ex.trackId == null ? "" : ex.trackId.trim().toLowerCase(Locale.ROOT);
+            String exExt = ex.ext == null ? "" : ex.ext.trim().toLowerCase(Locale.ROOT);
+            boolean sameTrack = (!keyId.isEmpty() && keyId.equals(exId) && keyExt.equals(exExt))
+                || (keyLang.equals(exLang) && ao.isOriginal == ex.isOriginal && ao.isDubbed == ex.isDubbed && keyExt.equals(exExt)
+                    && (ao.label.equalsIgnoreCase(ex.label) || !keyLang.isEmpty()));
+            if (sameTrack) {
+                if ((ao.verifiedHealthy && !ex.verifiedHealthy) || (!ex.verifiedHealthy && ao.bitrateBps > ex.bitrateBps)) {
+                    list.set(i, ao);
+                }
+                return;
+            }
+        }
+        list.add(ao);
+    }
+
+    static AudioTrackOption pickPreferredAudioTrack(List<AudioTrackOption> tracks, String wantExt) {
+        return pickPreferredAudioTrack(tracks, wantExt, false);
+    }
+
+    static AudioTrackOption pickPreferredAudioTrackStrict(List<AudioTrackOption> tracks, String wantExt) {
+        return pickPreferredAudioTrack(tracks, wantExt, true);
+    }
+
+    private static AudioTrackOption pickPreferredAudioTrack(List<AudioTrackOption> tracks, String wantExt, boolean strictContainer) {
+        if (tracks == null || tracks.isEmpty()) return null;
+        String extWant = wantExt == null ? "" : wantExt.trim().toLowerCase(Locale.ROOT);
+        String prefLang = defaultLangCode();
+        AudioTrackOption best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (AudioTrackOption ao : tracks) {
+            if (ao == null || ao.url.isEmpty() || ao.verifiedDead) continue;
+            if (!extWant.isEmpty()) {
+                String ae = ao.ext == null ? "" : ao.ext.trim().toLowerCase(Locale.ROOT);
+                boolean compat = extWant.equals(ae)
+                    || ("m4a".equals(extWant) && ("mp4".equals(ae) || "aac".equals(ae)))
+                    || ("webm".equals(extWant) && "opus".equals(ae));
+                if (!compat) continue;
+            }
+            int score = 0;
+            if (ao.verifiedHealthy) score += 10_000;
+            if (!prefLang.isEmpty() && ao.langCode != null && ao.langCode.toLowerCase(Locale.ROOT).startsWith(prefLang.toLowerCase(Locale.ROOT))) {
+                score += 650;
+            }
+            if (ao.isOriginal) score += 500;
+            if (ao.isDefault) score += 300;
+            score += Math.min(150, ao.bitrateBps / 2000);
+            if (score > bestScore) {
+                bestScore = score;
+                best = ao;
+            }
+        }
+        if (best == null && !extWant.isEmpty() && !strictContainer) {
+            return pickPreferredAudioTrack(tracks, "", false);
+        }
+        return best;
+    }
+
+    static String ensureVttSubtitleUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return "";
+        if (!rawUrl.contains("timedtext")) return rawUrl;
+        String clean = rawUrl.replaceAll("([?&])fmt=[^&#]*", "$1fmt=vtt");
+        if (!clean.contains("fmt=")) {
+            clean += (clean.contains("?") ? "&" : "?") + "fmt=vtt";
+        }
+        return clean.replace("?&", "?").replace("&&", "&");
+    }
+
+    static String buildTranslatedSubtitleUrl(String baseUrl, String targetLang) {
+        if (baseUrl == null || baseUrl.isEmpty() || targetLang == null || targetLang.isEmpty()) return "";
+        String clean = ensureVttSubtitleUrl(baseUrl)
+            .replaceAll("([?&])tlang=[^&#]*", "$1");
+        clean = clean.replace("?&", "?").replace("&&", "&");
+        if (clean.endsWith("&") || clean.endsWith("?")) clean = clean.substring(0, clean.length() - 1);
+        return clean + (clean.contains("?") ? "&" : "?") + "tlang=" + Uri.encode(targetLang);
+    }
+
+    static void registerSubTrack(List<SubTrack> list, String rawUrl, String langCode, String rawLabel, boolean isAutoGenerated, boolean isAutoTranslated) {
+        if (list == null || rawUrl == null || rawUrl.isEmpty()) return;
+        String u = ensureVttSubtitleUrl(rawUrl);
+        String lc = langCode == null ? "" : langCode.trim();
+        String lbl = rawLabel == null ? "" : rawLabel.trim();
+        if (lbl.isEmpty() && !lc.isEmpty()) {
+            try {
+                Locale loc = Locale.forLanguageTag(lc.replace('_', '-'));
+                String disp = loc.getDisplayName(Locale.getDefault());
+                if (disp != null && !disp.trim().isEmpty()) {
+                    lbl = Character.toUpperCase(disp.charAt(0)) + disp.substring(1);
+                }
+            } catch (Throwable ignored) { }
+            if (lbl.isEmpty()) lbl = lc.toUpperCase(Locale.US);
+        }
+        if (lbl.isEmpty()) lbl = "Subtítulos";
+        String low = lbl.toLowerCase(Locale.ROOT);
+        if (isAutoGenerated && !low.contains("auto") && !low.contains("generad")) {
+            lbl += " (Auto-generado)";
+        }
+        if (isAutoTranslated && !low.contains("trad")) {
+            lbl += " (Auto-traducido)";
+        }
+        for (SubTrack ex : list) {
+            if (ex.url.equals(u)) return;
+            if (!lc.isEmpty() && lc.equalsIgnoreCase(ex.langCode)
+                && ex.isAutoGenerated == isAutoGenerated
+                && ex.isAutoTranslated == isAutoTranslated) {
+                return;
+            }
+        }
+        SubTrack st = new SubTrack();
+        st.url = u;
+        st.langCode = lc;
+        st.label = lbl;
+        st.isAutoGenerated = isAutoGenerated;
+        st.isAutoTranslated = isAutoTranslated;
+        list.add(st);
+    }
+
+    static void appendAutoTranslatedSubTracks(List<SubTrack> list, String baseTranslatableUrl, String sourceLang) {
+        if (list == null || baseTranslatableUrl == null || baseTranslatableUrl.isEmpty() || !baseTranslatableUrl.contains("timedtext")) {
+            return;
+        }
+        String srcBase = sourceLang == null ? "" : sourceLang.toLowerCase(Locale.ROOT).split("[-_]")[0];
+        List<String> targets = new ArrayList<>();
+        String devLang = defaultLangCode();
+        if (!devLang.isEmpty()) targets.add(devLang);
+        if (!targets.contains("es")) targets.add("es");
+        if (!targets.contains("en")) targets.add("en");
+        if (!targets.contains("pt")) targets.add("pt");
+        for (String target : targets) {
+            String tBase = target.toLowerCase(Locale.ROOT).split("[-_]")[0];
+            if (tBase.isEmpty() || tBase.equals(srcBase)) continue;
+            boolean alreadyNative = false;
+            for (SubTrack ex : list) {
+                if (!ex.isAutoTranslated && ex.langCode != null
+                    && ex.langCode.toLowerCase(Locale.ROOT).split("[-_]")[0].equals(tBase)) {
+                    alreadyNative = true;
+                    break;
+                }
+            }
+            if (alreadyNative) continue;
+            String tUrl = buildTranslatedSubtitleUrl(baseTranslatableUrl, target);
+            registerSubTrack(list, tUrl, target, "", false, true);
+        }
+    }
+
+    static void extractCaptionsFromPlayerJson(PlaybackBundle b, JSONObject root) {
+        if (b == null || root == null) return;
+        JSONObject caps = root.optJSONObject("captions");
+        JSONObject trackList = caps != null ? caps.optJSONObject("playerCaptionsTracklistRenderer") : null;
+        if (trackList == null) return;
+        JSONArray tracks = trackList.optJSONArray("captionTracks");
+        if (tracks == null) return;
+        String translatableBase = "";
+        String translatableSrcLang = "";
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject tr = tracks.optJSONObject(i);
+            if (tr == null) continue;
+            String bu = tr.optString("baseUrl", "");
+            if (bu.isEmpty()) continue;
+            String lang = tr.optString("languageCode", "");
+            String kind = tr.optString("kind", "");
+            boolean isAsr = "asr".equalsIgnoreCase(kind) || tr.optString("vssId", "").startsWith("a.");
+            String label = readRunsText(tr.opt("name"));
+            registerSubTrack(b.subtitles, bu, lang, label, isAsr, false);
+            if (translatableBase.isEmpty() && (!tr.has("isTranslatable") || tr.optBoolean("isTranslatable", true))) {
+                translatableBase = bu;
+                translatableSrcLang = lang;
+            }
+        }
+        if (!translatableBase.isEmpty()) {
+            appendAutoTranslatedSubTracks(b.subtitles, translatableBase, translatableSrcLang);
+        }
     }
 
     // ---- TeamNewPipe NewPipeExtractor Integration (Primary Playback, Downloads, Search, Trending & Channels) ----
@@ -974,6 +2366,8 @@ final class YouTubeEngine {
             if (b.title.isEmpty() && info.getName() != null) b.title = info.getName();
             if (b.channelName.isEmpty() && info.getUploaderName() != null) b.channelName = info.getUploaderName();
             if (b.channelId.isEmpty()) b.channelId = extractChannelIdFromUrl(info.getUploaderUrl());
+            if (b.durationSec <= 0L && info.getDuration() > 0L) b.durationSec = info.getDuration();
+            long durSec = b.durationSec;
             String bestThumb = pickNewPipeImage(info.getThumbnails());
             if (!bestThumb.isEmpty()) b.thumbnail = bestThumb;
             StreamType st = info.getStreamType();
@@ -988,15 +2382,12 @@ final class YouTubeEngine {
                 hlsOpt.mime = "application/x-mpegURL";
                 hlsOpt.isHls = true;
                 hlsOpt.ext = "mp4";
+                hlsOpt.headersJson = headersJsonForStreamUrl(hls, DESKTOP_UA);
                 addStreamUnique(b.streams, hlsOpt);
             }
 
-            // Collect Audio streams (prefer M4A for universal MP4/MergingMediaSource & Downloads muxing compatibility)
-            String bestM4aUrl = "";
-            int bestM4aBitrate = -1;
-            String bestAnyAudioUrl = "";
-            int bestAnyAudioBitrate = -1;
-
+            // Collect ALL Audio streams (preserving Original + all Auto-Dubbed / multi-language tracks + best M4A & WebM/Opus per pairing)
+            List<AudioTrackOption> localAuds = new ArrayList<>();
             List<AudioStream> audioStreams = info.getAudioStreams();
             if (audioStreams != null) {
                 for (AudioStream a : audioStreams) {
@@ -1004,6 +2395,13 @@ final class YouTubeEngine {
                     String au = a.getContent();
                     if (au == null || au.isEmpty()) continue;
                     int br = Math.max(0, a.getAverageBitrate());
+                    long aClen = 0L;
+                    try {
+                        if (a.getItagItem() != null && a.getItagItem().getContentLength() > 0) {
+                            aClen = a.getItagItem().getContentLength();
+                        }
+                    } catch (Throwable ignored) { }
+                    long audBytes = computeStreamBytes(aClen, au, br * 1000L, durSec);
                     String fmtName = a.getFormat() != null ? a.getFormat().getName() : "M4A";
                     String fmtUpper = fmtName.toUpperCase(Locale.US);
                     String ext = (a.getFormat() != null && a.getFormat().getSuffix() != null && !a.getFormat().getSuffix().isEmpty())
@@ -1011,27 +2409,60 @@ final class YouTubeEngine {
                     String mime = (a.getFormat() != null && a.getFormat().getMimeType() != null && !a.getFormat().getMimeType().isEmpty())
                         ? a.getFormat().getMimeType() : "audio/mp4";
 
-                    boolean isM4a = fmtUpper.contains("M4A") || mime.contains("mp4");
-                    if (isM4a && br >= bestM4aBitrate) {
-                        bestM4aBitrate = br;
-                        bestM4aUrl = au;
-                    }
-                    if (br >= bestAnyAudioBitrate) {
-                        bestAnyAudioBitrate = br;
-                        bestAnyAudioUrl = au;
-                    }
+                    String trackId = "";
+                    String rawTrackName = "";
+                    String langCode = "";
+                    boolean isOriginal = false;
+                    boolean isDubbed = false;
+                    try {
+                        if (a.getAudioTrackId() != null) trackId = a.getAudioTrackId();
+                        if (a.getAudioTrackName() != null) rawTrackName = a.getAudioTrackName();
+                        if (a.getAudioLocale() != null) langCode = a.getAudioLocale().toLanguageTag();
+                        AudioTrackType att = a.getAudioTrackType();
+                        if (att == AudioTrackType.ORIGINAL) isOriginal = true;
+                        else if (att == AudioTrackType.DUBBED) isDubbed = true;
+                    } catch (Throwable ignored) { }
 
+                    String trackLabel = audioTrackDisplayName(langCode, rawTrackName, isOriginal, isDubbed, isOriginal);
+
+                    AudioTrackOption trackOpt = new AudioTrackOption();
+                    trackOpt.trackId = trackId;
+                    trackOpt.langCode = langCode;
+                    trackOpt.label = trackLabel;
+                    trackOpt.url = au;
+                    trackOpt.mime = mime;
+                    trackOpt.ext = ext;
+                    trackOpt.bitrateBps = br * 1000;
+                    trackOpt.sizeBytes = audBytes;
+                    trackOpt.sizeEstimated = (aClen <= 0L && extractClenFromUrl(au) <= 0L && audBytes > 0L);
+                    trackOpt.isOriginal = isOriginal;
+                    trackOpt.isDubbed = isDubbed;
+                    trackOpt.isDefault = isOriginal || (!isDubbed && trackId.isEmpty());
+                    trackOpt.headersJson = headersJsonForStreamUrl(au, DESKTOP_UA);
+                    addAudioTrackUnique(localAuds, trackOpt);
+                    addAudioTrackUnique(b.audioTracks, trackOpt);
+
+                    boolean hasMultiLang = !langCode.isEmpty() || !rawTrackName.isEmpty() || isDubbed;
                     StreamOption ao = new StreamOption();
-                    ao.label = "Solo Audio " + fmtUpper + (br > 0 ? " · " + br + " kbps" : "") + " (NewPipe)";
+                    ao.label = "Solo Audio " + fmtUpper + (hasMultiLang ? " · " + trackLabel : "") + (br > 0 ? " · " + br + " kbps" : "") + " (NewPipe)";
                     ao.url = au;
                     ao.mime = mime;
                     ao.ext = ext;
                     ao.isAudioOnly = true;
+                    ao.audioLangCode = langCode;
+                    ao.audioTrackLabel = trackLabel;
+                    ao.headersJson = trackOpt.headersJson;
+                    ao.sizeBytes = audBytes;
+                    ao.sizeEstimated = trackOpt.sizeEstimated;
+                    refreshLabelWithSize(ao);
                     addStreamUnique(b.streams, ao);
                 }
             }
 
-            String pairAudioUrl = !bestM4aUrl.isEmpty() ? bestM4aUrl : bestAnyAudioUrl;
+            AudioTrackOption prefM4a = pickPreferredAudioTrackStrict(localAuds, "m4a");
+            AudioTrackOption prefWebm = pickPreferredAudioTrackStrict(localAuds, "webm");
+            AudioTrackOption prefAnyAud = prefM4a != null ? prefM4a : pickPreferredAudioTrack(localAuds, "");
+            String pairAudioUrl = prefAnyAud != null ? prefAnyAud.url : "";
             if (b.bestDlAudioUrl.isEmpty() && !pairAudioUrl.isEmpty()) {
                 b.bestDlAudioUrl = pairAudioUrl;
             }
@@ -1047,6 +2478,16 @@ final class YouTubeEngine {
                     String vu = vs.getContent();
                     if (vu == null || vu.isEmpty()) continue;
                     int h = Math.max(0, vs.getHeight());
+                    int fps = 0;
+                    try { fps = Math.max(0, vs.getFps()); } catch (Throwable ignored) { }
+                    long vClen = 0L;
+                    long vBr = 0L;
+                    try {
+                        if (vs.getItagItem() != null) {
+                            if (vs.getItagItem().getContentLength() > 0) vClen = vs.getItagItem().getContentLength();
+                            if (vs.getItagItem().getBitrate() > 0) vBr = vs.getItagItem().getBitrate();
+                        }
+                    } catch (Throwable ignored) { }
                     String resLabel = vs.getResolution() != null && !vs.getResolution().isEmpty()
                         ? vs.getResolution() : (h > 0 ? h + "p" : "SD");
                     String ext = (vs.getFormat() != null && vs.getFormat().getSuffix() != null && !vs.getFormat().getSuffix().isEmpty())
@@ -1058,20 +2499,31 @@ final class YouTubeEngine {
                     so.url = vu;
                     so.mime = mime;
                     so.height = h;
+                    so.fps = fps;
                     so.ext = ext;
+                    so.headersJson = headersJsonForStreamUrl(vu, DESKTOP_UA);
+                    applySizeFromMetadata(so, vClen, vBr, durSec);
                     addStreamUnique(b.streams, so);
                 }
             }
 
-            // Adaptive HD/FHD/4K video-only streams paired with audio for dual-stream playback & MP4 mux downloads
+            // ALL adaptive video-only streams (144p..2160p 4K across MP4 + WEBM), strict container & H.264-first
             List<VideoStream> vidOnlyList = info.getVideoOnlyStreams();
-            if (vidOnlyList != null && !pairAudioUrl.isEmpty()) {
+            if (vidOnlyList != null && (prefM4a != null || prefWebm != null)) {
                 List<VideoStream> sortedVid = new ArrayList<>(vidOnlyList);
                 Collections.sort(sortedVid, (v1, v2) -> {
-                    boolean m1 = v1.getFormat() != null && "MPEG-4".equalsIgnoreCase(v1.getFormat().getName());
-                    boolean m2 = v2.getFormat() != null && "MPEG-4".equalsIgnoreCase(v2.getFormat().getName());
                     int cmp = Integer.compare(v2.getHeight(), v1.getHeight());
                     if (cmp != 0) return cmp;
+                    int f1 = 0, f2 = 0;
+                    try { f1 = v1.getFps(); f2 = v2.getFps(); } catch (Throwable ignored) { }
+                    if (f1 != f2) return Integer.compare(f2, f1);
+                    String c1 = v1.getCodec() != null ? v1.getCodec().toLowerCase(Locale.ROOT) : "";
+                    String c2 = v2.getCodec() != null ? v2.getCodec().toLowerCase(Locale.ROOT) : "";
+                    boolean avc1 = c1.contains("avc1") || c1.contains("h264");
+                    boolean avc2 = c2.contains("avc1") || c2.contains("h264");
+                    if (avc1 != avc2) return Boolean.compare(avc2, avc1);
+                    boolean m1 = v1.getFormat() != null && "MPEG-4".equalsIgnoreCase(v1.getFormat().getName());
+                    boolean m2 = v2.getFormat() != null && "MPEG-4".equalsIgnoreCase(v2.getFormat().getName());
                     return Boolean.compare(m2, m1);
                 });
                 Set<String> seenResFmt = new LinkedHashSet<>();
@@ -1081,47 +2533,87 @@ final class YouTubeEngine {
                     String vu = vs.getContent();
                     if (vu == null || vu.isEmpty()) continue;
                     int h = Math.max(0, vs.getHeight());
-                    if (h < 480) continue;
+                    if (h < 144) continue;
+                    int fps = 0;
+                    try { fps = Math.max(0, vs.getFps()); } catch (Throwable ignored) { }
                     String ext = (vs.getFormat() != null && vs.getFormat().getSuffix() != null && !vs.getFormat().getSuffix().isEmpty())
                         ? vs.getFormat().getSuffix() : "mp4";
+                    boolean isWebm = "webm".equalsIgnoreCase(ext);
+                    AudioTrackOption matchedAud = isWebm ? prefWebm : prefM4a;
+                    if (matchedAud == null || matchedAud.url.isEmpty()) continue;
                     String resLabel = vs.getResolution() != null && !vs.getResolution().isEmpty()
-                        ? vs.getResolution() : (h + "p");
-                    String key = resLabel + "_" + ext;
+                        ? vs.getResolution() : (h + (fps >= 50 ? "p" + fps : "p"));
+                    if (fps >= 50 && !resLabel.endsWith(String.valueOf(fps))) resLabel = h + "p" + fps;
+                    String key = h + "_" + (fps >= 50 ? fps : 30) + "_" + ext.toLowerCase(Locale.US);
                     if (!seenResFmt.add(key)) continue;
 
+                    long vClen = 0L;
+                    long vBr = 0L;
+                    try {
+                        if (vs.getItagItem() != null) {
+                            if (vs.getItagItem().getContentLength() > 0) vClen = vs.getItagItem().getContentLength();
+                            if (vs.getItagItem().getBitrate() > 0) vBr = vs.getItagItem().getBitrate();
+                        }
+                    } catch (Throwable ignored) { }
+                    long vBytes = computeStreamBytes(vClen, vu, vBr, durSec);
+                    long matchedAudSize = matchedAud.sizeBytes;
+                    long matchedAudBr = Math.max(0, matchedAud.bitrateBps);
+                    long combinedBytes = (vBytes > 0L && matchedAudSize > 0L) ? (vBytes + matchedAudSize) : vBytes;
+                    boolean est = (vClen <= 0L && extractClenFromUrl(vu) <= 0L) || matchedAudSize <= 0L;
+                    if (combinedBytes <= 0L && (vBr + matchedAudBr) > 0L && durSec > 0L) {
+                        combinedBytes = Math.round(((vBr + matchedAudBr) / 8.0) * durSec);
+                        est = true;
+                    }
+
                     String mime = (vs.getFormat() != null && vs.getFormat().getMimeType() != null && !vs.getFormat().getMimeType().isEmpty())
-                        ? vs.getFormat().getMimeType() : "video/mp4";
+                        ? vs.getFormat().getMimeType() : (isWebm ? "video/webm" : "video/mp4");
 
                     StreamOption so = new StreamOption();
-                    so.label = resLabel + " HD (" + ext.toUpperCase(Locale.US) + "+Audio · NewPipe)";
+                    String tier = h >= 2160 ? " 4K" : (h >= 1440 ? " 2K" : (h >= 720 ? " HD" : ""));
+                    so.label = resLabel + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio · NewPipe)";
                     so.url = vu;
-                    so.audioUrl = pairAudioUrl;
+                    so.audioUrl = matchedAud.url;
+                    so.audioLangCode = matchedAud.langCode;
+                    so.audioTrackLabel = matchedAud.label;
                     so.mime = mime;
                     so.height = h;
+                    so.fps = fps;
                     so.ext = ext;
+                    so.headersJson = headersJsonForStreamUrl(vu, DESKTOP_UA);
+                    so.sizeBytes = Math.max(0L, combinedBytes);
+                    so.sizeEstimated = est && so.sizeBytes > 0L;
+                    refreshLabelWithSize(so);
                     addStreamUnique(b.streams, so);
 
                     if ("mp4".equalsIgnoreCase(ext) && h > b.bestDlHeight && h <= 1080) {
                         b.bestDlHeight = h;
                         b.bestDlVideoUrl = vu;
-                        b.bestDlAudioUrl = pairAudioUrl;
+                        b.bestDlAudioUrl = matchedAud.url;
                     }
                 }
             }
 
-            // Subtitles
+            // Subtitles (manual + auto-generated ASR + auto-translated VTT)
             List<SubtitlesStream> subs = info.getSubtitles();
-            if (subs != null && b.subtitles.isEmpty()) {
+            if (subs != null) {
+                String transBase = "";
+                String transSrcLang = "";
                 for (SubtitlesStream sub : subs) {
                     if (sub == null || !sub.isUrl()) continue;
                     String su = sub.getContent();
                     if (su == null || su.isEmpty()) continue;
-                    SubTrack st = new SubTrack();
-                    st.url = su;
-                    st.langCode = sub.getLanguageTag() != null ? sub.getLanguageTag() : "";
-                    st.label = sub.getDisplayLanguageName() != null && !sub.getDisplayLanguageName().isEmpty()
-                        ? sub.getDisplayLanguageName() : st.langCode;
-                    b.subtitles.add(st);
+                    String lc = sub.getLanguageTag() != null ? sub.getLanguageTag() : "";
+                    String dn = sub.getDisplayLanguageName() != null ? sub.getDisplayLanguageName() : "";
+                    boolean autoGen = false;
+                    try { autoGen = sub.isAutoGenerated(); } catch (Throwable ignored) { }
+                    registerSubTrack(b.subtitles, su, lc, dn, autoGen, false);
+                    if (transBase.isEmpty() && su.contains("timedtext")) {
+                        transBase = su;
+                        transSrcLang = lc;
+                    }
+                }
+                if (!transBase.isEmpty()) {
+                    appendAutoTranslatedSubTracks(b.subtitles, transBase, transSrcLang);
                 }
             }
 
@@ -1302,11 +2794,15 @@ final class YouTubeEngine {
                 .put("hl", defaultLangCode())
                 .put("gl", defaultRegionCode());
             if ("IOS".equals(clientName)) {
-                client.put("deviceMake", "Apple").put("deviceModel", "iPhone16,2").put("osName", "iOS").put("osVersion", "17.5.1.21F90");
+                client.put("deviceMake", "Apple").put("deviceModel", "iPhone16,2").put("osName", "iOS").put("osVersion", "18.3.2.22D82");
             } else if ("ANDROID_VR".equals(clientName)) {
-                client.put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("osName", "Android").put("osVersion", "12");
+                client.put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32);
             } else if ("ANDROID".equals(clientName)) {
                 client.put("androidSdkVersion", 34).put("osName", "Android").put("osVersion", "14");
+            } else if ("MWEB".equals(clientName)) {
+                client.put("platform", "MOBILE").put("osName", "iOS").put("osVersion", "16.7");
+            } else if ("TVHTML5".equals(clientName)) {
+                client.put("platform", "TV");
             }
             JSONObject ctx = new JSONObject().put("client", client);
             if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(clientName)) {
@@ -1333,10 +2829,13 @@ final class YouTubeEngine {
                 if (b.title.isEmpty()) b.title = vd.optString("title", "");
                 if (b.channelName.isEmpty()) b.channelName = vd.optString("author", "");
                 if (b.channelId.isEmpty()) b.channelId = vd.optString("channelId", "");
+                long ls = vd.optLong("lengthSeconds", 0L);
+                if (ls > 0L) b.durationSec = ls;
                 b.isLive = b.isLive || vd.optBoolean("isLiveContent", false);
                 String th = pickBestThumb(vd.optJSONObject("thumbnail"));
                 if (!th.isEmpty()) b.thumbnail = th;
             }
+            long durSec = b.durationSec;
 
             JSONObject sd = j.optJSONObject("streamingData");
             if (sd != null) {
@@ -1364,6 +2863,10 @@ final class YouTubeEngine {
                         int h = f.optInt("height", 360);
                         String mime = f.optString("mimeType", "video/mp4").split(";")[0].trim();
                         if (!mime.contains("mp4") && !mime.contains("webm")) continue;
+                        long cl = f.optLong("contentLength", 0L);
+                        long br = f.optLong("bitrate", 0L);
+                        long approxMs = f.optLong("approxDurationMs", 0L);
+                        long d = durSec > 0L ? durSec : (approxMs > 0L ? Math.max(1L, approxMs / 1000L) : 0L);
                         StreamOption so = new StreamOption();
                         so.label = h + "p MP4 (Directo)";
                         so.url = u;
@@ -1371,63 +2874,134 @@ final class YouTubeEngine {
                         so.height = h;
                         so.ext = mime.contains("webm") ? "webm" : "mp4";
                         so.headersJson = headersJsonForUa(ua);
+                        applySizeFromMetadata(so, cl, br, d);
                         addStreamUnique(b.streams, so);
                     }
                 }
 
-                // Adaptive formats -> pair highest H.264/MP4 video with M4A AAC audio for native Download muxing & ExoPlayer MergingMediaSource!
+                // Adaptive formats -> ALL audio languages / auto-dubbed tracks + ALL MP4 & WEBM video qualities (144p..2160p 4K)
                 JSONArray af = sd.optJSONArray("adaptiveFormats");
                 if (af != null) {
-                    String bestM4aAudio = "";
-                    int bestAudioBitrate = -1;
+                    List<AudioTrackOption> localAuds = new ArrayList<>();
                     for (int i = 0; i < af.length(); i++) {
                         JSONObject f = af.optJSONObject(i);
                         if (f == null) continue;
                         String u = f.optString("url", "");
                         if (u.isEmpty()) continue;
-                        String mime = f.optString("mimeType", "");
-                        if (mime.startsWith("audio/mp4")) {
-                            int br = f.optInt("bitrate", 0);
-                            if (br > bestAudioBitrate) {
-                                bestAudioBitrate = br;
-                                bestM4aAudio = u;
-                            }
+                        String mimeFull = f.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                        if (!mimeFull.startsWith("audio/")) continue;
+                        boolean isWebmAud = mimeFull.startsWith("audio/webm");
+                        String ext = isWebmAud ? "webm" : "m4a";
+                        String baseMime = mimeFull.split(";")[0].trim();
+                        int br = Math.max(0, f.optInt("bitrate", 0));
+                        long cl = f.optLong("contentLength", 0L);
+                        long approxMs = f.optLong("approxDurationMs", 0L);
+                        long d = durSec > 0L ? durSec : (approxMs > 0L ? Math.max(1L, approxMs / 1000L) : 0L);
+                        long audSz = computeStreamBytes(cl, u, br, d);
+
+                        JSONObject at = f.optJSONObject("audioTrack");
+                        String trackId = at != null ? at.optString("id", "") : "";
+                        String rawName = at != null ? at.optString("displayName", "") : "";
+                        boolean isDef = at != null && at.optBoolean("audioIsDefault", false);
+                        boolean isOrig = rawName.toLowerCase(Locale.ROOT).contains("orig") || trackId.toLowerCase(Locale.ROOT).contains("orig");
+                        boolean isDub = !isOrig && (rawName.toLowerCase(Locale.ROOT).contains("dub")
+                            || rawName.toLowerCase(Locale.ROOT).contains("dobl")
+                            || (!trackId.isEmpty() && !isDef && rawName.toLowerCase(Locale.ROOT).contains("auto")));
+                        String langCode = "";
+                        if (!trackId.isEmpty()) {
+                            langCode = trackId.split("\\.")[0];
                         }
-                    }
-                    if (!bestM4aAudio.isEmpty()) {
+                        String label = audioTrackDisplayName(langCode, rawName, isOrig, isDub, isDef);
+
+                        AudioTrackOption aoTrack = new AudioTrackOption();
+                        aoTrack.trackId = trackId;
+                        aoTrack.langCode = langCode;
+                        aoTrack.label = label;
+                        aoTrack.url = u;
+                        aoTrack.mime = baseMime.isEmpty() ? (isWebmAud ? "audio/webm" : "audio/mp4") : baseMime;
+                        aoTrack.ext = ext;
+                        aoTrack.bitrateBps = br;
+                        aoTrack.sizeBytes = audSz;
+                        aoTrack.sizeEstimated = (cl <= 0L && extractClenFromUrl(u) <= 0L && audSz > 0L);
+                        aoTrack.isOriginal = isOrig;
+                        aoTrack.isDubbed = isDub;
+                        aoTrack.isDefault = isDef || isOrig;
+                        aoTrack.headersJson = headersJsonForUa(ua);
+                        addAudioTrackUnique(localAuds, aoTrack);
+                        addAudioTrackUnique(b.audioTracks, aoTrack);
+
+                        boolean hasMulti = !langCode.isEmpty() || !rawName.isEmpty() || isDub;
                         StreamOption ao = new StreamOption();
-                        ao.label = "Solo Audio M4A (Alta Calidad)";
-                        ao.url = bestM4aAudio;
-                        ao.mime = "audio/mp4";
+                        ao.label = "Solo Audio " + (isWebmAud ? "WEBM/Opus" : "M4A")
+                            + (hasMulti ? " · " + label : "")
+                            + (br > 0 ? " · " + (br / 1000) + " kbps" : "");
+                        ao.url = u;
+                        ao.mime = aoTrack.mime;
                         ao.isAudioOnly = true;
-                        ao.ext = "m4a";
-                        ao.headersJson = headersJsonForUa(ua);
+                        ao.ext = ext;
+                        ao.audioLangCode = langCode;
+                        ao.audioTrackLabel = label;
+                        ao.headersJson = aoTrack.headersJson;
+                        ao.sizeBytes = audSz;
+                        ao.sizeEstimated = aoTrack.sizeEstimated;
+                        refreshLabelWithSize(ao);
                         addStreamUnique(b.streams, ao);
-                        if (b.bestDlAudioUrl.isEmpty()) b.bestDlAudioUrl = bestM4aAudio;
                     }
-                    if (!bestM4aAudio.isEmpty()) {
+
+                    AudioTrackOption prefM4a = pickPreferredAudioTrackStrict(localAuds, "m4a");
+                    AudioTrackOption prefWebm = pickPreferredAudioTrackStrict(localAuds, "webm");
+                    AudioTrackOption prefAnyAud = prefM4a != null ? prefM4a : pickPreferredAudioTrack(localAuds, "");
+                    if (b.bestDlAudioUrl.isEmpty() && prefAnyAud != null) b.bestDlAudioUrl = prefAnyAud.url;
+
+                    if (prefM4a != null || prefWebm != null) {
                         for (int i = 0; i < af.length(); i++) {
                             JSONObject f = af.optJSONObject(i);
                             if (f == null) continue;
                             String u = f.optString("url", "");
                             if (u.isEmpty()) continue;
-                            String mime = f.optString("mimeType", "");
-                            if (!mime.startsWith("video/mp4")) continue;
+                            String mime = f.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                            if (!mime.startsWith("video/")) continue;
+                            boolean isWebm = mime.startsWith("video/webm");
+                            AudioTrackOption matchedAud = isWebm ? prefWebm : prefM4a;
+                            if (matchedAud == null || matchedAud.url.isEmpty()) continue;
                             int h = f.optInt("height", 0);
-                            if (h < 480) continue;
+                            if (h < 144) continue;
+                            int fps = f.optInt("fps", 0);
+                            String ext = isWebm ? "webm" : "mp4";
+                            long cl = f.optLong("contentLength", 0L);
+                            long br = f.optLong("bitrate", 0L);
+                            long approxMs = f.optLong("approxDurationMs", 0L);
+                            long d = durSec > 0L ? durSec : (approxMs > 0L ? Math.max(1L, approxMs / 1000L) : 0L);
+                            long vidSz = computeStreamBytes(cl, u, br, d);
+                            long matchedAudSize = matchedAud.sizeBytes;
+                            long matchedAudBr = Math.max(0, matchedAud.bitrateBps);
+                            long combined = (vidSz > 0L && matchedAudSize > 0L) ? (vidSz + matchedAudSize) : vidSz;
+                            boolean est = (cl <= 0L && extractClenFromUrl(u) <= 0L) || matchedAudSize <= 0L;
+                            if (combined <= 0L && (br + matchedAudBr) > 0L && d > 0L) {
+                                combined = Math.round(((br + matchedAudBr) / 8.0) * d);
+                                est = true;
+                            }
                             StreamOption so = new StreamOption();
-                            so.label = h + "p HD (Video+Audio Mux)";
+                            String resTag = h + (fps >= 50 ? "p" + fps : "p");
+                            String tier = h >= 2160 ? " 4K" : (h >= 1440 ? " 2K" : (h >= 720 ? " HD" : ""));
+                            so.label = resTag + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio)";
                             so.url = u;
-                            so.audioUrl = bestM4aAudio;
-                            so.mime = "video/mp4";
+                            so.audioUrl = matchedAud.url;
+                            so.audioLangCode = matchedAud.langCode;
+                            so.audioTrackLabel = matchedAud.label;
+                            so.mime = isWebm ? "video/webm" : "video/mp4";
                             so.height = h;
-                            so.ext = "mp4";
+                            so.fps = fps;
+                            so.ext = ext;
                             so.headersJson = headersJsonForUa(ua);
+                            so.sizeBytes = Math.max(0L, combined);
+                            so.sizeEstimated = est && so.sizeBytes > 0L;
+                            refreshLabelWithSize(so);
                             addStreamUnique(b.streams, so);
-                            if (h > b.bestDlHeight && h <= 1080) {
+                            if (!isWebm && h > b.bestDlHeight && h <= 1080) {
                                 b.bestDlHeight = h;
                                 b.bestDlVideoUrl = u;
-                                b.bestDlAudioUrl = bestM4aAudio;
+                                b.bestDlAudioUrl = matchedAud.url;
                             }
                         }
                     }
@@ -1437,24 +3011,19 @@ final class YouTubeEngine {
                 }
             }
 
-            // Captions (VTT subtitles)
-            JSONObject caps = j.optJSONObject("captions");
-            JSONObject trackList = caps != null ? caps.optJSONObject("playerCaptionsTracklistRenderer") : null;
-            JSONArray tracks = trackList != null ? trackList.optJSONArray("captionTracks") : null;
-            if (tracks != null && b.subtitles.isEmpty()) {
-                for (int i = 0; i < tracks.length(); i++) {
-                    JSONObject tr = tracks.optJSONObject(i);
-                    if (tr == null) continue;
-                    String bu = tr.optString("baseUrl", "");
-                    if (bu.isEmpty()) continue;
-                    if (!bu.contains("fmt=")) bu += (bu.contains("?") ? "&" : "?") + "fmt=vtt";
-                    SubTrack st = new SubTrack();
-                    st.url = bu;
-                    st.langCode = tr.optString("languageCode", "");
-                    st.label = readRunsText(tr.opt("name"));
-                    if (st.label.isEmpty()) st.label = st.langCode;
-                    b.subtitles.add(st);
-                }
+            // Captions (VTT subtitles + auto-generated + auto-translated)
+            extractCaptionsFromPlayerJson(b, j);
+        } catch (Exception ignored) { }
+    }
+
+    private static void tryYouTubeWatchHtmlFallback(PlaybackBundle b) {
+        try {
+            String cookies = cookiesForYouTube();
+            String url = YT_ORIGIN + "/watch?v=" + Uri.encode(b.videoId) + "&bpctr=9999999999&has_verified=1";
+            String html = httpGet(url, NetSpeedGuard.connectTimeoutMs(6500), NetSpeedGuard.readTimeoutMs(11000), cookies);
+            String json = YouTubeWebResolver.extractInitialPlayerJsonFromHtml(html);
+            if (!json.isEmpty()) {
+                YouTubeWebResolver.populateFromPlayerJson(b, json, DESKTOP_UA);
             }
         } catch (Exception ignored) { }
     }
@@ -1462,7 +3031,7 @@ final class YouTubeEngine {
     private static void tryPipedStreams(PlaybackBundle b) {
         for (String base : PIPED_INSTANCES) {
             try {
-                String raw = httpGet(base + "/streams/" + Uri.encode(b.videoId), 5500, 8500, null);
+                String raw = httpGet(base + "/streams/" + Uri.encode(b.videoId), 3500, 6500, null);
                 if (raw == null || !raw.trim().startsWith("{")) continue;
                 JSONObject j = new JSONObject(raw);
                 if (j.has("error") && !j.optString("error").isEmpty()) continue;
@@ -1472,6 +3041,8 @@ final class YouTubeEngine {
                     String upUrl = j.optString("uploaderUrl", "");
                     if (upUrl.contains("/channel/")) b.channelId = upUrl.substring(upUrl.indexOf("/channel/") + 9);
                 }
+                if (b.durationSec <= 0L) b.durationSec = j.optLong("duration", 0L);
+                long durSec = b.durationSec;
                 if (b.thumbnail.isEmpty() && !j.optString("thumbnailUrl", "").isEmpty()) {
                     b.thumbnail = j.optString("thumbnailUrl");
                 }
@@ -1488,9 +3059,10 @@ final class YouTubeEngine {
                     addStreamUnique(b.streams, so);
                 }
                 String bestAudio = "";
+                long bestAudioSize = 0L;
+                int maxBr = -1;
                 JSONArray auds = j.optJSONArray("audioStreams");
                 if (auds != null) {
-                    int maxBr = -1;
                     for (int i = 0; i < auds.length(); i++) {
                         JSONObject a = auds.optJSONObject(i);
                         if (a == null) continue;
@@ -1500,6 +3072,7 @@ final class YouTubeEngine {
                         if (!au.isEmpty() && fmt.toUpperCase(Locale.US).contains("M4A") && br > maxBr) {
                             maxBr = br;
                             bestAudio = au;
+                            bestAudioSize = computeStreamBytes(a.optLong("contentLength", 0L), au, br, durSec);
                         }
                     }
                     if (!bestAudio.isEmpty()) {
@@ -1509,6 +3082,7 @@ final class YouTubeEngine {
                         ao.mime = "audio/mp4";
                         ao.isAudioOnly = true;
                         ao.ext = "m4a";
+                        applySizeFromMetadata(ao, bestAudioSize, Math.max(0, maxBr), durSec);
                         addStreamUnique(b.streams, ao);
                     }
                 }
@@ -1523,6 +3097,13 @@ final class YouTubeEngine {
                         String fmt = v.optString("format", "");
                         int h = v.optInt("height", parseHeight(v.optString("quality", "")));
                         if (videoOnly && (bestAudio.isEmpty() || !fmt.toUpperCase(Locale.US).contains("MPEG"))) continue;
+                        long cl = v.optLong("contentLength", 0L);
+                        long br = v.optLong("bitrate", 0L);
+                        long vidSz = computeStreamBytes(cl, vu, br, durSec);
+                        long totalSz = videoOnly
+                            ? ((vidSz > 0L && bestAudioSize > 0L) ? (vidSz + bestAudioSize) : vidSz)
+                            : vidSz;
+                        boolean est = cl <= 0L && extractClenFromUrl(vu) <= 0L;
                         StreamOption so = new StreamOption();
                         so.label = (h > 0 ? h + "p " : "") + (videoOnly ? "HD (Piped Mux)" : "MP4 (Piped)");
                         so.url = vu;
@@ -1530,6 +3111,9 @@ final class YouTubeEngine {
                         so.mime = "video/mp4";
                         so.height = h;
                         so.ext = "mp4";
+                        so.sizeBytes = Math.max(0L, totalSz);
+                        so.sizeEstimated = (est || (videoOnly && bestAudioSize <= 0L)) && so.sizeBytes > 0L;
+                        refreshLabelWithSize(so);
                         addStreamUnique(b.streams, so);
                         if (videoOnly && h > b.bestDlHeight && h <= 1080) {
                             b.bestDlHeight = h;
@@ -1539,17 +3123,25 @@ final class YouTubeEngine {
                     }
                 }
                 JSONArray subs = j.optJSONArray("subtitles");
-                if (subs != null && b.subtitles.isEmpty()) {
+                if (subs != null) {
+                    String transBase = "";
+                    String transSrcLang = "";
                     for (int i = 0; i < subs.length(); i++) {
                         JSONObject s = subs.optJSONObject(i);
                         if (s == null) continue;
                         String su = s.optString("url", "");
                         if (su.isEmpty()) continue;
-                        SubTrack st = new SubTrack();
-                        st.url = su;
-                        st.langCode = s.optString("code", "");
-                        st.label = s.optString("name", st.langCode);
-                        b.subtitles.add(st);
+                        String lc = s.optString("code", "");
+                        String nm = s.optString("name", lc);
+                        boolean autoGen = s.optBoolean("autoGenerated", false);
+                        registerSubTrack(b.subtitles, su, lc, nm, autoGen, false);
+                        if (transBase.isEmpty() && su.contains("timedtext")) {
+                            transBase = su;
+                            transSrcLang = lc;
+                        }
+                    }
+                    if (!transBase.isEmpty()) {
+                        appendAutoTranslatedSubTracks(b.subtitles, transBase, transSrcLang);
                     }
                 }
                 JSONArray rel = j.optJSONArray("relatedStreams");
@@ -1576,6 +3168,8 @@ final class YouTubeEngine {
                 if (b.title.isEmpty()) b.title = j.optString("title", "");
                 if (b.channelName.isEmpty()) b.channelName = j.optString("author", "");
                 if (b.channelId.isEmpty()) b.channelId = j.optString("authorId", "");
+                if (b.durationSec <= 0L) b.durationSec = j.optLong("lengthSeconds", 0L);
+                long durSec = b.durationSec;
                 b.isLive = b.isLive || j.optBoolean("liveNow", false);
                 String hls = j.optString("hlsUrl", "");
                 if (!hls.isEmpty() && b.hlsUrl.isEmpty()) {
@@ -1596,12 +3190,15 @@ final class YouTubeEngine {
                         String u = f.optString("url", "");
                         if (u.isEmpty()) continue;
                         int h = parseHeight(f.optString("qualityLabel", f.optString("resolution", "")));
+                        long cl = f.optLong("size", f.optLong("contentLength", 0L));
+                        long br = f.optLong("bitrate", 0L);
                         StreamOption so = new StreamOption();
                         so.label = (h > 0 ? h + "p " : "") + "MP4 (Invidious)";
                         so.url = u;
                         so.mime = "video/mp4";
                         so.height = h;
                         so.ext = "mp4";
+                        applySizeFromMetadata(so, cl, br, durSec);
                         addStreamUnique(b.streams, so);
                     }
                 }
@@ -1658,51 +3255,6 @@ final class YouTubeEngine {
         } catch (Exception ignored) { }
     }
 
-    private static void tryYtDlpFallback(PlaybackBundle b) {
-        if (App.app == null) return;
-        try {
-            YtDlpEngine.ResolvedMedia rm = YtDlpEngine.resolve(App.app, "https://www.youtube.com/watch?v=" + b.videoId, false);
-            if (rm == null) return;
-            if (b.title.isEmpty() && !rm.title.isEmpty()) b.title = rm.title;
-            if (b.channelName.isEmpty() && !rm.uploader.isEmpty()) b.channelName = rm.uploader;
-            if (!rm.thumbnail.isEmpty()) b.thumbnail = rm.thumbnail;
-            for (YtDlpEngine.FormatItem f : rm.formats) {
-                if (f.url.isEmpty()) continue;
-                StreamOption so = new StreamOption();
-                so.label = f.label + " · yt-dlp";
-                so.url = f.url;
-                so.height = f.height;
-                so.ext = f.ext.isEmpty() ? "mp4" : f.ext;
-                so.isHls = f.isHls;
-                so.isAudioOnly = !f.hasVideo && f.hasAudio;
-                so.mime = so.isHls ? "application/x-mpegURL" : (so.isAudioOnly ? "audio/mp4" : "video/mp4");
-                if (!so.isAudioOnly && !f.hasAudio && !rm.directAudioUrl.isEmpty()) {
-                    so.audioUrl = rm.directAudioUrl;
-                }
-                addStreamUnique(b.streams, so);
-                if (b.hlsUrl.isEmpty() && so.isHls) b.hlsUrl = f.url;
-                if (b.bestDlVideoUrl.isEmpty() && !so.isAudioOnly && !so.isHls) {
-                    b.bestDlVideoUrl = f.url;
-                    b.bestDlHeight = f.height;
-                }
-                if (b.bestDlAudioUrl.isEmpty() && so.isAudioOnly) {
-                    b.bestDlAudioUrl = f.url;
-                }
-            }
-            if (b.bestDlAudioUrl.isEmpty() && !rm.directAudioUrl.isEmpty()) {
-                b.bestDlAudioUrl = rm.directAudioUrl;
-            }
-            if (b.bestPlayUrl.isEmpty() && !rm.directPlayUrl.isEmpty()) {
-                b.bestPlayUrl = rm.directPlayUrl;
-                b.bestPlayAudioUrl = rm.directAudioUrl;
-                b.bestPlayMime = rm.directPlayUrl.contains(".m3u8") ? "application/x-mpegURL" : "video/mp4";
-            }
-            if (!b.bestPlayUrl.isEmpty() || !b.streams.isEmpty()) {
-                b.sourceUsed = rm.extractor;
-            }
-        } catch (Throwable ignored) { }
-    }
-
     // ---- Local History, Watch Later & Followed Channels ----
 
     static void recordLocalHistory(VideoItem v) {
@@ -1750,6 +3302,8 @@ final class YouTubeEngine {
                 v.viewsText = o.optString("viewsText", "");
                 v.publishedText = o.optString("publishedText", "");
                 v.isLive = o.optBoolean("isLive", false);
+                v.isShort = o.optBoolean("isShort", false);
+                v.isPromotedCreator = o.optBoolean("isPromotedCreator", false) || isInoelNexusChannel(v.channelId);
                 if (!v.videoId.isEmpty()) out.add(v);
             }
         } catch (Exception ignored) { }
@@ -1780,7 +3334,9 @@ final class YouTubeEngine {
                     .put("durationText", v.durationText)
                     .put("viewsText", v.viewsText)
                     .put("publishedText", v.publishedText)
-                    .put("isLive", v.isLive));
+                    .put("isLive", v.isLive)
+                    .put("isShort", v.isShort)
+                    .put("isPromotedCreator", v.isPromotedCreator));
             }
             App.prefs.edit().putString(prefKey, arr.toString()).apply();
         } catch (Exception ignored) { }
@@ -2040,6 +3596,8 @@ final class YouTubeEngine {
             if (info.bannerUrl.isEmpty()) info.bannerUrl = pickBestThumb(c4.optJSONObject("banner"));
             if (info.subscribersText.isEmpty()) info.subscribersText = readRunsText(c4.opt("subscriberCountText"));
             if (info.handle.isEmpty()) info.handle = readRunsText(c4.opt("channelHandleText"));
+            JSONObject subBtn = findFirstObject(c4.optJSONObject("subscribeButton"), "subscribeButtonRenderer");
+            if (subBtn != null && subBtn.optBoolean("subscribed", false)) info.subscribed = true;
         }
         JSONObject pageHdr = findFirstObject(root, "pageHeaderViewModel");
         if (pageHdr != null) {
@@ -2060,6 +3618,477 @@ final class YouTubeEngine {
         JSONObject ncd = findFirstObject(node, "nextContinuationData");
         if (ncd != null) return ncd.optString("continuation", "");
         return "";
+    }
+
+    private static void parseVideoPrimarySecondary(JSONObject next, VideoDetail d) {
+        JSONObject primary = findFirstObject(next, "videoPrimaryInfoRenderer");
+        if (primary != null) {
+            if (d.title.isEmpty()) d.title = readRunsText(primary.opt("title"));
+            d.viewsText = readRunsText(findFirstObject(primary, "videoViewCountRenderer") != null
+                ? findFirstObject(primary, "videoViewCountRenderer").opt("viewCount")
+                : primary.opt("viewCount"));
+            d.publishedText = readRunsText(primary.opt("dateText"));
+            if (d.publishedText.isEmpty()) d.publishedText = readRunsText(primary.opt("relativeDateText"));
+            JSONObject likeBtn = findFirstObject(primary, "segmentedLikeDislikeButtonViewModel");
+            if (likeBtn != null) {
+                JSONObject likeTxt = findFirstObject(likeBtn.optJSONObject("likeButtonViewModel"), "toggleButtonViewModel");
+                if (likeTxt != null) {
+                    JSONObject defBtn = findFirstObject(likeTxt, "buttonViewModel");
+                    if (defBtn != null) d.likesText = defBtn.optString("title", "");
+                }
+                JSONObject likeStatus = findFirstObject(likeBtn, "likeStatusEntity");
+                if (likeStatus != null) {
+                    String st = likeStatus.optString("likeStatus", "");
+                    if (!st.isEmpty()) d.likeStatus = st;
+                }
+            }
+            if (d.likesText.isEmpty()) {
+                JSONObject toggleLike = findFirstObject(primary, "toggleButtonRenderer");
+                if (toggleLike != null) {
+                    d.likesText = readRunsText(toggleLike.opt("defaultText"));
+                    if (toggleLike.optBoolean("isToggled", false)) d.likeStatus = "LIKE";
+                }
+            }
+        }
+        JSONObject lsEnt = findFirstObject(next, "likeStatusEntity");
+        if (lsEnt != null && !lsEnt.optString("likeStatus", "").isEmpty()) {
+            d.likeStatus = lsEnt.optString("likeStatus", "INDIFFERENT");
+        }
+        JSONObject secondary = findFirstObject(next, "videoSecondaryInfoRenderer");
+        if (secondary != null) {
+            d.description = readRunsText(secondary.opt("attributedDescription"));
+            if (d.description.isEmpty()) d.description = readRunsText(secondary.opt("description"));
+            JSONObject owner = findFirstObject(secondary.optJSONObject("owner"), "videoOwnerRenderer");
+            if (owner != null) {
+                d.channelName = readRunsText(owner.opt("title"));
+                d.channelAvatar = pickBestThumb(owner.optJSONObject("thumbnail"));
+                d.subscribersText = readRunsText(owner.opt("subscriberCountText"));
+                String cid = extractBrowseId(owner.optJSONObject("navigationEndpoint"));
+                if (cid.isEmpty()) cid = extractBrowseIdFromRuns(owner.optJSONObject("title"));
+                if (!cid.isEmpty()) d.channelId = cid;
+            }
+            JSONObject subBtn = findFirstObject(secondary, "subscribeButtonRenderer");
+            if (subBtn != null) {
+                d.channelSubscribed = subBtn.optBoolean("subscribed", false);
+                if (d.channelId.isEmpty()) d.channelId = subBtn.optString("channelId", "");
+            }
+        }
+        if (d.description.isEmpty()) {
+            JSONObject descPanel = findFirstObject(next, "expandableVideoDescriptionBodyRenderer");
+            if (descPanel != null) {
+                d.description = readRunsText(descPanel.opt("attributedDescriptionBodyText"));
+            }
+        }
+        JSONObject hdr = findFirstObject(next, "commentsEntryPointHeaderRenderer");
+        if (hdr != null && d.commentsCountText.isEmpty()) {
+            d.commentsCountText = readRunsText(hdr.opt("commentCount"));
+        }
+    }
+
+    private static String findCommentsContinuation(JSONObject next) {
+        JSONObject header = findFirstObject(next, "commentsHeaderRenderer");
+        if (header != null) {
+            String c = extractContinuation(header);
+            if (!c.isEmpty()) return c;
+        }
+        JSONObject sec = findFirstObject(next, "itemSectionRenderer");
+        if (sec != null) {
+            String id = sec.optString("sectionIdentifier", "");
+            if ("comment-item-section".equals(id)) {
+                String c = extractContinuation(sec);
+                if (!c.isEmpty()) return c;
+            }
+        }
+        try {
+            String raw = next.toString();
+            Matcher m = Pattern.compile("\"sectionIdentifier\"\\s*:\\s*\"comment-item-section\"[\\s\\S]{0,1200}?\"token\"\\s*:\\s*\"([^\"]{20,})\"").matcher(raw);
+            if (m.find()) return m.group(1);
+        } catch (Exception ignored) { }
+        JSONObject ep = findFirstObject(next, "commentsEntryPointHeaderRenderer");
+        if (ep != null) {
+            String c = extractContinuation(ep);
+            if (!c.isEmpty()) return c;
+        }
+        return "";
+    }
+
+    private static String findCreateCommentParams(Object node) {
+        if (node == null) return "";
+        JSONObject ep = findFirstObject(node, "createCommentEndpoint");
+        if (ep != null) {
+            String p = ep.optString("createCommentParams", "");
+            if (!p.isEmpty()) return p;
+        }
+        JSONObject dialogEp = findFirstObject(node, "createCommentDialogEndpoint");
+        if (dialogEp != null) {
+            JSONObject inner = findFirstObject(dialogEp, "createCommentEndpoint");
+            if (inner != null && !inner.optString("createCommentParams", "").isEmpty()) {
+                return inner.optString("createCommentParams", "");
+            }
+        }
+        try {
+            Matcher m = Pattern.compile("\"createCommentParams\"\\s*:\\s*\"([^\"]+)\"").matcher(String.valueOf(node));
+            if (m.find()) return m.group(1);
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    private static void parseCommentsResponse(JSONObject resp, VideoDetail d) {
+        if (resp == null || d == null) return;
+        JSONObject hdr = findFirstObject(resp, "commentsHeaderRenderer");
+        if (hdr != null && d.commentsCountText.isEmpty()) {
+            d.commentsCountText = readRunsText(hdr.opt("countText"));
+            if (d.commentsCountText.isEmpty()) d.commentsCountText = readRunsText(hdr.opt("titleText"));
+        }
+        String cp = findCreateCommentParams(resp);
+        if (!cp.isEmpty() && d.createCommentParams.isEmpty()) d.createCommentParams = cp;
+
+        List<CommentItem> parsed = new ArrayList<>();
+        extractCommentsFromTree(resp, parsed);
+        List<CommentItem> pinned = new ArrayList<>();
+        List<CommentItem> normal = new ArrayList<>();
+        for (CommentItem c : parsed) {
+            boolean dup = false;
+            for (CommentItem ex : d.comments) {
+                if (!c.commentId.isEmpty() && c.commentId.equals(ex.commentId)) { dup = true; break; }
+            }
+            if (dup) continue;
+            if (c.isPinned) pinned.add(c);
+            else normal.add(c);
+        }
+        // Pinned comments always placed at the top before normal comments
+        for (int i = pinned.size() - 1; i >= 0; i--) d.comments.add(0, pinned.get(i));
+        d.comments.addAll(normal);
+        d.commentsContinuation = extractContinuationAfterComments(resp);
+    }
+
+    private static String extractContinuationAfterComments(JSONObject resp) {
+        JSONObject contItem = findFirstObject(resp, "continuationItemRenderer");
+        if (contItem != null) {
+            String tok = extractContinuation(contItem);
+            if (!tok.isEmpty()) return tok;
+        }
+        return "";
+    }
+
+    private static void extractCommentsFromTree(Object node, List<CommentItem> out) {
+        if (node == null) return;
+        Map<String, JSONObject> entityComments = new LinkedHashMap<>();
+        Map<String, JSONObject> toolbarStates = new LinkedHashMap<>();
+        if (node instanceof JSONObject) {
+            collectCommentEntityMutations((JSONObject) node, entityComments, toolbarStates);
+        }
+        walkCommentsTree(node, out, entityComments, toolbarStates);
+        // If entity batch only returned comments without commentThreadRenderer wrappers
+        if (out.isEmpty() && !entityComments.isEmpty()) {
+            for (JSONObject payload : entityComments.values()) {
+                CommentItem c = commentFromEntityPayload(payload, toolbarStates, null);
+                if (c != null) addCommentUnique(out, c);
+            }
+        }
+        sortPinnedCommentsFirst(out);
+    }
+
+    private static void collectCommentEntityMutations(Object node, Map<String, JSONObject> comments, Map<String, JSONObject> toolbars) {
+        if (node == null) return;
+        if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) collectCommentEntityMutations(a.opt(i), comments, toolbars);
+            return;
+        }
+        if (!(node instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) node;
+        if (obj.has("payload") && obj.has("entityKey")) {
+            String key = obj.optString("entityKey", "");
+            JSONObject p = obj.optJSONObject("payload");
+            if (p != null) {
+                if (p.has("commentEntityPayload")) {
+                    JSONObject cep = p.optJSONObject("commentEntityPayload");
+                    if (cep != null && !key.isEmpty()) comments.put(key, cep);
+                    String cid = cep != null && cep.optJSONObject("properties") != null
+                        ? cep.optJSONObject("properties").optString("commentId", "") : "";
+                    if (!cid.isEmpty()) comments.put(cid, cep);
+                }
+                if (p.has("engagementToolbarStateEntityPayload") && !key.isEmpty()) {
+                    toolbars.put(key, p.optJSONObject("engagementToolbarStateEntityPayload"));
+                }
+            }
+        }
+        for (java.util.Iterator<String> it = obj.keys(); it.hasNext(); ) {
+            collectCommentEntityMutations(obj.opt(it.next()), comments, toolbars);
+        }
+    }
+
+    private static void walkCommentsTree(Object node, List<CommentItem> out,
+                                         Map<String, JSONObject> entityComments, Map<String, JSONObject> toolbars) {
+        if (node == null) return;
+        if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) walkCommentsTree(a.opt(i), out, entityComments, toolbars);
+            return;
+        }
+        if (!(node instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) node;
+        if (obj.has("commentThreadRenderer")) {
+            JSONObject thr = obj.optJSONObject("commentThreadRenderer");
+            if (thr != null) {
+                CommentItem c = parseCommentThread(thr, entityComments, toolbars);
+                if (c != null) addCommentUnique(out, c);
+            }
+            return;
+        }
+        if (obj.has("commentRenderer")) {
+            CommentItem c = parseLegacyCommentRenderer(obj.optJSONObject("commentRenderer"));
+            if (c != null) addCommentUnique(out, c);
+            return;
+        }
+        if (obj.has("commentViewModel")) {
+            CommentItem c = parseCommentViewModel(obj.optJSONObject("commentViewModel"), entityComments, toolbars);
+            if (c != null) addCommentUnique(out, c);
+            return;
+        }
+        for (java.util.Iterator<String> it = obj.keys(); it.hasNext(); ) {
+            walkCommentsTree(obj.opt(it.next()), out, entityComments, toolbars);
+        }
+    }
+
+    private static CommentItem parseCommentThread(JSONObject thr, Map<String, JSONObject> entityComments, Map<String, JSONObject> toolbars) {
+        JSONObject cWrap = thr.optJSONObject("comment");
+        CommentItem c = null;
+        if (cWrap != null && cWrap.has("commentRenderer")) {
+            c = parseLegacyCommentRenderer(cWrap.optJSONObject("commentRenderer"));
+        } else if (thr.has("commentViewModel")) {
+            JSONObject cvmWrap = thr.optJSONObject("commentViewModel");
+            JSONObject cvm = cvmWrap != null && cvmWrap.has("commentViewModel")
+                ? cvmWrap.optJSONObject("commentViewModel") : cvmWrap;
+            c = parseCommentViewModel(cvm, entityComments, toolbars);
+        }
+        if (c == null) return null;
+        JSONObject repliesWrap = findFirstObject(thr.optJSONObject("replies"), "commentRepliesRenderer");
+        if (repliesWrap != null) {
+            String rCont = extractContinuation(repliesWrap);
+            if (!rCont.isEmpty()) c.repliesContinuation = rCont;
+            if (c.replyCount == 0) {
+                String moreTxt = readRunsText(repliesWrap.opt("viewReplies") != null
+                    ? findFirstObject(repliesWrap.optJSONObject("viewReplies"), "text") : null);
+                Matcher m = Pattern.compile("(\\d+)").matcher(moreTxt);
+                if (m.find()) {
+                    try { c.replyCount = Integer.parseInt(m.group(1)); } catch (Exception ignored) { }
+                }
+            }
+        }
+        return c;
+    }
+
+    private static CommentItem parseLegacyCommentRenderer(JSONObject cr) {
+        if (cr == null) return null;
+        CommentItem c = new CommentItem();
+        c.commentId = cr.optString("commentId", "");
+        c.authorName = readRunsText(cr.opt("authorText"));
+        c.authorChannelId = extractBrowseId(cr.optJSONObject("authorEndpoint"));
+        c.authorAvatar = pickBestThumb(cr.optJSONObject("authorThumbnail"));
+        c.text = readRunsText(cr.opt("contentText"));
+        c.publishedText = readRunsText(cr.opt("publishedTimeText"));
+        c.likesText = readRunsText(cr.opt("voteCount"));
+        if (c.likesText.isEmpty()) c.likesText = String.valueOf(cr.optInt("likeCount", 0));
+        c.liked = "LIKE".equals(cr.optString("voteStatus", ""));
+        c.isCreator = cr.optBoolean("authorIsChannelOwner", false);
+        c.replyCount = cr.optInt("replyCount", 0);
+        c.isPinned = cr.has("pinnedCommentBadge") || readRunsText(cr.opt("pinnedCommentBadge")).length() > 0;
+        JSONObject actionBar = cr.optJSONObject("actionButtons");
+        if (actionBar != null) {
+            JSONObject chBtn = findFirstObject(actionBar, "creatorHeartRenderer");
+            if (chBtn != null) c.isHearted = chBtn.optBoolean("isHearted", false);
+            JSONObject rep = findFirstObject(actionBar, "createCommentReplyEndpoint");
+            if (rep != null) c.createReplyParams = rep.optString("createReplyParams", "");
+            if (c.createReplyParams.isEmpty()) {
+                JSONObject dlg = findFirstObject(actionBar, "createCommentReplyDialogEndpoint");
+                if (dlg != null) {
+                    JSONObject inner = findFirstObject(dlg, "createCommentReplyEndpoint");
+                    if (inner != null) c.createReplyParams = inner.optString("createReplyParams", "");
+                }
+            }
+        }
+        return c.text.isEmpty() ? null : c;
+    }
+
+    private static CommentItem parseCommentViewModel(JSONObject vm, Map<String, JSONObject> entityComments, Map<String, JSONObject> toolbars) {
+        if (vm == null) return null;
+        String key = vm.optString("commentKey", "");
+        String cid = vm.optString("commentId", "");
+        JSONObject payload = !key.isEmpty() ? entityComments.get(key) : null;
+        if (payload == null && !cid.isEmpty()) payload = entityComments.get(cid);
+        if (payload == null) return null;
+        return commentFromEntityPayload(payload, toolbars, vm);
+    }
+
+    private static CommentItem commentFromEntityPayload(JSONObject payload, Map<String, JSONObject> toolbars, JSONObject vm) {
+        if (payload == null) return null;
+        CommentItem c = new CommentItem();
+        JSONObject props = payload.optJSONObject("properties");
+        if (props != null) {
+            c.commentId = props.optString("commentId", "");
+            c.text = readRunsText(props.opt("content"));
+            c.publishedText = props.optString("publishedTime", "");
+            c.replyCount = props.optInt("replyLevel", 0);
+            try {
+                Matcher m = Pattern.compile("\"createReplyParams\"\\s*:\\s*\"([^\"]+)\"").matcher(props.toString());
+                if (m.find()) c.createReplyParams = m.group(1);
+            } catch (Exception ignored) { }
+        }
+        if (c.commentId.isEmpty() && vm != null) c.commentId = vm.optString("commentId", "");
+        JSONObject author = payload.optJSONObject("author");
+        if (author != null) {
+            c.authorName = author.optString("displayName", "");
+            c.authorChannelId = author.optString("channelId", "");
+            c.authorAvatar = author.optString("avatarThumbnailUrl", "");
+            c.isCreator = author.optBoolean("isCreator", false);
+        }
+        JSONObject toolbar = payload.optJSONObject("toolbar");
+        if (toolbar != null) {
+            c.likesText = toolbar.optString("likeCountNotliked", "");
+            if (c.likesText.isEmpty()) c.likesText = toolbar.optString("likeCountLiked", "");
+            String repStr = toolbar.optString("replyCount", "");
+            if (!repStr.isEmpty()) {
+                try { c.replyCount = Integer.parseInt(repStr.replaceAll("[^0-9]", "")); } catch (Exception ignored) { }
+            }
+            c.isHearted = !toolbar.optString("heartActiveTooltip", "").isEmpty()
+                && toolbar.optBoolean("heartActive", false);
+        }
+        String tbKey = vm != null ? vm.optString("toolbarStateKey", "") : "";
+        JSONObject tbState = !tbKey.isEmpty() ? toolbars.get(tbKey) : null;
+        if (tbState != null) {
+            if ("HEART_STATE_HEARTED".equals(tbState.optString("heartState", ""))) c.isHearted = true;
+            if ("TOOLBAR_LIKE_STATE_LIKED".equals(tbState.optString("likeState", ""))) c.liked = true;
+        }
+        if (vm != null && vm.has("pinnedText")) {
+            String pt = vm.optString("pinnedText", "");
+            if (!pt.isEmpty()) c.isPinned = true;
+        }
+        if (payload.has("pinnedText") && !payload.optString("pinnedText", "").isEmpty()) {
+            c.isPinned = true;
+        }
+        if (vm != null && c.createReplyParams.isEmpty()) {
+            JSONObject rep = findFirstObject(vm, "createCommentReplyEndpoint");
+            if (rep != null) c.createReplyParams = rep.optString("createReplyParams", "");
+        }
+        return c.text.isEmpty() ? null : c;
+    }
+
+    private static void addCommentUnique(List<CommentItem> out, CommentItem c) {
+        if (c == null || c.text.isEmpty()) return;
+        for (CommentItem ex : out) {
+            if (!c.commentId.isEmpty() && c.commentId.equals(ex.commentId)) return;
+        }
+        out.add(c);
+    }
+
+    private static void sortPinnedCommentsFirst(List<CommentItem> list) {
+        if (list == null || list.size() <= 1) return;
+        List<CommentItem> pinned = new ArrayList<>();
+        List<CommentItem> rest = new ArrayList<>();
+        for (CommentItem c : list) {
+            if (c.isPinned) pinned.add(c);
+            else rest.add(c);
+        }
+        list.clear();
+        list.addAll(pinned);
+        list.addAll(rest);
+    }
+
+    private static void extractPostsFromTree(Object node, List<CommunityPost> out, ChannelItem fallbackHdr) {
+        if (node == null) return;
+        if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) extractPostsFromTree(a.opt(i), out, fallbackHdr);
+            return;
+        }
+        if (!(node instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) node;
+        if (obj.has("backstagePostRenderer")) {
+            CommunityPost p = parseBackstagePostRenderer(obj.optJSONObject("backstagePostRenderer"), fallbackHdr);
+            if (p != null) addPostUnique(out, p);
+            return;
+        }
+        if (obj.has("postRenderer")) {
+            CommunityPost p = parseBackstagePostRenderer(obj.optJSONObject("postRenderer"), fallbackHdr);
+            if (p != null) addPostUnique(out, p);
+            return;
+        }
+        for (java.util.Iterator<String> it = obj.keys(); it.hasNext(); ) {
+            extractPostsFromTree(obj.opt(it.next()), out, fallbackHdr);
+        }
+    }
+
+    private static CommunityPost parseBackstagePostRenderer(JSONObject r, ChannelItem fallbackHdr) {
+        if (r == null) return null;
+        String pid = r.optString("postId", "");
+        if (pid.isEmpty()) return null;
+        CommunityPost p = new CommunityPost();
+        p.postId = pid;
+        p.channelName = readRunsText(r.opt("authorText"));
+        p.channelId = extractBrowseId(r.optJSONObject("authorEndpoint"));
+        p.channelAvatar = pickBestThumb(r.optJSONObject("authorThumbnail"));
+        if (fallbackHdr != null) {
+            if (p.channelName.isEmpty()) p.channelName = fallbackHdr.name;
+            if (p.channelId.isEmpty()) p.channelId = fallbackHdr.channelId;
+            if (p.channelAvatar.isEmpty()) p.channelAvatar = fallbackHdr.avatarUrl;
+            p.channelHandle = fallbackHdr.handle;
+        }
+        p.publishedText = readRunsText(r.opt("publishedTimeText"));
+        p.text = readRunsText(r.opt("contentText"));
+        p.likesText = readRunsText(r.opt("voteCount"));
+        p.isLiked = "LIKE".equals(r.optString("voteStatus", ""));
+
+        JSONObject att = r.optJSONObject("backstageAttachment");
+        if (att != null) {
+            JSONObject imgR = findFirstObject(att, "backstageImageRenderer");
+            if (imgR != null) p.imageUrl = pickBestThumb(imgR.optJSONObject("image"));
+            JSONObject pollR = findFirstObject(att, "pollRenderer");
+            if (pollR != null) {
+                JSONArray chs = pollR.optJSONArray("choices");
+                if (chs != null) {
+                    for (int i = 0; i < chs.length(); i++) {
+                        JSONObject ch = chs.optJSONObject(i);
+                        if (ch == null) continue;
+                        PollChoice pc = new PollChoice();
+                        pc.text = readRunsText(ch.opt("text"));
+                        pc.voteRatio = readRunsText(ch.opt("votePercentageIfSelected"));
+                        if (pc.voteRatio.isEmpty()) pc.voteRatio = readRunsText(ch.opt("votePercentageIfNotSelected"));
+                        pc.selected = ch.optBoolean("selected", false);
+                        JSONObject vEp = findFirstObject(ch, "pollVoteEndpoint");
+                        if (vEp != null) pc.voteParams = vEp.optString("params", "");
+                        if (pc.voteParams.isEmpty()) {
+                            JSONObject sEp = findFirstObject(ch.optJSONObject("selectServiceEndpoint"), "pollVoteEndpoint");
+                            if (sEp != null) pc.voteParams = sEp.optString("params", "");
+                        }
+                        if (!pc.text.isEmpty()) p.pollChoices.add(pc);
+                    }
+                }
+            }
+        }
+        JSONObject ab = r.optJSONObject("actionButtons");
+        if (ab != null) {
+            JSONObject commentBtn = findFirstObject(ab, "commentActionButtonsRenderer");
+            if (commentBtn != null) {
+                JSONObject btnR = findFirstObject(commentBtn, "buttonRenderer");
+                if (btnR != null) {
+                    p.commentsCountText = readRunsText(btnR.opt("text"));
+                    p.commentsContinuation = extractContinuation(btnR);
+                    p.createCommentParams = findCreateCommentParams(btnR);
+                }
+            }
+        }
+        if (p.text.isEmpty() && p.imageUrl.isEmpty() && p.pollChoices.isEmpty()) return null;
+        return p;
+    }
+
+    private static void addPostUnique(List<CommunityPost> out, CommunityPost p) {
+        if (p == null || p.postId.isEmpty()) return;
+        for (CommunityPost ex : out) {
+            if (p.postId.equals(ex.postId)) return;
+        }
+        out.add(p);
     }
 
     // ---- Piped & Invidious DTO Mappers ----
@@ -2188,15 +4217,25 @@ final class YouTubeEngine {
         c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
         c.setRequestProperty("Origin", YT_ORIGIN);
         c.setRequestProperty("Referer", YT_ORIGIN + "/");
+        c.setRequestProperty("Accept-Encoding", "gzip, deflate");
         if ("IOS".equals(clientTag)) {
             c.setRequestProperty("X-YouTube-Client-Name", "5");
-            c.setRequestProperty("X-YouTube-Client-Version", "19.29.1");
+            c.setRequestProperty("X-YouTube-Client-Version", "20.10.4");
         } else if ("ANDROID".equals(clientTag)) {
             c.setRequestProperty("X-YouTube-Client-Name", "3");
             c.setRequestProperty("X-YouTube-Client-Version", "19.29.37");
         } else if ("ANDROID_VR".equals(clientTag)) {
             c.setRequestProperty("X-YouTube-Client-Name", "28");
-            c.setRequestProperty("X-YouTube-Client-Version", "1.57.29");
+            c.setRequestProperty("X-YouTube-Client-Version", "1.62.27");
+        } else if ("MWEB".equals(clientTag)) {
+            c.setRequestProperty("X-YouTube-Client-Name", "2");
+            c.setRequestProperty("X-YouTube-Client-Version", "2.20250219.01.00");
+        } else if ("TVHTML5".equals(clientTag)) {
+            c.setRequestProperty("X-YouTube-Client-Name", "7");
+            c.setRequestProperty("X-YouTube-Client-Version", "7.20250219.16.00");
+        } else if ("WEB_CREATOR".equals(clientTag)) {
+            c.setRequestProperty("X-YouTube-Client-Name", "62");
+            c.setRequestProperty("X-YouTube-Client-Version", "1.20250219.03.00");
         }
         if (cookies != null && !cookies.isEmpty()) {
             c.setRequestProperty("Cookie", cookies);
@@ -2210,7 +4249,7 @@ final class YouTubeEngine {
             os.write(bytes);
         }
         int code = c.getResponseCode();
-        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        InputStream in = code >= 400 ? c.getErrorStream() : NetSpeedGuard.openDecodedStream(c);
         if (in == null) throw new IOException("HTTP " + code);
         return readAll(in);
     }
@@ -2229,11 +4268,13 @@ final class YouTubeEngine {
     private static String execGet(String url, int connectMs, int readMs, String cookies, Proxy proxy) throws IOException {
         HttpURLConnection c = Warp.connect(url, proxy, connectMs, readMs);
         c.setRequestProperty("User-Agent", WEB_UA);
+        c.setRequestProperty("Accept-Encoding", "gzip, deflate");
         c.setRequestProperty("Accept-Language", defaultLangCode() + ",en;q=0.8");
         if (cookies != null && !cookies.isEmpty()) c.setRequestProperty("Cookie", cookies);
+        else if (url.contains("youtube.com")) c.setRequestProperty("Cookie", "CONSENT=YES+cb; SOCS=CAI");
         int code = c.getResponseCode();
         if (code >= 400) throw new IOException("HTTP " + code);
-        try (InputStream in = c.getInputStream()) {
+        try (InputStream in = NetSpeedGuard.openDecodedStream(c)) {
             return readAll(in);
         }
     }
@@ -2348,15 +4389,38 @@ final class YouTubeEngine {
 
     private static void addStreamUnique(List<StreamOption> list, StreamOption so) {
         if (so == null || so.url.isEmpty()) return;
-        for (StreamOption ex : list) {
-            if (ex.label.equals(so.label) && ex.height == so.height && ex.isAudioOnly == so.isAudioOnly) return;
+        for (int i = 0; i < list.size(); i++) {
+            StreamOption ex = list.get(i);
+            boolean same = ex.isHls == so.isHls
+                && ex.isAudioOnly == so.isAudioOnly
+                && ex.height == so.height
+                && ex.fps == so.fps
+                && equalsIgnoreCaseSafe(ex.ext, so.ext)
+                && equalsIgnoreCaseSafe(ex.audioLangCode, so.audioLangCode)
+                && (!ex.isAudioOnly || equalsIgnoreCaseSafe(ex.audioTrackLabel, so.audioTrackLabel));
+            if (same) {
+                if ((so.verifiedHealthy && !ex.verifiedHealthy) || ex.url.equals(so.url)) {
+                    list.set(i, so);
+                }
+                return;
+            }
         }
         list.add(so);
     }
 
+    private static boolean equalsIgnoreCaseSafe(String a, String b) {
+        String sa = a == null ? "" : a;
+        String sb = b == null ? "" : b;
+        return sa.equalsIgnoreCase(sb);
+    }
+
     private static String headersJsonForUa(String ua) {
         try {
-            return new JSONObject().put("User-Agent", ua).toString();
+            JSONObject h = new JSONObject().put("User-Agent", ua);
+            if (!isNativeAppUa(ua)) {
+                h.put("Origin", YT_ORIGIN).put("Referer", YT_ORIGIN + "/");
+            }
+            return h.toString();
         } catch (Exception e) {
             return "{}";
         }

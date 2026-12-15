@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sources_title">सोर्स</string>
-    <string name="sources_hint">NEXUS OS V1.0 में अपनी कोई साइट या चैनल नहीं आते। एक इंडेक्स जोड़ें, फिर उसमें से अपने चाहे सोर्स।</string>
-    <string name="sources_index_name">NEXUS OS V1.0 इंडेक्स</string>
-    <string name="sources_index_help">वे सोर्स जिन्हें NEXUS OS V1.0 प्रोजेक्ट अपडेट रखता है</string>
+    <string name="sources_hint">Nexus OS में अपनी कोई साइट या चैनल नहीं आते। एक इंडेक्स जोड़ें, फिर उसमें से अपने चाहे सोर्स।</string>
+    <string name="sources_index_name">Nexus OS इंडेक्स</string>
+    <string name="sources_index_help">वे सोर्स जिन्हें Nexus OS प्रोजेक्ट अपडेट रखता है</string>
     <string name="sources_index_add">यह इंडेक्स जोड़ें</string>
     <string name="sources_index_added">इंडेक्स जुड़ गया</string>
     <string name="sources_added">जुड़ा है</string>
@@ -14,7 +14,7 @@
     <string name="sources_unreachable">लोड नहीं हुआ। फिर से कोशिश के लिए चुनें</string>
     <string name="sources_unreachable_toast">पहुंच नहीं हो पाई, बाद में कोशिश करें</string>
     <string name="sources_added_toast">%1$s जुड़ गया</string>
-    <string name="sources_newer">NEXUS OS V1.0 का नया वर्ज़न चाहिए</string>
+    <string name="sources_newer">Nexus OS का नया वर्ज़न चाहिए</string>
     <string name="sources_title_links">टाइटल लिंक</string>
     <string name="sources_type_sites">साइटें</string>
     <string name="sources_type_playlist">चैनल</string>
@@ -30,7 +30,7 @@
     <string name="sources_checking">सोर्स जांच रहे हैं…</string>
     <string name="sources_updated">सोर्स अपडेट हो गए</string>
     <string name="sources_current">सोर्स अप टू डेट हैं</string>
-    <string name="sources_notice_title">FMHYPlay अब NEXUS OS V1.0 है</string>
+    <string name="sources_notice_title">FMHYPlay अब Nexus OS है</string>
     <string name="sources_notice_msg">साइटें और चैनल अब उन सोर्स से आते हैं जिन्हें आप सेटिंग्स, सोर्स में चुनते हैं। आपके सोर्स आपके लिए जोड़ दिए गए हैं।</string>
     <string name="sources_notice_open">सोर्स खोलें</string>
 </resources>

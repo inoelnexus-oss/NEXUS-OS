@@ -149,7 +149,7 @@ final class AdultSection {
     /**
      * Entry gate for ANY 18+ action (Hentai anime, Adult section, Adult 18+ manga):
      * 1) Immediately blocks if Kid profile is active.
-     * 2) Prompts for Adult PIN if configured.
+     * 2) Prompts for Fingerprint / 3x3 Pattern / PIN if configured.
      * 3) Displays ⚠️ 18+ Age & Content Warning confirmation.
      */
     static void verifyAccess(Home a, Runnable onAllowed) {
@@ -159,11 +159,17 @@ final class AdultSection {
             return;
         }
         Runnable checkWarningAndRun = () -> showAgeWarningDialog(a, onAllowed);
-        if (hasPin()) {
-            promptVerifyPin(a, checkWarningAndRun);
-        } else {
-            checkWarningAndRun.run();
-        }
+        AdultParentalLock.verifyAdultProtection(
+            a,
+            AdultParentalLock.HUB_SCOPE_ID,
+            "Sección Adultos (+18)",
+            "Autenticación parental requerida para Zona +18.",
+            hasPin(),
+            AdultSection::verifyPin,
+            AdultParentalLock.getHubPatternHash(a),
+            AdultParentalLock.isHubFingerprintEnabled(a),
+            checkWarningAndRun
+        );
     }
 
     static void open(Home a) {
@@ -291,7 +297,7 @@ final class AdultSection {
 
         // 2) Manga +18 (MangaDex Erotica & Pornographic)
         root.addView(hubCard(a, "📖 Manga / Doujinshi +18",
-            "Buscar y leer títulos erótica/pornographic en MangaDex con Traductor en vivo",
+            "Buscar y leer títulos erótica/pornographic en MangaDex sin censura",
             0xFFF97316, v -> showAdultMangaDialog(a)));
 
         // 3) Canales IPTV para Adultos (+18)
@@ -325,11 +331,14 @@ final class AdultSection {
                 });
             }));
 
-        // 4) Optional PIN Security
+        // 4) Parental Security (PIN + VIP Pattern + VIP Fingerprint)
+        boolean anyLock = hasPin()
+            || (NexusVipEntitlements.canUseBiometricOrPatternLock(a)
+                && (!AdultParentalLock.getHubPatternHash(a).isEmpty() || AdultParentalLock.isHubFingerprintEnabled(a)));
         root.addView(hubCard(a,
-            hasPin() ? "🔒 Configurar o Quitar PIN (+18)" : "🛡️ Poner PIN opcional a esta sección",
-            hasPin() ? "Cambia el PIN o elimínalo cuando quieras" : "Protege con código numérico la categoría Hentai y Zona Adultos",
-            0xFF38BDF8, v -> showPinSetupDialog(a)));
+            anyLock ? "🔒 Protección Parental (+18) Activa" : "🛡️ Bloqueo Parental: PIN · Patrón · Huella",
+            "Configura PIN, Patrón táctil 3x3 (VIP) y Huella biométrica (VIP) para Zona Adultos y Hentai",
+            0xFF38BDF8, v -> AdultParentalLock.showHubSecuritySetupDialog(a)));
 
         ScrollView scroll = new ScrollView(a);
         scroll.addView(root);

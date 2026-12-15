@@ -68,15 +68,6 @@ public class MangaReaderActivity extends Activity {
     private final List<MangaManager.PageEntry> currentPages = new ArrayList<>();
     private final Map<String, Map<String, String>> pageHeadersMap = new HashMap<>();
     private final Map<String, Integer> pageUrlToIdx = new HashMap<>();
-    private final Set<Integer> inFlightPages = Collections.synchronizedSet(new HashSet<>());
-    private final Set<Integer> donePages = Collections.synchronizedSet(new HashSet<>());
-    private final Map<Integer, byte[]> pageBytesCache = Collections.synchronizedMap(
-        new java.util.LinkedHashMap<Integer, byte[]>(16, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<Integer, byte[]> eldest) {
-                return size() > 18;
-            }
-        }
-    );
 
     private FrameLayout rootLayout;
     private int renderCrashCount;
@@ -84,15 +75,13 @@ public class MangaReaderActivity extends Activity {
     private WebView webView;
     private LinearLayout topBar, bottomBar;
     private ProgressBar loadingSpin;
-    private TextView titleTv, subTv, dlBtn, modeBtn, trBtn, scriptBtn, packsBtn, pageCounter, prevChapBtn, nextChapBtn;
+    private TextView titleTv, subTv, dlBtn, modeBtn, pageCounter, prevChapBtn, nextChapBtn;
     private ImageView favBtn;
     private SeekBar pageSeek;
     private boolean hudVisible = true;
     private boolean pagedMode;
-    private boolean promptedMissingPacks;
     private int currentPageIdx;
     private volatile int loadGen;
-    private volatile int totalTranslatedBubbles;
 
     private final Runnable dlListener = this::refreshDlButton;
 
@@ -207,45 +196,7 @@ public class MangaReaderActivity extends Activity {
             modeBtn.setText(App.t(pagedMode ? R.string.manga_mode_paged : R.string.manga_mode_cascade));
             renderPagesHtml();
         });
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        mlp.rightMargin = dp(6);
-        actionRow.addView(modeBtn, mlp);
-
-        trBtn = actionChip("", MangaTranslator.isEnabled() ? Home.ACCENT : Home.CARD_HI, v -> {
-            boolean on = !MangaTranslator.isEnabled();
-            MangaTranslator.setEnabled(on);
-            refreshTranslateButtons();
-            if (webView != null) webView.evaluateJavascript("window.setTrEnabled && window.setTrEnabled(" + on + ");", null);
-            if (on) {
-                promptedMissingPacks = false;
-                Toast.makeText(this, App.t(R.string.manga_tr_toggle, TextTranslator.deviceTargetLang().toUpperCase(Locale.ROOT)) + ": ON (" + TextTranslator.engineModeLabel(TextTranslator.mangaEngineMode()) + ")", Toast.LENGTH_SHORT).show();
-                triggerTranslateForLoadedPages();
-            }
-        });
-        trBtn.setOnLongClickListener(v -> {
-            MangaTranslator.setEnabled(true);
-            MangaTranslator.clearChapterCache(chapterBaseKey());
-            inFlightPages.clear();
-            donePages.clear();
-            totalTranslatedBubbles = 0;
-            refreshTranslateButtons();
-            Toast.makeText(this, "↻ Retraduciendo capítulo…", Toast.LENGTH_SHORT).show();
-            triggerTranslateForLoadedPages();
-            return true;
-        });
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 0.9f);
-        tlp.rightMargin = dp(6);
-        actionRow.addView(trBtn, tlp);
-
-        scriptBtn = actionChip("", Home.CARD_HI, v -> pickSourceScript());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, -2, 0.65f);
-        slp.rightMargin = dp(6);
-        actionRow.addView(scriptBtn, slp);
-
-        packsBtn = actionChip("📦", Home.CARD_HI, v -> openPacksAndServerSetup());
-        packsBtn.setContentDescription("Paquetes de idiomas ML Kit y Servidor GPU");
-        actionRow.addView(packsBtn, new LinearLayout.LayoutParams(dp(44), -2));
-        refreshTranslateButtons();
+        actionRow.addView(modeBtn, new LinearLayout.LayoutParams(0, -2, 1f));
 
         topBar.addView(actionRow);
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -315,9 +266,6 @@ public class MangaReaderActivity extends Activity {
         target.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 String url = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
-                if (url.startsWith("https://nexus-tr.local/tr/")) {
-                    return serveTranslatedImageUrl(url);
-                }
                 if (!url.startsWith("http")) return super.shouldInterceptRequest(view, req);
                 Map<String, String> hdrs = pageHeadersMap.get(url);
                 if (hdrs == null) {
@@ -332,19 +280,6 @@ public class MangaReaderActivity extends Activity {
                     resp = fetchPageImageResponse(saverUrl, hdrs);
                 }
                 if (resp != null) {
-                    byte[] bytes = readAllBytes(resp.getData());
-                    if (bytes != null && bytes.length > 0) {
-                        Integer pIdx = resolvePageIdx(url);
-                        if (pIdx != null) {
-                            pageBytesCache.put(pIdx, bytes);
-                            if (MangaTranslator.isEnabled()) {
-                                triggerPageTranslation(loadGen, pIdx, bytes);
-                            }
-                        }
-                        return new WebResourceResponse(resp.getMimeType(), resp.getEncoding(),
-                            resp.getStatusCode(), resp.getReasonPhrase(), resp.getResponseHeaders(),
-                            new ByteArrayInputStream(bytes));
-                    }
                     return resp;
                 }
                 return super.shouldInterceptRequest(view, req);
@@ -470,11 +405,6 @@ public class MangaReaderActivity extends Activity {
         currentPages.clear();
         pageHeadersMap.clear();
         pageUrlToIdx.clear();
-        inFlightPages.clear();
-        donePages.clear();
-        pageBytesCache.clear();
-        totalTranslatedBubbles = 0;
-        refreshTranslateButtons();
         loadingSpin.setVisibility(View.VISIBLE);
         boolean isOffline = MangaManager.isChapterDownloaded(mangaId, chapterId);
         subTv.setText("Cap. " + chapterNum + (chapterTitle.isEmpty() ? "" : " · " + chapterTitle) + (isOffline ? "  ·  ✓ OFFLINE" : "  ·  ONLINE"));
@@ -547,29 +477,6 @@ public class MangaReaderActivity extends Activity {
         }
         urlsJson.append(']');
 
-        StringBuilder preTrJson = new StringBuilder("{");
-        StringBuilder preTrImgJson = new StringBuilder("{");
-        boolean firstPre = true;
-        boolean firstPreImg = true;
-        String chKey = chapterTrKey();
-        String srcScript = MangaTranslator.sourceScript();
-        for (int i = 0; i < currentPages.size(); i++) {
-            String cached = MangaTranslator.getCached(chKey, i, srcScript);
-            if (cached != null && !cached.equals("[]")) {
-                if (!firstPre) preTrJson.append(',');
-                firstPre = false;
-                preTrJson.append(i).append(':').append(cached);
-            }
-            File imgF = MangaTranslator.getTranslatedImageFile(chKey, i);
-            if (imgF.exists() && imgF.length() > 512) {
-                if (!firstPreImg) preTrImgJson.append(',');
-                firstPreImg = false;
-                preTrImgJson.append(i).append(":\"").append(escapeJs(buildTrVirtualUrl(chKey, i))).append('"');
-            }
-        }
-        preTrJson.append('}');
-        preTrImgJson.append('}');
-
         String html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes'>"
             + "<style>"
             + "html,body{margin:0;padding:0;background:#000;color:#fff;font-family:sans-serif;}"
@@ -582,8 +489,6 @@ public class MangaReaderActivity extends Activity {
             + ".paged img{max-width:100vw;max-height:100vh;width:auto;height:auto;display:block;margin:0 auto;}"
             + ".retry{display:none;padding:36px 16px;text-align:center;color:#94A3B8;font-size:13px;}"
             + ".retry button{margin-top:10px;background:#1E293B;color:#38BDF8;border:1px solid #38BDF8;border-radius:10px;padding:8px 16px;font-weight:700;}"
-            + ".tr-layer{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden;}"
-            + ".tr-b{position:absolute;background:rgba(255,255,255,0.95);color:#0B1120;border:1px solid rgba(15,23,42,0.32);border-radius:6px;padding:2px 4px;font-weight:700;text-align:center;line-height:1.08;box-sizing:border-box;display:flex;align-items:center;justify-content:center;word-break:break-word;overflow-wrap:anywhere;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.4);}"
             + "</style></head><body>"
             + "<div id='wrap'></div>"
             + "<script>"
@@ -591,50 +496,17 @@ public class MangaReaderActivity extends Activity {
             + "var paged=" + (pagedMode ? "true" : "false") + ";"
             + "var idx=" + currentPageIdx + ";"
             + "var wrap=document.getElementById('wrap');"
-            + "window.trData=" + preTrJson + ";"
-            + "window.trImgUrl=" + preTrImgJson + ";"
-            + "window.trOn=" + (MangaTranslator.isEnabled() ? "true" : "false") + ";"
-            + "function drawLayer(i){"
-            + "  var layer=document.getElementById('tl'+i);if(!layer)return;"
-            + "  layer.innerHTML='';"
-            + "  if(!window.trOn||window.trImgUrl[i])return;"
-            + "  var arr=window.trData[i];if(!arr||!arr.length)return;"
-            + "  var lw=Math.max(layer.clientWidth||window.innerWidth,220);"
-            + "  var lh=Math.max(layer.clientHeight||Math.round(lw*1.4),280);"
-            + "  arr.forEach(function(b){"
-            + "    if(!b||!b.t)return;"
-            + "    var d=document.createElement('div');d.className='tr-b';"
-            + "    d.style.left=b.x+'%';d.style.top=b.y+'%';d.style.width=b.w+'%';d.style.height=b.h+'%';"
-            + "    var bw=lw*(b.w||10)/100,bh=lh*(b.h||4)/100;"
-            + "    var fs=Math.max(8,Math.min(15,Math.floor(Math.sqrt((bw*bh)/Math.max(3,b.t.length))*1.05)));"
-            + "    d.style.fontSize=fs+'px';"
-            + "    d.textContent=b.t;"
-            + "    layer.appendChild(d);"
-            + "  });"
-            + "}"
-            + "window.applyTranslation=function(i,arr){window.trData[i]=arr||[];drawLayer(i);};"
-            + "window.applyTranslatedImage=function(i,trUrl){window.trImgUrl[i]=trUrl;var im=document.getElementById('im'+i);if(im&&window.trOn){im.dataset.origSrc=im.dataset.origSrc||pages[i];im.src=trUrl;}drawLayer(i);};"
-            + "window.setTrEnabled=function(on){"
-            + "  window.trOn=!!on;"
-            + "  pages.forEach(function(u,i){"
-            + "    var im=document.getElementById('im'+i);"
-            + "    if(im){var target=(window.trOn&&window.trImgUrl[i])?window.trImgUrl[i]:(im.dataset.origSrc||u);if(im.src!==target)im.src=target;}"
-            + "    drawLayer(i);"
-            + "  });"
-            + "};"
-            + "window.addEventListener('resize',function(){Object.keys(window.trData).forEach(function(k){drawLayer(parseInt(k,10));});});"
             + "function makeImg(u,i){"
             + "  var box=document.createElement('div');box.className='pg-box';box.id='p'+i;"
             + "  var imgWrap=document.createElement('div');imgWrap.className='pg-img-wrap';"
             + "  var im=document.createElement('img');im.id='im'+i;im.decoding='async';im.dataset.origSrc=u||'';"
-            + "  var tl=document.createElement('div');tl.className='tr-layer';tl.id='tl'+i;"
             + "  var rt=document.createElement('div');rt.className='retry';"
             + "  rt.innerHTML='<div>Página '+(i+1)+' no cargó</div><button>↻ Reintentar</button>';"
-            + "  rt.querySelector('button').onclick=function(ev){ev.stopPropagation();rt.style.display='none';im.style.display='block';var baseU=(window.trOn&&window.trImgUrl[i])?window.trImgUrl[i]:u;im.src=baseU+(baseU.indexOf('?')>=0?'&':'?')+'t='+Date.now();};"
-            + "  im.onload=function(){box.style.minHeight='auto';rt.style.display='none';requestAnimationFrame(function(){if(window.trData[i])drawLayer(i);});if(!(im.src||'').startsWith('https://nexus-tr.local/')){NexusManga.onPageLoaded(i);}};"
-            + "  im.onerror=function(){if((im.src||'').startsWith('https://nexus-tr.local/')){im.src=u||'';return;}if(!im.dataset.retried){im.dataset.retried='1';setTimeout(function(){im.src=u+(u.indexOf('?')>=0?'&':'?')+'r=1';},600);return;}im.style.display='none';rt.style.display='block';};"
-            + "  im.src=(window.trOn&&window.trImgUrl[i])?window.trImgUrl[i]:(u||'');"
-            + "  imgWrap.appendChild(im);imgWrap.appendChild(tl);box.appendChild(imgWrap);box.appendChild(rt);return box;"
+            + "  rt.querySelector('button').onclick=function(ev){ev.stopPropagation();rt.style.display='none';im.style.display='block';im.src=(u||'')+(u.indexOf('?')>=0?'&':'?')+'t='+Date.now();};"
+            + "  im.onload=function(){box.style.minHeight='auto';rt.style.display='none';};"
+            + "  im.onerror=function(){if(!im.dataset.retried){im.dataset.retried='1';setTimeout(function(){im.src=u+(u.indexOf('?')>=0?'&':'?')+'r=1';},600);return;}im.style.display='none';rt.style.display='block';};"
+            + "  im.src=u||'';"
+            + "  imgWrap.appendChild(im);box.appendChild(imgWrap);box.appendChild(rt);return box;"
             + "}"
             + "function render(){"
             + "  wrap.innerHTML='';"
@@ -814,173 +686,6 @@ public class MangaReaderActivity extends Activity {
                 pageCounter.setText((currentPageIdx + 1) + " / " + currentPages.size());
             });
         }
-
-        @JavascriptInterface public void onPageLoaded(int idx) {
-            if (!MangaTranslator.isEnabled() || idx < 0 || idx >= currentPages.size()) return;
-            final int gen = loadGen;
-            final MangaManager.PageEntry pe = currentPages.get(idx);
-            String chKey = chapterTrKey();
-            File trImg = MangaTranslator.getTranslatedImageFile(chKey, idx);
-            String cached = MangaTranslator.getCached(chKey, idx, MangaTranslator.sourceScript());
-            if (trImg.exists() && trImg.length() > 512 && cached != null) {
-                donePages.add(idx);
-                String vUrl = buildTrVirtualUrl(chKey, idx);
-                runOnUiThread(() -> {
-                    if (isFinishing() || gen != loadGen || webView == null) return;
-                    webView.evaluateJavascript("window.applyTranslatedImage && window.applyTranslatedImage(" + idx + ",\"" + escapeJs(vUrl) + "\");", null);
-                });
-                return;
-            }
-            if (donePages.contains(idx) || inFlightPages.contains(idx)) return;
-            App.io.execute(() -> {
-                if (gen != loadGen || donePages.contains(idx) || inFlightPages.contains(idx)) return;
-                byte[] bytes = pageBytesCache.get(idx);
-                if (bytes == null && pe.localFile) {
-                    bytes = readLocalFileBytes(pe.url);
-                } else if (bytes == null && !pe.localFile && pe.url.startsWith("http")) {
-                    WebResourceResponse resp = fetchPageImageResponse(pe.url, pe.headers);
-                    if (resp == null && pe.url.contains("/data/") && pe.url.contains("mangadex")) {
-                        resp = fetchPageImageResponse(pe.url.replace("/data/", "/data-saver/"), pe.headers);
-                    }
-                    if (resp != null) bytes = readAllBytes(resp.getData());
-                    if (bytes != null) pageBytesCache.put(idx, bytes);
-                }
-                if (bytes != null) triggerPageTranslation(gen, idx, bytes);
-            });
-        }
-    }
-
-    private String chapterBaseKey() {
-        return chapterId.isEmpty() ? mangaId : chapterId;
-    }
-
-    private String chapterTrKey() {
-        return chapterBaseKey() + "_" + MangaTranslator.sourceScript() + "_" + TextTranslator.deviceTargetLang();
-    }
-
-    private String buildTrVirtualUrl(String chKey, int idx) {
-        return "https://nexus-tr.local/tr/" + Uri.encode(chKey) + "/" + idx + "?v=" + System.currentTimeMillis();
-    }
-
-    private WebResourceResponse serveTranslatedImageUrl(String url) {
-        try {
-            Uri uri = Uri.parse(url);
-            List<String> segs = uri.getPathSegments();
-            if (segs != null && segs.size() >= 3 && "tr".equals(segs.get(0))) {
-                String chKey = segs.get(1);
-                int idx = Integer.parseInt(segs.get(2));
-                File f = MangaTranslator.getTranslatedImageFile(chKey, idx);
-                if (f.exists() && f.length() > 256) {
-                    Map<String, String> hdrs = new HashMap<>();
-                    hdrs.put("Access-Control-Allow-Origin", "*");
-                    hdrs.put("Cache-Control", "no-store");
-                    return new WebResourceResponse("image/jpeg", null, 200, "OK", hdrs, new FileInputStream(f));
-                }
-            }
-        } catch (Exception ignored) { }
-        return null;
-    }
-
-    private void refreshTranslateButtons() {
-        if (trBtn != null) {
-            boolean on = MangaTranslator.isEnabled();
-            String tgt = TextTranslator.deviceTargetLang().toUpperCase(Locale.ROOT);
-            String label = !on ? ("🌐 " + tgt + " OFF")
-                : !inFlightPages.isEmpty() ? ("🌐 " + tgt + " ⏳")
-                : totalTranslatedBubbles > 0 ? ("🌐 " + tgt + " · " + totalTranslatedBubbles)
-                : ("🌐 " + tgt + " ✓");
-            trBtn.setText(label);
-            trBtn.setBackground(Home.rounded(on ? Home.ACCENT : Home.CARD_HI, dp(10)));
-        }
-        if (scriptBtn != null) {
-            scriptBtn.setText("🔤 " + TextTranslator.scriptLabel(MangaTranslator.sourceScript()));
-        }
-        if (packsBtn != null) {
-            String mode = TextTranslator.mangaEngineMode();
-            packsBtn.setBackground(Home.rounded(TextTranslator.MODE_SERVER.equals(mode) ? Home.GREEN : Home.CARD_HI, dp(10)));
-            packsBtn.setTextColor(TextTranslator.MODE_SERVER.equals(mode) ? 0xFF042F2E : Color.WHITE);
-        }
-    }
-
-    private void openPacksAndServerSetup() {
-        MangaTranslator.showSetupDialog(this, () -> {
-            MangaTranslator.clearChapterCache(chapterBaseKey());
-            inFlightPages.clear();
-            donePages.clear();
-            totalTranslatedBubbles = 0;
-            refreshTranslateButtons();
-            if (MangaTranslator.isEnabled() && !currentPages.isEmpty()) {
-                triggerTranslateForLoadedPages();
-            }
-        });
-    }
-
-    private void promptDownloadMissingPacks(Set<String> missing) {
-        if (promptedMissingPacks || isFinishing() || missing == null || missing.isEmpty()) return;
-        promptedMissingPacks = true;
-        StringBuilder names = new StringBuilder();
-        for (String code : missing) {
-            if (names.length() > 0) names.append(", ");
-            names.append(TextTranslator.packDisplayName(code));
-        }
-        new AlertDialog.Builder(this)
-            .setTitle("Descargar paquetes offline (ML Kit)")
-            .setMessage("Para traducir este manga directamente en tu teléfono sin límites de peticiones, descarga los paquetes necesarios:\n\n• Faltan: " + names + "\n\nTambién puedes usar Modo Híbrido o tu Servidor GPU (manga-image-translator).")
-            .setPositiveButton("⬇ Descargar ahora", (d, w) -> {
-                Toast.makeText(this, "Descargando paquetes ML Kit al teléfono…", Toast.LENGTH_SHORT).show();
-                App.io.execute(() -> {
-                    boolean allOk = true;
-                    for (String code : missing) {
-                        final boolean[] okFlag = {false};
-                        final Object lock = new Object();
-                        TextTranslator.downloadMlKitPack(code, ok -> {
-                            synchronized (lock) { okFlag[0] = ok; lock.notifyAll(); }
-                        });
-                        synchronized (lock) {
-                            try { lock.wait(90000); } catch (InterruptedException ignored) { }
-                        }
-                        if (!okFlag[0]) allOk = false;
-                    }
-                    final boolean finalOk = allOk;
-                    runOnUiThread(() -> {
-                        if (isFinishing()) return;
-                        Toast.makeText(this, finalOk ? "✓ Paquetes descargados. Traduciendo capítulo…" : "Revisa los paquetes en 📦", Toast.LENGTH_SHORT).show();
-                        inFlightPages.clear();
-                        donePages.clear();
-                        triggerTranslateForLoadedPages();
-                    });
-                });
-            })
-            .setNeutralButton("📦 Packs / GPU", (d, w) -> openPacksAndServerSetup())
-            .setNegativeButton("Modo Híbrido", (d, w) -> {
-                TextTranslator.setMangaEngineMode(TextTranslator.MODE_HYBRID);
-                inFlightPages.clear();
-                donePages.clear();
-                refreshTranslateButtons();
-                triggerTranslateForLoadedPages();
-            })
-            .show();
-    }
-
-    private void pickSourceScript() {
-        final String[] codes = {"auto", "ja", "ko", "zh", "en"};
-        String[] labels = new String[codes.length];
-        String cur = MangaTranslator.sourceScript();
-        for (int i = 0; i < codes.length; i++) {
-            labels[i] = (codes[i].equals(cur) ? "▶ " : "") + TextTranslator.scriptLabel(codes[i]);
-        }
-        new AlertDialog.Builder(this)
-            .setTitle(App.t(R.string.manga_tr_script))
-            .setItems(labels, (d, i) -> {
-                MangaTranslator.setSourceScript(codes[i]);
-                inFlightPages.clear();
-                donePages.clear();
-                totalTranslatedBubbles = 0;
-                refreshTranslateButtons();
-                if (MangaTranslator.isEnabled() && !currentPages.isEmpty()) triggerTranslateForLoadedPages();
-            })
-            .setNegativeButton(App.t(R.string.home_close), null)
-            .show();
     }
 
     private Integer resolvePageIdx(String url) {
@@ -999,61 +704,6 @@ public class MangaReaderActivity extends Activity {
             if (noQuery.equals(baseNoQ) || alt.equals(baseNoQ) || url.startsWith(baseNoQ)) return i;
         }
         return null;
-    }
-
-    private void triggerTranslateForLoadedPages() {
-        if (!MangaTranslator.isEnabled() || currentPages.isEmpty()) return;
-        final int gen = loadGen;
-        App.io.execute(() -> {
-            for (int i = 0; i < currentPages.size(); i++) {
-                if (gen != loadGen || !MangaTranslator.isEnabled()) return;
-                if (donePages.contains(i) || inFlightPages.contains(i)) continue;
-                byte[] bytes = pageBytesCache.get(i);
-                MangaManager.PageEntry pe = currentPages.get(i);
-                if (bytes == null && pe.localFile) {
-                    bytes = readLocalFileBytes(pe.url);
-                } else if (bytes == null && !pe.localFile && pe.url.startsWith("http")) {
-                    WebResourceResponse resp = fetchPageImageResponse(pe.url, pe.headers);
-                    if (resp != null) bytes = readAllBytes(resp.getData());
-                    if (bytes != null) pageBytesCache.put(i, bytes);
-                }
-                if (bytes != null) triggerPageTranslation(gen, i, bytes);
-            }
-        });
-    }
-
-    private void triggerPageTranslation(int gen, int pageIdx, byte[] imageBytes) {
-        if (!MangaTranslator.isEnabled() || imageBytes == null || imageBytes.length == 0) return;
-        if (donePages.contains(pageIdx) || !inFlightPages.add(pageIdx)) return;
-        runOnUiThread(this::refreshTranslateButtons);
-        final String key = chapterTrKey();
-        MangaTranslator.translateAsync(key, pageIdx, imageBytes, MangaTranslator.sourceScript(), "", res -> runOnUiThread(() -> {
-            inFlightPages.remove(pageIdx);
-            if (isFinishing() || gen != loadGen || webView == null) return;
-            if (res == null) {
-                refreshTranslateButtons();
-                return;
-            }
-            if (!res.missingPacks.isEmpty() && res.bubbleCount == 0) {
-                promptDownloadMissingPacks(res.missingPacks);
-                refreshTranslateButtons();
-                return;
-            }
-            if (res.netFailed) {
-                refreshTranslateButtons();
-                return;
-            }
-            donePages.add(pageIdx);
-            if (!res.imagePath.isEmpty()) {
-                totalTranslatedBubbles += Math.max(1, res.bubbleCount);
-                String vUrl = buildTrVirtualUrl(key, pageIdx);
-                webView.evaluateJavascript("window.applyTranslatedImage && window.applyTranslatedImage(" + pageIdx + ",\"" + escapeJs(vUrl) + "\");", null);
-            } else if (res.bubbleCount > 0) {
-                totalTranslatedBubbles += res.bubbleCount;
-                webView.evaluateJavascript("window.applyTranslation && window.applyTranslation(" + pageIdx + "," + res.json + ");", null);
-            }
-            refreshTranslateButtons();
-        }));
     }
 
     private static byte[] readAllBytes(InputStream is) {

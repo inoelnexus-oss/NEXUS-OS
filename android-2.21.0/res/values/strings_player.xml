@@ -93,9 +93,9 @@
     <string name="cast_channel">Cast</string>
     <string name="cast_ready">Ready for casts from your phone</string>
     <string name="cast_sending_video">Sending a video to your TV</string>
-    <string name="cast_label_app">%1$s - NEXUS OS V1.0 (Recommended)</string>
+    <string name="cast_label_app">%1$s - Nexus OS (Recommended)</string>
     <string name="cast_label_chromecast">%1$s - Chromecast</string>
-    <string name="cast_blocked">The TV did not open it. On the TV: NEXUS OS V1.0, Settings, Cast to this TV, and allow it</string>
+    <string name="cast_blocked">The TV did not open it. On the TV: Nexus OS, Settings, Cast to this TV, and allow it</string>
     <string name="cast_tv_cant_open">The TV could not open this video</string>
     <string name="cast_volume_down">Volume −</string>
     <string name="cast_volume_up">Volume +</string>

@@ -110,6 +110,21 @@ public class WebActivity extends Activity {
         + "for(const e of document.querySelectorAll('[style*=background]')){const u=/url\\([\"']?([^\"')]+)/.exec(e.style.backgroundImage||'');if(u)consider(new URL(u[1],location.href).href,e.getBoundingClientRect())}"
         + "const og=m('og:image')||m('twitter:image');if(og&&/tmdb/.test(og)&&!/tmdb/.test(img))img=og;"
         + "return JSON.stringify({title:document.title||m('og:title'),image:img||og})})()";
+    static final String PW_HOOK = "(()=>{if(window.__nxPwHook)return;window.__nxPwHook=1;"
+        + "const pickUser=(root)=>{const q=root||document;"
+        + "const inputs=[...q.querySelectorAll('input')].filter(el=>{"
+        + "const t=(el.type||'text').toLowerCase();"
+        + "return !el.disabled&&!el.readOnly&&(t==='email'||t==='text'||t==='tel'||t==='username')&&el.offsetParent!==null;});"
+        + "return inputs.find(el=>/user|mail|login|nick|id|account|usuario|correo/i.test((el.name||'')+' '+(el.id||'')+' '+(el.autocomplete||'')+' '+(el.placeholder||'')))||inputs[0]||null;};"
+        + "const report=()=>{const p=[...document.querySelectorAll('input[type=password]')].find(el=>!el.disabled);"
+        + "if(!p)return;const f=p.form||p.closest('form')||document;const u=pickUser(f);"
+        + "const uv=u&&u.value?u.value.trim():'';const pv=p.value||'';"
+        + "if(pv.length>0)AnantPlay.onFormSubmitted(location.href,uv,pv);};"
+        + "document.addEventListener('submit',()=>setTimeout(report,10),true);"
+        + "document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit],a,[role=button]');"
+        + "if(b){const f=b.form||(b.closest&&b.closest('form'))||document;if(f.querySelector('input[type=password]'))report();}},true);"
+        + "const ping=()=>{if(document.querySelector('input[type=password]'))AnantPlay.onPasswordPage(location.href);};"
+        + "ping();new MutationObserver(()=>ping()).observe(document.documentElement,{childList:true,subtree:true});})();";
 
     WebView web;
     FrameLayout webContainer;
@@ -118,6 +133,8 @@ public class WebActivity extends Activity {
     volatile boolean activityDestroyed;
     ProgressBar progress;
     TextView status;
+    TextView pwBtn;
+    String lastPromptedSaveKey = "";
     String site, siteUrl;
     volatile String lastClicked, lastPoster;
     volatile long lastPosterAt;
@@ -155,6 +172,19 @@ public class WebActivity extends Activity {
     volatile String pendingQuery;
     volatile String pendingPick;   // searched for this title: press it among the results when they come (cleared once pressed)
     int searchTries;
+    volatile boolean awaitingCaptcha;
+    String savedPendingQuery, savedPendingPick;
+    int[] savedEpisodeAfterLoad;
+    boolean savedPlayAfterLoad, savedHoldForEpisode;
+    int captchaClearedTicks;
+    TextView captchaBanner;
+    final Runnable captchaPoll = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || activityDestroyed || web == null || !awaitingCaptcha) return;
+            probeChallengeDom(web, false);
+            if (awaitingCaptcha) App.main.postDelayed(this, 1100);
+        }
+    };
 
     static final class SafeEmptyWebViewClient extends WebViewClient {
         @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
@@ -327,6 +357,7 @@ public class WebActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        PasswordVault.restoreWebCookiesIfNeeded(this, false);
         active = this;
         site = getIntent().getStringExtra("site");
         siteUrl = getIntent().getStringExtra("siteUrl");
@@ -415,9 +446,47 @@ public class WebActivity extends Activity {
         openingHint.setPadding(Home.dp(this, 24), 0, Home.dp(this, 24), Home.dp(this, 10));
         wait.addView(openingHint);
 
+        TextView cancelAutoBtn = new TextView(this);
+        cancelAutoBtn.setText("✕ Cancelar búsqueda automática");
+        cancelAutoBtn.setTextColor(Color.WHITE);
+        cancelAutoBtn.setTextSize(App.tv ? 15 : 13.5f);
+        cancelAutoBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        cancelAutoBtn.setGravity(Gravity.CENTER);
+        cancelAutoBtn.setPadding(Home.dp(this, 18), Home.dp(this, 10), Home.dp(this, 18), Home.dp(this, 10));
+        cancelAutoBtn.setMinimumHeight(Home.dp(this, 48));
+        cancelAutoBtn.setBackground(Home.roundedCard(0xFFDC2626, 0xFFFCA5A5, Home.dp(this, 18)));
+        cancelAutoBtn.setTag("web_cancel_auto_search");
+        cancelAutoBtn.setOnClickListener(v -> cancelAutoSearch());
+        LinearLayout.LayoutParams cabLp = new LinearLayout.LayoutParams(-2, -2);
+        cabLp.topMargin = Home.dp(this, 6);
+        wait.addView(cancelAutoBtn, cabLp);
+
         wait.setVisibility(View.GONE);
         opening = wait;
         root.addView(wait, new FrameLayout.LayoutParams(-1, -1));
+
+        captchaBanner = new TextView(this);
+        captchaBanner.setTextColor(Color.WHITE);
+        captchaBanner.setTextSize(App.tv ? 14f : 12.5f);
+        captchaBanner.setGravity(Gravity.CENTER);
+        captchaBanner.setPadding(Home.dp(this, 16), Home.dp(this, 10), Home.dp(this, 16), Home.dp(this, 10));
+        android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
+        cbg.setColor(0xE8111A2E);
+        cbg.setCornerRadius(Home.dp(this, 16));
+        cbg.setStroke(Home.dp(this, 1), Home.GREEN);
+        captchaBanner.setBackground(cbg);
+        captchaBanner.setText("🛡 Verificación / Captcha detectado · Complétalo y NEXUS continuará automáticamente");
+        captchaBanner.setVisibility(View.GONE);
+        captchaBanner.setOnClickListener(v -> {
+            if (awaitingCaptcha && web != null) {
+                toast("Verificando si ya se completó…");
+                resumeWorkflowAfterCaptcha();
+            }
+        });
+        FrameLayout.LayoutParams cblp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        cblp.setMargins(Home.dp(this, 16), 0, Home.dp(this, 16), Home.dp(this, 18));
+        root.addView(captchaBanner, cblp);
+
         if (!App.tv) addHomeButton(root);   // top right, where the player has it too; a TV has Menu, Back to home
         // Anything the app drives from the start (the title's own page, a search for it, an episode) is behind the backdrop from the first frame
         if (playAfterLoad || pendingQuery != null || (show != null && show.series() && getIntent().getIntExtra("episode", 0) > 0))
@@ -485,7 +554,9 @@ public class WebActivity extends Activity {
         else if (android.os.Build.VERSION.SDK_INT >= 29) s.setForceDark(WebSettings.FORCE_DARK_ON);
         // Look like plain Chrome so sites don't block the embedded browser
         s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace(" Version/4.0", ""));
-        CookieManager.getInstance().setAcceptThirdPartyCookies(target, true);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(target, true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             target.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         }
@@ -515,7 +586,7 @@ public class WebActivity extends Activity {
                 }
                 if (scheme.matches("about|data|blob|javascript")) return false;
                 if (scheme.matches("https?")) {
-                    if (!r.isForMainFrame() || r.isRedirect() || sameSite(url, v.getUrl()) || sameSite(url, link)) return false;
+                    if (!r.isForMainFrame() || r.isRedirect() || sameSite(url, v.getUrl()) || sameSite(url, link) || isCaptchaSupportHost(url)) return false;
                     toast(App.t(R.string.web_blocked, r.getUrl().getHost()));
                 } else if (url.equals(link)) {
                     openExternal(url);
@@ -530,6 +601,7 @@ public class WebActivity extends Activity {
                 sniffer.request(reqUrl, r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 if (host == null || r.isForMainFrame() || !AdBlock.enabled()) return null;
+                if (isCaptchaSupportHost(reqUrl) || isCaptchaSupportHost(host)) return null;
                 String lowUrl = reqUrl.toLowerCase(java.util.Locale.ROOT);
                 if (host.contains("youtube.com") && (lowUrl.contains("/pagead/") || lowUrl.contains("/api/stats/ads")
                     || lowUrl.contains("/ptracking") || lowUrl.contains("get_midroll_"))) {
@@ -552,7 +624,15 @@ public class WebActivity extends Activity {
 
             @Override public void onPageFinished(WebView v, String url) {
                 if (pageError) return;
+                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    CookieManager.getInstance().flush();
+                    PasswordVault.snapshotWebCookies(WebActivity.this, url);
+                    v.evaluateJavascript(PW_HOOK, null);
+                }
+                refreshPasswordButton(url);
+                snapshotWorkflowIfActive();
                 cloudflareCheck(v);
+                probeChallengeDom(v, true);
                 v.evaluateJavascript(DL_HOOK, null);
                 if (url != null && url.contains("youtube.com") && AdBlock.enabled()) {
                     v.evaluateJavascript(
@@ -568,6 +648,10 @@ public class WebActivity extends Activity {
                 }
                 if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
                 if (pointer != null && pointer.on) v.evaluateJavascript("window.__fpClear&&__fpClear()", null);
+                if (awaitingCaptcha) {
+                    // Leave the captcha unobstructed for the user without consuming retries or failing
+                    return;
+                }
                 String q = pendingQuery;
                 if (q != null && searchTries++ < 4) { step("load", App.t(R.string.web_step_search), null); autosearch(v, q, false); }
                 else if (pendingPick != null && searchTries++ < 8) { step("load", App.t(R.string.web_step_search), null); autosearch(v, pendingPick, true); }   // a results page that loaded anew
@@ -575,26 +659,26 @@ public class WebActivity extends Activity {
                     pendingQuery = null;
                     pendingPick = null;
                     App.main.postDelayed(() -> {
-                        if (!sniffer.has() && !isFinishing() && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+                        if (!awaitingCaptcha && !sniffer.has() && !isFinishing() && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
                     }, 3500);
                 }
                 if (playAfterLoad) {
                     playAfterLoad = false;
                     step("load", App.t(R.string.web_step_play), sorry());
                     // twice: single-page players set themselves up a few seconds after the load; never once a stream is found
-                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> { if (!sniffer.has() && !isFinishing()) v.evaluateJavascript("postMessage({fp:'play'},'*')", null); }, at);
+                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> { if (!awaitingCaptcha && !sniffer.has() && !isFinishing()) v.evaluateJavascript("postMessage({fp:'play'},'*')", null); }, at);
                 }
                 if (episodeAfterLoad != null && pendingPick == null) {   // on the show's page, not the search
                     int[] ep = episodeAfterLoad;
                     episodeAfterLoad = null;
-                    App.main.postDelayed(() -> pressEpisode(ep[0], ep[1]), 2500);   // single-page sites draw their episode list after the load
+                    App.main.postDelayed(() -> { if (!awaitingCaptcha) pressEpisode(ep[0], ep[1]); }, 2500);   // single-page sites draw their episode list after the load
                 }
                 scheduleCapture();
                 if (url != null && url.startsWith("http") && !sniffer.has()) {
                     ExternalExtractors.ExtractorDef matched = ExternalExtractors.matchForUrl(url);
                     if (matched != null) {
                         if (matched.nsfw && Profiles.isKidActive()) {
-                            toast(App.t(R.string.adult_kid_blocked));
+                            toast("Contenido +18 bloqueado en Perfil Infantil.");
                             finish();
                             return;
                         }
@@ -609,7 +693,7 @@ public class WebActivity extends Activity {
                                 ExternalExtractors.ExtractionResult er = ExternalExtractors.extractMedia(pageUrlNow, html);
                                 if (er.blockedByKidMode) {
                                     runOnUiThread(() -> {
-                                        if (!isFinishing()) { toast(App.t(R.string.adult_kid_blocked)); finish(); }
+                                        if (!isFinishing()) { toast("Contenido +18 bloqueado en Perfil Infantil."); finish(); }
                                     });
                                     return;
                                 }
@@ -669,6 +753,10 @@ public class WebActivity extends Activity {
         if (activityDestroyed || isFinishing() || isDestroyed() || dead != web || webContainer == null) return;
         String reloadUrl = null;
         try { reloadUrl = dead.getUrl(); } catch (Throwable ignored) { }
+        try {
+            CookieManager.getInstance().flush();
+            if (reloadUrl != null) PasswordVault.snapshotWebCookies(this, reloadUrl);
+        } catch (Throwable ignored) { }
         if (reloadUrl == null || reloadUrl.isEmpty() || "about:blank".equals(reloadUrl)) reloadUrl = getIntent().getStringExtra("url");
         if (fullscreen != null) {
             try { chrome.onHideCustomView(); } catch (Throwable ignored) { }
@@ -930,12 +1018,22 @@ public class WebActivity extends Activity {
         WebViewDatabase db = WebViewDatabase.getInstance(this);
         String[] saved = db.getHttpAuthUsernamePassword(host, realm);
         if (saved != null && h.useHttpAuthUsernamePassword()) { h.proceed(saved[0], saved[1]); return; }
+        List<PasswordVault.Entry> vaultMatches = PasswordVault.findForUrl(this, "https://" + host);
+        if (!vaultMatches.isEmpty()) {
+            PasswordVault.Entry first = vaultMatches.get(0);
+            db.setHttpAuthUsernamePassword(host, realm, first.username, first.password);
+            h.proceed(first.username, first.password);
+            return;
+        }
         EditText user = field(this, App.t(R.string.web_username), InputType.TYPE_CLASS_TEXT);
         EditText pass = field(this, App.t(R.string.web_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass))
             .setPositiveButton(App.t(R.string.web_sign_in), (d, w) -> {
                 String u = user.getText().toString(), p = pass.getText().toString();
                 db.setHttpAuthUsernamePassword(host, realm, u, p);
+                if (!p.isEmpty() && !PasswordVault.isHostNeverSave(this, host)) {
+                    PasswordVault.upsertEntry(this, null, host, host, u, p, "HTTP Auth");
+                }
                 h.proceed(u, p);
             })
             .setNegativeButton(android.R.string.cancel, (d, w) -> h.cancel())
@@ -1083,6 +1181,17 @@ public class WebActivity extends Activity {
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
+
+        @JavascriptInterface public void onPasswordPage(String url) {
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+            runOnUiThread(() -> refreshPasswordButton(url));
+        }
+
+        @JavascriptInterface public void onFormSubmitted(String url, String username, String password) {
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+            if (password == null || password.isEmpty()) return;
+            runOnUiThread(() -> promptSavePassword(url, username == null ? "" : username, password));
+        }
     }
 
     OutputStream openDownload(String name, String mime) throws IOException {
@@ -1173,6 +1282,8 @@ public class WebActivity extends Activity {
         boolean clean = App.prefs.getBoolean("cleanvideo", true);
         items.add(App.t(clean ? R.string.web_smooth_on : R.string.web_smooth_off));
         acts.add(() -> { App.prefs.edit().putBoolean("cleanvideo", !clean).apply(); toast(App.t(clean ? R.string.web_smooth_off_toast : R.string.web_smooth_on_toast)); });
+        items.add("🔑 Contraseñas y Autocompletar");
+        acts.add(this::openSitePasswordMenu);
         items.add(App.t(R.string.web_back_home));
         acts.add(() -> Home.goHome(this));
         new AlertDialog.Builder(this).setTitle(site)
@@ -1184,7 +1295,172 @@ public class WebActivity extends Activity {
         return siteOf(String.valueOf(Uri.parse(siteUrl).getHost()));
     }
 
-    // Cloudflare's "Attention Required" is a hard block of WARP's shared address: retry this site direct, once, and remember it
+    static boolean isCaptchaSupportHost(String urlOrHost) {
+        if (urlOrHost == null || urlOrHost.isEmpty()) return false;
+        String low = urlOrHost.toLowerCase(java.util.Locale.ROOT);
+        return low.contains("challenges.cloudflare.com")
+            || low.contains("cloudflare.com/cdn-cgi")
+            || low.contains("turnstile")
+            || low.contains("hcaptcha.com")
+            || low.contains("recaptcha")
+            || low.contains("gstatic.com/recaptcha")
+            || low.contains("arkoselabs.com")
+            || low.contains("funcaptcha.com")
+            || low.contains("geetest.com")
+            || low.contains("bing.com/turing");
+    }
+
+    /** Detects Cloudflare Turnstile, reCAPTCHA, hCaptcha, DDoS-Guard, Bing/Google bot checks cleanly without false positives. */
+    static boolean isBotChallengePage(String title, String bodySnippet, String url) {
+        String t = title == null ? "" : title.toLowerCase(java.util.Locale.ROOT);
+        String b = bodySnippet == null ? "" : bodySnippet.toLowerCase(java.util.Locale.ROOT);
+        String u = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
+
+        if (u.contains("/cdn-cgi/l/chk_captcha") || u.contains("/sorry/index") || u.contains("bing.com/ck/a") && b.contains("captcha")
+            || u.contains("challenges.cloudflare.com")) return true;
+
+        if (t.startsWith("just a moment") || t.startsWith("attention required")
+            || t.contains("un momento") || t.contains("verify you are human")
+            || t.contains("are you a robot") || t.contains("security check")
+            || t.contains("human verification") || t.contains("ddos-guard")
+            || t.contains("one more step") || t.contains("checking your browser")
+            || t.contains("eres un robot") || t.contains("sorry! something went wrong")) {
+            return true;
+        }
+
+        boolean explicitChallengeText = b.contains("verify you are human")
+            || b.contains("verificando que eres humano")
+            || b.contains("checking your browser before accessing")
+            || b.contains("demuestra que no eres un robot")
+            || b.contains("please show you're not a robot")
+            || b.contains("solve this puzzle to prove you are human")
+            || b.contains("unusual traffic from your computer network")
+            || b.contains("completing the captcha below")
+            || b.contains("perform security verification")
+            || b.contains("cf-turnstile")
+            || b.contains("challenge-platform");
+        if (explicitChallengeText) return true;
+
+        // Short interstitial body containing recaptcha/hcaptcha/turnstile prompt
+        if (b.length() < 3200 && (b.contains("g-recaptcha") || b.contains("h-captcha") || b.contains("ddos-guard")
+            || (b.contains("captcha") && (b.contains("verify") || b.contains("verifica") || b.contains("robot") || b.contains("security"))))) {
+            return true;
+        }
+        return false;
+    }
+
+    private void snapshotWorkflowIfActive() {
+        if (pendingQuery != null) savedPendingQuery = pendingQuery;
+        if (pendingPick != null) savedPendingPick = pendingPick;
+        if (episodeAfterLoad != null) savedEpisodeAfterLoad = episodeAfterLoad;
+        if (playAfterLoad) savedPlayAfterLoad = true;
+        if (holdForEpisode) savedHoldForEpisode = true;
+    }
+
+    private void enterCaptchaMode(WebView v) {
+        snapshotWorkflowIfActive();
+        boolean firstEntry = !awaitingCaptcha;
+        awaitingCaptcha = true;
+        captchaClearedTicks = 0;
+        App.main.removeCallbacks(openingGiveUp);
+        if (opening != null) opening.setVisibility(View.GONE);
+        dismissed = false;
+        searchTries = 0;
+        if (captchaBanner != null) captchaBanner.setVisibility(View.VISIBLE);
+        if (firstEntry) {
+            toast("🛡 Completa el Captcha / verificación; tu búsqueda continuará sola");
+            App.main.removeCallbacks(captchaPoll);
+            App.main.postDelayed(captchaPoll, 1100);
+        }
+    }
+
+    private void probeChallengeDom(WebView v, boolean fromPageFinished) {
+        if (v == null || isFinishing() || activityDestroyed) return;
+        v.evaluateJavascript(
+            "(function(){try{"
+            + "var t=document.title||'';"
+            + "var u=location.href||'';"
+            + "var w=!!document.querySelector('iframe[src*=\"challenges.cloudflare.com\"],iframe[src*=\"recaptcha\"],iframe[src*=\"hcaptcha\"],iframe[src*=\"turnstile\"],iframe[src*=\"arkose\"],.cf-turnstile,.g-recaptcha,.h-captcha,#challenge-form,#cf-challenge-running,#b_captcha,#captcha-form');"
+            + "var txt=document.body?(document.body.innerText||'').slice(0,2500):'';"
+            + "return JSON.stringify({t:t,u:u,w:w,txt:txt});"
+            + "}catch(e){return '{}';}})()",
+            raw -> {
+                if (isFinishing() || activityDestroyed) return;
+                try {
+                    String json = raw;
+                    if (json != null && json.startsWith("\"")) {
+                        json = new org.json.JSONTokener(json).nextValue().toString();
+                    }
+                    if (json == null || !json.trim().startsWith("{")) return;
+                    JSONObject o = new JSONObject(json);
+                    String title = o.optString("t", "");
+                    String href = o.optString("u", "");
+                    String txt = o.optString("txt", "");
+                    boolean hasWidget = o.optBoolean("w", false);
+                    boolean isChallenge = hasWidget || isBotChallengePage(title, txt, href);
+                    if (isChallenge) {
+                        enterCaptchaMode(v);
+                    } else if (awaitingCaptcha) {
+                        captchaClearedTicks++;
+                        if (fromPageFinished || captchaClearedTicks >= 2 || sniffer.has()) {
+                            resumeWorkflowAfterCaptcha();
+                        }
+                    }
+                } catch (Throwable ignored) { }
+            }
+        );
+    }
+
+    void resumeWorkflowAfterCaptcha() {
+        if (!awaitingCaptcha || isFinishing() || activityDestroyed) return;
+        awaitingCaptcha = false;
+        captchaClearedTicks = 0;
+        App.main.removeCallbacks(captchaPoll);
+        if (captchaBanner != null) captchaBanner.setVisibility(View.GONE);
+        if (savedPendingQuery != null) pendingQuery = savedPendingQuery;
+        if (savedPendingPick != null) pendingPick = savedPendingPick;
+        if (savedEpisodeAfterLoad != null) episodeAfterLoad = savedEpisodeAfterLoad;
+        if (savedPlayAfterLoad) playAfterLoad = true;
+        if (savedHoldForEpisode) holdForEpisode = true;
+        savedPendingQuery = null;
+        savedPendingPick = null;
+        savedEpisodeAfterLoad = null;
+        savedPlayAfterLoad = false;
+        savedHoldForEpisode = false;
+        dismissed = false;
+        searchTries = 0;
+        toast("✓ Verificación completada · Reanudando búsqueda y capítulo…");
+        if (sniffer.has()) {
+            onStream();
+            return;
+        }
+        if (web == null) return;
+        if (pendingQuery != null) {
+            step("load", App.t(R.string.web_step_search), sorry());
+            autosearch(web, pendingQuery, false);
+        } else if (pendingPick != null) {
+            step("load", App.t(R.string.web_step_search), sorry());
+            autosearch(web, pendingPick, true);
+        } else if (episodeAfterLoad != null) {
+            int[] ep = episodeAfterLoad;
+            episodeAfterLoad = null;
+            step("load", App.t(R.string.web_opening_episode, ep[0], ep[1]), sorry());
+            App.main.postDelayed(() -> { if (!awaitingCaptcha) pressEpisode(ep[0], ep[1]); }, 1200);
+        } else if (playAfterLoad) {
+            playAfterLoad = false;
+            step("load", App.t(R.string.web_step_play), sorry());
+            App.main.postDelayed(() -> {
+                if (!awaitingCaptcha && !sniffer.has() && !isFinishing() && web != null) {
+                    web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+                }
+            }, 1400);
+        } else if (show != null && show.series() && getIntent().getIntExtra("episode", 0) > 0) {
+            openEpisode(Math.max(1, getIntent().getIntExtra("season", 0)), getIntent().getIntExtra("episode", 0), getIntent().getStringExtra("url"));
+        }
+    }
+
+    // Cloudflare's "Attention Required" is a hard block of WARP's shared address: retry this site direct, once, and remember it;
+    // any interactive Turnstile / Captcha yields the screen to the user cleanly and auto-resumes afterwards.
     void cloudflareCheck(WebView v) {
         String title = String.valueOf(v.getTitle());
         String key = siteKey();
@@ -1192,8 +1468,8 @@ public class WebActivity extends Activity {
             Warp.setBypassed(key, true);
             toast(App.t(R.string.web_cf_blocked, key));
             Warp.route(false, v::reload);
-        } else if (title.startsWith("Just a moment")) {
-            toast(App.t(App.tv ? R.string.web_cf_check_tv : R.string.web_cf_check));
+        } else if (isBotChallengePage(title, "", v.getUrl())) {
+            enterCaptchaMode(v);
         }
     }
 
@@ -1205,7 +1481,7 @@ public class WebActivity extends Activity {
 
     /** The backdrop goes up (or says the next thing the app is doing) and the wait timer starts over; if nothing moves on it triggers fail(). */
     void step(String gif, String text, String giveUp) {
-        if (dismissed || opening == null) return;
+        if (dismissed || awaitingCaptcha || opening == null) return;
         if (!gif.equals(openingGif.want)) openingGif.play(gif);
         openingText.setText(text);
         if (openingHint != null) openingHint.setText(App.t(R.string.web_opening_hint));
@@ -1217,7 +1493,7 @@ public class WebActivity extends Activity {
 
     /** When nothing moved on in time, show the sad screen briefly then drop the backdrop so the user sees the page. */
     void fail(String note) {
-        if (isFinishing() || opening == null || opening.getVisibility() != View.VISIBLE) return;
+        if (awaitingCaptcha || isFinishing() || opening == null || opening.getVisibility() != View.VISIBLE) return;
         openingGif.play("fail");
         openingText.setText(note == null || note.isEmpty() ? App.t(R.string.web_step_failed) : note);
         App.main.removeCallbacks(openingGiveUp);
@@ -1237,10 +1513,37 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(openingGiveUp);
     }
 
-    /** Round Home and Cast-to-TV buttons over the page (phones), top right where the player has them too. */
+    void cancelAutoSearch() {
+        pendingQuery = null;
+        pendingPick = null;
+        playAfterLoad = false;
+        episodeAfterLoad = null;
+        savedEpisodeAfterLoad = null;
+        hideOpening();
+        toast("Búsqueda automática cancelada");
+    }
+
+    /** Round Home, Cast-to-TV, and Password Vault buttons over the page (phones), top right where the player has them too. */
     void addHomeButton(FrameLayout root) {
-        int size = Home.dp(this, 40);
+        int size = Home.dp(this, 42);
         int topMargin = Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height);
+
+        pwBtn = new TextView(this);
+        pwBtn.setText("🔑");
+        pwBtn.setTextSize(16f);
+        pwBtn.setGravity(Gravity.CENTER);
+        pwBtn.setMinWidth(size);
+        pwBtn.setMinHeight(size);
+        android.graphics.drawable.GradientDrawable pbg = new android.graphics.drawable.GradientDrawable();
+        pbg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        pbg.setColor(0x99000000);
+        pbg.setStroke(Home.dp(this, 1), 0x8838BDF8);
+        pwBtn.setBackground(pbg);
+        pwBtn.setContentDescription("Gestor de Contraseñas y Autocompletar");
+        pwBtn.setOnClickListener(v -> openSitePasswordMenu());
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
+        plp.setMargins(0, topMargin, Home.dp(this, 114), 0);
+        root.addView(pwBtn, plp);
 
         ImageView castBtn = new ImageView(this);
         castBtn.setImageResource(R.drawable.ic_p_cast);
@@ -1269,6 +1572,115 @@ public class WebActivity extends Activity {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
         lp.setMargins(0, topMargin, Home.dp(this, 16), 0);
         root.addView(b, lp);
+    }
+
+    void refreshPasswordButton(String url) {
+        if (pwBtn == null || isFinishing() || activityDestroyed) return;
+        List<PasswordVault.Entry> matches = PasswordVault.findForUrl(this, url);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(matches.isEmpty() ? 0x99000000 : 0xCC1E3A8A);
+        bg.setStroke(Home.dp(this, matches.isEmpty() ? 1 : 2), matches.isEmpty() ? 0x66FFFFFF : 0xFF38BDF8);
+        pwBtn.setBackground(bg);
+    }
+
+    void openSitePasswordMenu() {
+        String currentUrl = web != null && web.getUrl() != null ? web.getUrl() : siteUrl;
+        String host = PasswordVault.normalizeDomain(currentUrl);
+        List<PasswordVault.Entry> matches = PasswordVault.findForUrl(this, currentUrl);
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        for (PasswordVault.Entry en : matches) {
+            String userDisp = en.username.isEmpty() ? "(sin usuario)" : en.username;
+            labels.add("⚡ Autocompletar: " + userDisp);
+            actions.add(() -> autofillEntry(en, currentUrl));
+        }
+        labels.add("🔑 Abrir Gestor de Contraseñas (" + PasswordVault.count(this) + ")");
+        actions.add(() -> startActivity(new Intent(this, PasswordManagerActivity.class)));
+        if (!host.isEmpty()) {
+            labels.add("💾 Guardar sesión web actual (" + host + ")");
+            actions.add(() -> {
+                CookieManager.getInstance().flush();
+                PasswordVault.snapshotWebCookies(this, currentUrl);
+                toast("✓ Sesión web de " + host + " guardada permanentemente");
+            });
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("🔑 Contraseñas · " + (host.isEmpty() ? site : host))
+            .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void autofillEntry(PasswordVault.Entry en, String pageUrlNow) {
+        if (web == null || activityDestroyed || isFinishing()) return;
+        String activeUrl = web.getUrl();
+        if (activeUrl == null || !(activeUrl.startsWith("http://") || activeUrl.startsWith("https://"))) return;
+        if (!PasswordVault.matchesUrl(en, activeUrl)) {
+            toast("El dominio cambió; autocompletado cancelado por seguridad");
+            return;
+        }
+        if (PasswordVault.hasMasterPin(this)) {
+            EditText pinIn = field(this, "PIN maestro", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            new AlertDialog.Builder(this)
+                .setTitle("🔐 Desbloquear autocompletado")
+                .setView(box(this, pinIn))
+                .setPositiveButton("Autocompletar", (d, w) -> {
+                    if (PasswordVault.verifyMasterPin(this, pinIn.getText().toString())) {
+                        String cur = web != null ? web.getUrl() : null;
+                        if (web != null && cur != null && PasswordVault.matchesUrl(en, cur)) {
+                            web.evaluateJavascript(PasswordVault.buildAutofillJs(en.username, en.password), null);
+                            toast("⚡ Credenciales completadas");
+                        }
+                    } else {
+                        toast("PIN maestro incorrecto");
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+        } else {
+            web.evaluateJavascript(PasswordVault.buildAutofillJs(en.username, en.password), null);
+            toast("⚡ Credenciales completadas");
+        }
+    }
+
+    private void promptSavePassword(String url, String username, String password) {
+        if (isFinishing() || activityDestroyed) return;
+        if (PasswordVault.isHostNeverSave(this, url)) return;
+        String host = PasswordVault.normalizeDomain(url);
+        if (host.isEmpty()) return;
+        for (PasswordVault.Entry ex : PasswordVault.findForUrl(this, url)) {
+            if (ex.username.equalsIgnoreCase(username) && ex.password.equals(password)) {
+                return;
+            }
+        }
+        String dedupeKey = host + "|" + username + "|" + password.hashCode();
+        if (dedupeKey.equals(lastPromptedSaveKey)) return;
+        lastPromptedSaveKey = dedupeKey;
+
+        EditText userEd = field(this, "Usuario / Correo", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        userEd.setText(username);
+        EditText passEd = field(this, "Contraseña", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passEd.setText(password);
+        new AlertDialog.Builder(this)
+            .setTitle("🔑 ¿Guardar contraseña para " + host + "?")
+            .setMessage("Se cifrará con AES-256-GCM en tu Gestor de Contraseñas y podrás autocompletarla cuando vuelvas.")
+            .setView(box(this, userEd, passEd))
+            .setPositiveButton("Guardar", (d, w) -> {
+                String u = userEd.getText().toString().trim();
+                String p = passEd.getText().toString();
+                if (!p.isEmpty()) {
+                    PasswordVault.upsertEntry(this, null, url, host, u, p, "");
+                    refreshPasswordButton(url);
+                    toast("✓ Contraseña guardada cifrada en NEXUS");
+                }
+            })
+            .setNeutralButton("Nunca aquí", (d, w) -> {
+                PasswordVault.markHostNeverSave(this, url);
+                toast("No se preguntará en " + host);
+            })
+            .setNegativeButton("Ahora no", null)
+            .show();
     }
 
     void castCurrentPage() {
@@ -1324,6 +1736,10 @@ public class WebActivity extends Activity {
 
     @Override protected void onStop() {
         hideOpening();   // the player is on screen now: the page is what you find when you come back
+        try {
+            CookieManager.getInstance().flush();
+            if (web != null && web.getUrl() != null) PasswordVault.snapshotWebCookies(this, web.getUrl());
+        } catch (Throwable ignored) { }
         super.onStop();
     }
 
@@ -1332,11 +1748,13 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
+        String curUrl = web != null ? web.getUrl() : siteUrl;
         if (web != null) {
             web.onPause();
             web.pauseTimers();       // a page that isn't on screen must not keep running its scripts and ads
         }
         CookieManager.getInstance().flush();
+        if (curUrl != null) PasswordVault.snapshotWebCookies(this, curUrl);
     }
 
     @Override protected void onResume() {
@@ -1369,11 +1787,18 @@ public class WebActivity extends Activity {
         Warp.route(true);
         App.main.removeCallbacks(capture);
         App.main.removeCallbacks(openingGiveUp);
+        App.main.removeCallbacks(captchaPoll);
         if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
         AppAudioEngine.setPlaybackActive("webvideo", false);
         if (fullscreen != null) chrome.onHideCustomView();
         if (pointer != null) pointer.release();
         if (web != null) {
+            String lastUrl = null;
+            try { lastUrl = web.getUrl(); } catch (Throwable ignored) { }
+            try {
+                CookieManager.getInstance().flush();
+                if (lastUrl != null) PasswordVault.snapshotWebCookies(this, lastUrl);
+            } catch (Throwable ignored) { }
             try {
                 web.stopLoading();
                 web.removeJavascriptInterface("AnantPlay");

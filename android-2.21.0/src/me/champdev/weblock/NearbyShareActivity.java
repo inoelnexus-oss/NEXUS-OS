@@ -1718,7 +1718,7 @@ public class NearbyShareActivity extends Home {
         }
         QueueItem qi = new QueueItem();
         qi.localFile = apk;
-        qi.name = "NEXUS_OS_V1.0.apk";
+        qi.name = "Nexus_OS.apk";
         qi.mime = "application/vnd.android.package-archive";
         qi.size = apk.length();
         queue.add(qi);
@@ -3585,7 +3585,7 @@ public class NearbyShareActivity extends Home {
                     writeSimpleHttp(out, "404 Not Found", "APK not found");
                     return;
                 }
-                serveFileWithRange(out, headers.get("range"), "application/vnd.android.package-archive", "NEXUS_OS_V1.0.apk", apk.length(),
+                serveFileWithRange(out, headers.get("range"), "application/vnd.android.package-archive", "Nexus_OS.apk", apk.length(),
                     () -> new BufferedInputStream(new FileInputStream(apk), BUF_TCP));
                 out.flush();
             } else if ("GET".equals(method) && path.startsWith("/file/")) {
@@ -3686,7 +3686,7 @@ public class NearbyShareActivity extends Home {
           .append("<h1>⚡ NEXUS OS · Transferencia Rápida</h1>")
           .append("<p>Conectado a ").append(escHtml(instanceTag)).append("</p>");
 
-        sb.append("<div class='card'><div class='row'><div><b>📱 App NEXUS OS V1.0 (APK)</b><br><small style='color:#94A3B8'>Instalar o compartir en este teléfono</small></div>")
+        sb.append("<div class='card'><div class='row'><div><b>📱 App Nexus OS (APK)</b><br><small style='color:#94A3B8'>Instalar o compartir en este teléfono</small></div>")
           .append("<a class='btn green' href='/apk'>Descargar APK</a></div></div>");
 
         sb.append("<div class='card'><b>📂 Archivos listos para descargar (").append(queue.size()).append(")</b>");

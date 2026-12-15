@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sources_title">Fontes</string>
-    <string name="sources_hint">O NEXUS OS V1.0 não traz sites nem canais próprios. Adicione um índice e depois as fontes que quiser dele.</string>
-    <string name="sources_index_name">Índice do NEXUS OS V1.0</string>
-    <string name="sources_index_help">As fontes que o projeto NEXUS OS V1.0 mantém atualizadas</string>
+    <string name="sources_hint">O Nexus OS não traz sites nem canais próprios. Adicione um índice e depois as fontes que quiser dele.</string>
+    <string name="sources_index_name">Índice do Nexus OS</string>
+    <string name="sources_index_help">As fontes que o projeto Nexus OS mantém atualizadas</string>
     <string name="sources_index_add">Adicionar este índice</string>
     <string name="sources_index_added">Índice adicionado</string>
     <string name="sources_added">Adicionada</string>
@@ -14,7 +14,7 @@
     <string name="sources_unreachable">Não foi possível carregar. Selecione para tentar de novo</string>
     <string name="sources_unreachable_toast">Não foi possível acessar, tente mais tarde</string>
     <string name="sources_added_toast">%1$s adicionada</string>
-    <string name="sources_newer">Precisa de uma versão mais nova do NEXUS OS V1.0</string>
+    <string name="sources_newer">Precisa de uma versão mais nova do Nexus OS</string>
     <string name="sources_title_links">Links de títulos</string>
     <string name="sources_type_sites">Sites</string>
     <string name="sources_type_playlist">Canais</string>
@@ -30,7 +30,7 @@
     <string name="sources_checking">Verificando fontes…</string>
     <string name="sources_updated">Fontes atualizadas</string>
     <string name="sources_current">As fontes estão em dia</string>
-    <string name="sources_notice_title">O FMHYPlay agora é NEXUS OS V1.0</string>
+    <string name="sources_notice_title">O FMHYPlay agora é Nexus OS</string>
     <string name="sources_notice_msg">Sites e canais agora vêm das fontes que você escolhe em Configurações, Fontes. As suas foram adicionadas para você.</string>
     <string name="sources_notice_open">Abrir Fontes</string>
 </resources>

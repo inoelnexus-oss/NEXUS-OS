@@ -65,14 +65,21 @@ public class SearchActivity extends Home {
     LinearLayout results;
     String query = "";
     boolean keyboardShown;
+    boolean searchCanceled;
     final Runnable render = this::showResults;
     final Runnable fetchAll = this::searchAllRemote;
     final AtomicInteger searchGen = new AtomicInteger(0);
+
+    private static final class RepoAddonHit {
+        String name, sub, badge, url, extId, platform;
+        boolean enabled;
+    }
 
     List<Catalog.Title> titles = new ArrayList<>();
     List<TorrentHit> torrentHits = new ArrayList<>();
     List<StreamHit> streamHits = new ArrayList<>();
     List<MangaManager.MangaEntry> mangaHits = new ArrayList<>();
+    List<RepoAddonHit> addonHits = new ArrayList<>();
     String titlesFor = "", extraFor = "", mangaFor = "";
     boolean titlesFailed, titlesLoading, extraLoading, mangaLoading;
 
@@ -185,10 +192,12 @@ public class SearchActivity extends Home {
 
     private void resetRemoteState() {
         searchGen.incrementAndGet();
+        searchCanceled = false;
         titles = new ArrayList<>();
         torrentHits = new ArrayList<>();
         streamHits = new ArrayList<>();
         mangaHits = new ArrayList<>();
+        addonHits = new ArrayList<>();
         titlesFor = "";
         extraFor = "";
         mangaFor = "";
@@ -196,6 +205,17 @@ public class SearchActivity extends Home {
         titlesLoading = false;
         extraLoading = false;
         mangaLoading = false;
+    }
+
+    void cancelActiveSearch() {
+        searchGen.incrementAndGet();
+        App.main.removeCallbacks(render);
+        App.main.removeCallbacks(fetchAll);
+        titlesLoading = false;
+        extraLoading = false;
+        mangaLoading = false;
+        searchCanceled = true;
+        showResults();
     }
 
     void showResults() {
@@ -243,6 +263,45 @@ public class SearchActivity extends Home {
         boolean pendingExtra = q.length() >= 2 && extraLoading;
 
         boolean haveMangas = (mangaFor.equals(q) || mangaLoading) && !mangaHits.isEmpty();
+        boolean isAnyLoading = titlesLoading || extraLoading || mangaLoading;
+        String userLang = NexusVipEntitlements.detectedUserLanguageCode().toUpperCase(Locale.ROOT);
+
+        if (isAnyLoading) {
+            LinearLayout activeBar = new LinearLayout(this);
+            activeBar.setGravity(Gravity.CENTER_VERTICAL);
+            activeBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+            activeBar.setBackground(roundedCard(CARD_HI, 0x4438BDF8, dp(12)));
+            LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(-1, -2);
+            ablp.topMargin = dp(8);
+            ablp.bottomMargin = dp(4);
+            activeBar.setLayoutParams(ablp);
+            android.widget.ProgressBar sp = new android.widget.ProgressBar(this);
+            sp.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
+            activeBar.addView(sp, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            TextView stMsg = text("🌐 Idioma " + userLang + " · Buscando torrents, catálogo, mangas, JS, IPTV y YouTube…", 12f, TEXT, true);
+            stMsg.setPadding(dp(10), 0, dp(8), 0);
+            activeBar.addView(stMsg, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView cancelBtn = AddonPlayHelper.pillBtn(this, "✕ Cancelar", 0xFFDC2626, v -> cancelActiveSearch());
+            cancelBtn.setTag("cancel_auto_search");
+            focusable(cancelBtn, dp(14));
+            activeBar.addView(cancelBtn);
+            results.addView(activeBar);
+        } else if (searchCanceled) {
+            LinearLayout canceledBar = new LinearLayout(this);
+            canceledBar.setGravity(Gravity.CENTER_VERTICAL);
+            canceledBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+            canceledBar.setBackground(roundedCard(CARD, BORDER, dp(12)));
+            LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(-1, -2);
+            cblp.topMargin = dp(8);
+            cblp.bottomMargin = dp(4);
+            canceledBar.setLayoutParams(cblp);
+            canceledBar.addView(text("⏹ Búsqueda automática cancelada (resultados parciales conservados).", 12f, MUTED, false),
+                new LinearLayout.LayoutParams(0, -2, 1));
+            TextView retryAll = AddonPlayHelper.pillBtn(this, "↻ Reintentar", ACCENT, v -> searchAllRemote());
+            focusable(retryAll, dp(14));
+            canceledBar.addView(retryAll);
+            results.addView(canceledBar);
+        }
 
         // 1) Movies, Series, Anime, Doramas Catalogs
         if (haveTitles) {
@@ -284,7 +343,7 @@ public class SearchActivity extends Home {
             }
         }
 
-        // 3) Torrents & Magnet results
+        // 3) Torrents & Magnet results (Stremio, Seanime, Knaben, Nyaa, YTS, Torrents-CSV, Apibay)
         if (haveTorrents) {
             List<TorrentHit> safeTor = new ArrayList<>();
             for (TorrentHit th : torrentHits) if (!kid || Profiles.isSafeQuery(th.title + " " + th.meta)) safeTor.add(th);
@@ -310,6 +369,13 @@ public class SearchActivity extends Home {
             }
         }
 
+        // 5) Addons JavaScript, Stremio, Seanime & Repos Kodi/CloudStream
+        if (!addonHits.isEmpty()) {
+            results.addView(heading("Addons JS, Stremio, Seanime y Repos Kodi (" + addonHits.size() + ")"));
+            LinearLayout row = row(results);
+            for (RepoAddonHit ah : addonHits) row.addView(addonRepoCard(ah, q));
+        }
+
         List<Iptv.Channel> chans = new ArrayList<>();
         for (Iptv.Channel c : Iptv.list("all", "")) {
             String hay = (c.name + " " + c.group + " " + c.source).toLowerCase(Locale.ROOT);
@@ -318,7 +384,7 @@ public class SearchActivity extends Home {
             if (all) chans.add(c);
         }
 
-        if (seen.isEmpty() && found.isEmpty() && chans.isEmpty()
+        if (seen.isEmpty() && found.isEmpty() && chans.isEmpty() && addonHits.isEmpty()
             && !haveTitles && !pendingTitles && !failed
             && !haveStreams && !haveTorrents && !pendingExtra && !haveMangas) {
             TextView none = text(App.t(R.string.search_nothing, q), sp(16, 14), MUTED, false);
@@ -440,6 +506,50 @@ public class SearchActivity extends Home {
         return card;
     }
 
+    View addonRepoCard(RepoAddonHit ah, String q) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setLayoutParams(cardParams(dp(230), dp(100)));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.setBackground(roundedCard(CARD, BORDER, dp(14)));
+        focusable(card, dp(14));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView badge = text(ah.badge, 10, 0xFFFFFFFF, true);
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        badge.setBackground(rounded(0xFF0EA5E9, dp(6)));
+        top.addView(badge);
+        TextView sub = text("  " + ah.platform, sp(11, 10), ACCENT_LIGHT, true);
+        sub.setSingleLine();
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(sub, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(top);
+
+        TextView name = text(ah.name, sp(13.5f, 12.5f), TEXT, true);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setPadding(0, dp(5), 0, 0);
+        card.addView(name);
+
+        TextView desc = text(ah.sub, 11f, MUTED, false);
+        desc.setMaxLines(1);
+        desc.setEllipsize(TextUtils.TruncateAt.END);
+        desc.setPadding(0, dp(2), 0, 0);
+        card.addView(desc);
+
+        card.setOnClickListener(v -> {
+            if (ah.url != null && !ah.url.isEmpty() && !ah.url.startsWith("repo:") && (AddonRepos.PLAT_KODI.equals(ah.platform) || AddonRepos.PLAT_CLOUDSTREAM.equals(ah.platform))) {
+                String searchWeb = "https://duckduckgo.com/?q=" + Uri.encode(q + " " + ah.name + " watch");
+                startActivity(WebActivity.open(this, ah.name, searchWeb, searchWeb));
+            } else {
+                openAddons();
+            }
+        });
+        return card;
+    }
+
     private void playYouTubeSearchHit(YouTubeEngine.VideoItem v) {
         Toast.makeText(this, "Abriendo video sin anuncios…", Toast.LENGTH_SHORT).show();
         App.io.execute(() -> {
@@ -457,6 +567,7 @@ public class SearchActivity extends Home {
                 in.putExtra("mime", b.bestPlayMime);
                 if (!b.bestPlayAudioUrl.isEmpty()) in.putExtra("ytAudioUrl", b.bestPlayAudioUrl);
                 in.putExtra("ytId", v.videoId);
+                in.putExtra("ytLive", v.isLive || b.isLive);
                 in.putExtra("title", !b.title.isEmpty() ? b.title : v.title);
                 in.putExtra("pageTitle", !b.title.isEmpty() ? b.title : v.title);
                 in.putExtra("site", "YouTube");
@@ -482,10 +593,12 @@ public class SearchActivity extends Home {
         }
         App.recordInteraction();
         final int gen = searchGen.incrementAndGet();
+        searchCanceled = false;
         titles = new ArrayList<>();
         torrentHits = new ArrayList<>();
         streamHits = new ArrayList<>();
         mangaHits = new ArrayList<>();
+        addonHits = collectMatchingAddonsAndRepos(q);
         titlesFor = q;
         extraFor = q;
         mangaFor = q;
@@ -498,6 +611,66 @@ public class SearchActivity extends Home {
         searchTitles(q, gen);
         searchTorrentsAndStreaming(q, gen);
         searchMangas(q, gen);
+    }
+
+    private List<RepoAddonHit> collectMatchingAddonsAndRepos(String q) {
+        List<RepoAddonHit> out = new ArrayList<>();
+        String[] words = q.toLowerCase(Locale.ROOT).split("\\s+");
+        // 1) Seanime & JavaScript / Nuvio Extensions
+        for (SeanimeExtensions.Extension ext : SeanimeExtensions.list()) {
+            String hay = ext.name + " " + ext.id + " " + ext.lang + " " + ext.typeLabel();
+            if (matches(hay, words)) {
+                RepoAddonHit hit = new RepoAddonHit();
+                hit.name = ext.name;
+                hit.platform = ext.typeLabel();
+                hit.badge = ext.id.startsWith("nuvio-") ? "JS ADDON" : "SEANIME";
+                hit.sub = (ext.enabled ? "Activo" : "Pausado") + " · Idioma: " + ext.lang.toUpperCase(Locale.ROOT);
+                hit.extId = ext.id;
+                hit.enabled = ext.enabled;
+                out.add(hit);
+            }
+        }
+        // 2) Stremio Addons
+        for (StremioAddons.Addon ad : StremioAddons.list()) {
+            if (matches(ad.name + " " + ad.id + " " + ad.description, words)) {
+                RepoAddonHit hit = new RepoAddonHit();
+                hit.name = ad.name;
+                hit.platform = "Stremio";
+                hit.badge = "STREMIO";
+                hit.sub = (ad.enabled ? "Activo" : "Pausado") + " · " + ad.manifestUrl;
+                hit.url = ad.manifestUrl;
+                hit.enabled = ad.enabled;
+                out.add(hit);
+            }
+        }
+        // 3) Kodi / CloudStream / Repo providers (always include matching bookmarks, plus top Kodi/CloudStream search bridges)
+        List<AddonRepos.PlatformItem> kodiAndRepos = AddonRepos.savedExternalBookmarks();
+        for (AddonRepos.PlatformItem item : kodiAndRepos) {
+            boolean directMatch = matches(item.name + " " + item.repoName + " " + item.platform, words);
+            boolean isKodiOrCs = AddonRepos.PLAT_KODI.equals(item.platform) || AddonRepos.PLAT_CLOUDSTREAM.equals(item.platform);
+            if (directMatch || (isKodiOrCs && out.size() < 16)) {
+                RepoAddonHit hit = new RepoAddonHit();
+                hit.name = item.name;
+                hit.platform = item.platform;
+                hit.badge = AddonRepos.PLAT_KODI.equals(item.platform) ? "KODI" : "REPO";
+                hit.sub = item.repoName + " · Buscar \"" + q + "\"";
+                hit.url = item.sourceUrl;
+                out.add(hit);
+            }
+        }
+        // 4) Installed Addon Repositories
+        for (AddonRepos.RepoEntry repo : AddonRepos.all()) {
+            if (matches(repo.name + " " + repo.platform + " " + repo.url, words)) {
+                RepoAddonHit hit = new RepoAddonHit();
+                hit.name = repo.name;
+                hit.platform = repo.platform;
+                hit.badge = "REPOSITORIO";
+                hit.sub = repo.url;
+                hit.url = "repo:" + repo.url;
+                out.add(hit);
+            }
+        }
+        return out.size() > 24 ? new ArrayList<>(out.subList(0, 24)) : out;
     }
 
     void searchTitles(final String q, final int gen) {
@@ -633,20 +806,21 @@ public class SearchActivity extends Home {
     }
 
     private static List<SeanimeExtensions.Extension> prioritizeExtensions(List<SeanimeExtensions.Extension> list, int limit) {
+        String userLang = NexusVipEntitlements.detectedUserLanguageCode();
         List<SeanimeExtensions.Extension> sorted = new ArrayList<>(list);
         sorted.sort((a, b) -> {
-            int pa = a.id.startsWith("nexus-") ? 0 : ("es".equalsIgnoreCase(a.lang) ? 1 : 2);
-            int pb = b.id.startsWith("nexus-") ? 0 : ("es".equalsIgnoreCase(b.lang) ? 1 : 2);
+            int pa = a.id.startsWith("nexus-") ? 0 : (userLang.equalsIgnoreCase(a.lang) ? 1 : ("es".equalsIgnoreCase(a.lang) ? 2 : 3));
+            int pb = b.id.startsWith("nexus-") ? 0 : (userLang.equalsIgnoreCase(b.lang) ? 1 : ("es".equalsIgnoreCase(b.lang) ? 2 : 3));
             return Integer.compare(pa, pb);
         });
         return sorted.size() > limit ? sorted.subList(0, limit) : sorted;
     }
 
-    /** Searches prioritized Seanime OnlineStream / Custom / Torrent extensions, YouTube Ad-Free, and P2P indexers. */
+    /** Searches prioritized Seanime OnlineStream / Custom / JS / Torrent extensions, YouTube Ad-Free, and P2P indexers. */
     void searchTorrentsAndStreaming(final String q, final int gen) {
-        List<SeanimeExtensions.Extension> onlineExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_ONLINESTREAM), 12);
-        List<SeanimeExtensions.Extension> customExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_CUSTOM), 8);
-        List<SeanimeExtensions.Extension> torrentExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_TORRENT), 10);
+        List<SeanimeExtensions.Extension> onlineExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_ONLINESTREAM), 16);
+        List<SeanimeExtensions.Extension> customExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_CUSTOM), 10);
+        List<SeanimeExtensions.Extension> torrentExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_TORRENT), 14);
 
         List<CompletableFuture<List<StreamHit>>> streamFuts = new ArrayList<>();
         for (SeanimeExtensions.Extension ext : onlineExts) {
@@ -820,7 +994,13 @@ public class SearchActivity extends Home {
             if (gen != searchGen.get() || !q.equals(query.trim())) return;
             List<TorrentHit> tSnap;
             synchronized (dedup) { tSnap = new ArrayList<>(dedup.values()); }
-            tSnap.sort((a, b) -> Integer.compare(b.seeders, a.seeders));
+            final String userLang = NexusVipEntitlements.detectedUserLanguageCode();
+            tSnap.sort((a, b) -> {
+                int la = NexusVipEntitlements.languageMatchScore(a.title + " " + a.meta, userLang);
+                int lb = NexusVipEntitlements.languageMatchScore(b.title + " " + b.meta, userLang);
+                int lc = Integer.compare(lb, la);
+                return lc != 0 ? lc : Integer.compare(b.seeders, a.seeders);
+            });
             if (tSnap.size() > 45) tSnap = new ArrayList<>(tSnap.subList(0, 45));
             boolean allDone = done.get() >= totalTasks || finalized.get();
             if (!tSnap.isEmpty() && allDone) {
@@ -838,6 +1018,11 @@ public class SearchActivity extends Home {
             }
             List<StreamHit> sSnap;
             synchronized (sAll) { sSnap = new ArrayList<>(sAll); }
+            sSnap.sort((a, b) -> {
+                int la = NexusVipEntitlements.languageMatchScore(a.title + " " + a.sub, userLang);
+                int lb = NexusVipEntitlements.languageMatchScore(b.title + " " + b.sub, userLang);
+                return Integer.compare(lb, la);
+            });
             streamHits = sSnap;
             torrentHits = tSnap;
             extraFor = q;

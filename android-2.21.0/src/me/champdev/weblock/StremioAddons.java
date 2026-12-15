@@ -195,18 +195,31 @@ final class StremioAddons {
         new Preset("YouTube Universe", "https://stremio-youtube-addon.onrender.com/manifest.json", "Catálogos curados de canales y creadores de YouTube", "YouTube"),
         new Preset("Yukistreams (Doramas/Anime · Config)", "https://stremio.yukistreams.xyz/manifest.json", "Gateway configurable para dramas asiáticos y anime (configurar URL antes de usar)", "Doramas / Anime"),
         new Preset("Crujido (Crunch · Música Gratis)", "https://stremio-crunch-addon.onrender.com/manifest.json", "Addon Stremio de búsqueda, streaming y descarga de música gratis desde YouTube Music / Audius", "Música"),
-        new Preset("Flix-Música (SoundCloud/YT/Spotify)", "https://flix-music.vercel.app/manifest.json", "Addon musical de Stremio para buscar y reproducir música de YouTube, SoundCloud y playlists", "Música")
+        new Preset("Flix-Música (SoundCloud/YT/Spotify)", "https://flix-music.vercel.app/manifest.json", "Addon musical de Stremio para buscar y reproducir música de YouTube, SoundCloud y playlists", "Música"),
+        new Preset("WebStreamr (HTTPS Directo)", "https://webstreamr.hayd.uk/manifest.json", "Streams HTTPS directos multi-servidor en 1080p/720p sin torrents (ideal para móvil y red lenta)", "Streams"),
+        new Preset("NuvioStreams (HTTPS Rápido)", "https://nuviostreams.hayd.uk/manifest.json", "Streams HTTPS rápidos y estables multi-fuente compatibles con Stremio y Nuvio", "Streams"),
+        new Preset("Trakt TV (Tendencias y Listas)", "https://trakt.dexter21767.com/manifest.json", "Catálogos oficiales de Trakt: tendencias, populares, estrenos y listas curadas", "Catálogos"),
+        new Preset("Cyberflix Catalog", "https://cyberflix.elfhosted.com/manifest.json", "Catálogos completos de Netflix, Disney+, Prime Video, Max, Apple TV+ y Anime", "Catálogos")
     );
 
     private static List<Addon> cache;
-    private static final String PREF_SEEDED = "stremio_defaults_seeded_v11";
-    private static final String PREF_PINS_SEEDED = "stremio_pins_seeded_v3";
+    static final String PREF_SEEDED = "stremio_defaults_seeded_v12";
+    static final String PREF_PINS_SEEDED = "stremio_pins_seeded_v4";
     private static final String PREF_DIR_SEEDED = "stremio_dir_autoinstalled_v2";
     private static volatile boolean reconciledThisRun;
+    private static volatile int seedGeneration;
+
+    static synchronized void resetCacheForTest() {
+        cache = null;
+        pinnedCache = null;
+        reconciledThisRun = false;
+        seedGeneration++;
+    }
 
     static synchronized void seedDefaultStreamAddons() {
         if (reconciledThisRun && App.prefs.getBoolean(PREF_SEEDED, false)) return;
         reconciledThisRun = true;
+        final int myGen = seedGeneration;
         boolean firstSeed = !App.prefs.getBoolean(PREF_SEEDED, false);
         App.prefs.edit().putBoolean(PREF_SEEDED, true).apply();
 
@@ -330,6 +343,22 @@ final class StremioAddons {
             {
                 "https://flix-music.vercel.app/manifest.json",
                 "{\"id\":\"com.flixmusic.stremio\",\"version\":\"1.0.0\",\"name\":\"Flix-Música\",\"description\":\"Búsqueda y streaming musical Stremio (YT/SoundCloud)\",\"resources\":[\"catalog\",\"meta\",\"stream\"],\"types\":[\"music\",\"channel\"],\"catalogs\":[{\"type\":\"music\",\"id\":\"flix_music\",\"name\":\"Flix-Música\",\"extra\":[{\"name\":\"search\"}]}]}"
+            },
+            {
+                "https://webstreamr.hayd.uk/manifest.json",
+                "{\"id\":\"org.webstreamr.hayd\",\"version\":\"1.0.0\",\"name\":\"WebStreamr\",\"description\":\"Streams HTTPS directos multi-servidor sin torrents (1080p/720p/SD)\",\"resources\":[\"stream\"],\"types\":[\"movie\",\"series\",\"anime\"],\"idPrefixes\":[\"tt\",\"kitsu\"]}"
+            },
+            {
+                "https://nuviostreams.hayd.uk/manifest.json",
+                "{\"id\":\"org.nuviostreams.hayd\",\"version\":\"1.0.0\",\"name\":\"NuvioStreams\",\"description\":\"Streams HTTPS directos rápidos y sin buffering para cine y series\",\"resources\":[\"stream\"],\"types\":[\"movie\",\"series\",\"anime\"],\"idPrefixes\":[\"tt\",\"kitsu\"]}"
+            },
+            {
+                "https://trakt.dexter21767.com/manifest.json",
+                "{\"id\":\"com.trakt.dexter21767\",\"version\":\"1.0.0\",\"name\":\"Trakt TV\",\"description\":\"Catálogos Trakt populares, en tendencia y anticipados\",\"resources\":[\"catalog\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"trakt_trending\",\"name\":\"Trakt Películas Tendencia\"},{\"type\":\"series\",\"id\":\"trakt_trending\",\"name\":\"Trakt Series Tendencia\"}]}"
+            },
+            {
+                "https://cyberflix.elfhosted.com/manifest.json",
+                "{\"id\":\"com.cyberflix.elfhosted\",\"version\":\"1.5.0\",\"name\":\"Cyberflix Catalog\",\"description\":\"Catálogos de Netflix, Disney+, Max, Prime Video y Anime\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"movie\",\"series\",\"anime\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"cyberflix_trending\",\"name\":\"Cyberflix Estrenos Cine\"},{\"type\":\"series\",\"id\":\"cyberflix_trending\",\"name\":\"Cyberflix Estrenos Series\"}]}"
             }
         };
 
@@ -395,9 +424,10 @@ final class StremioAddons {
         // Background manifest refresh + auto-install Stremio community directory without slowing down app boot
         Warp.whenSettled(() -> App.io.execute(() -> {
             for (String[] d : defaults) {
-                try { install(d[0]); } catch (Exception ignored) { }
+                if (myGen != seedGeneration) return;
+                try { install(d[0], myGen); } catch (Exception ignored) { }
             }
-            seedCommunityDirectoryAddons();
+            if (myGen == seedGeneration) seedCommunityDirectoryAddons(myGen);
         }));
     }
 
@@ -406,14 +436,18 @@ final class StremioAddons {
         App.prefs.edit().putBoolean(PREF_PINS_SEEDED, true).apply();
         String[][] pins = {
             {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "nfx", "home"},
+            {"https://cyberflix.elfhosted.com/manifest.json", "movie", "cyberflix_trending", "home"},
+            {"https://trakt.dexter21767.com/manifest.json", "movie", "trakt_trending", "home"},
             {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "nfx", "movies"},
             {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "dnp", "movies"},
-            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "series", "nfx", "tv"},
             {"https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "movie", "tmdb.top", "movies"},
-            {"https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "series", "tmdb.top", "tv"},
             {"https://torrent-catalogs.strem.fun/manifest.json", "movie", "top", "movies"},
+            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "series", "nfx", "tv"},
+            {"https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "series", "tmdb.top", "tv"},
+            {"https://trakt.dexter21767.com/manifest.json", "series", "trakt_trending", "tv"},
             {"https://torrent-catalogs.strem.fun/manifest.json", "series", "top", "tv"},
-            {"https://anime-kitsu.strem.fun/manifest.json", "anime", "kitsu-anime-trending", "anime"}
+            {"https://anime-kitsu.strem.fun/manifest.json", "anime", "kitsu-anime-trending", "anime"},
+            {"https://anime-kitsu.strem.fun/manifest.json", "anime", "kitsu-anime-popular", "anime"}
         };
         for (String[] p : pins) {
             Addon ad = findByManifestUrl(p[0]);
@@ -423,37 +457,41 @@ final class StremioAddons {
         }
     }
 
-    private static void seedCommunityDirectoryAddons() {
-        if (App.prefs.getBoolean(PREF_DIR_SEEDED, false)) return;
+    private static void seedCommunityDirectoryAddons(int expectedGen) {
+        if (expectedGen != seedGeneration || App.prefs.getBoolean(PREF_DIR_SEEDED, false)) return;
         try {
             String raw = httpGet("https://api.strem.io/addonscollection.json", 7000, 12000).trim();
+            if (expectedGen != seedGeneration) return;
             JSONArray arr = raw.startsWith("[") ? new JSONArray(raw) : new JSONObject(raw).optJSONArray("result");
             if (arr == null || arr.length() == 0) return;
             App.prefs.edit().putBoolean(PREF_DIR_SEEDED, true).apply();
-            List<Addon> current = list();
-            int added = 0;
-            for (int i = 0; i < arr.length() && added < 35; i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                String tUrl = normalizeManifestUrl(item.optString("transportUrl"));
-                JSONObject m = item.optJSONObject("manifest");
-                if (tUrl.isEmpty() || m == null) continue;
-                Addon ad = parseManifest(m.toString(), tUrl);
-                if (ad == null || ad.id.isEmpty() || ad.name.isEmpty()) continue;
-                if (ad.adult || ad.configurationRequired) continue;
-                boolean dup = false;
-                for (Addon ex : current) {
-                    if (ex.manifestUrl.equals(ad.manifestUrl) || (ex.id.equals(ad.id) && ex.baseUrl.equals(ad.baseUrl))) {
-                        dup = true;
-                        break;
+            synchronized (StremioAddons.class) {
+                if (expectedGen != seedGeneration) return;
+                List<Addon> current = list();
+                int added = 0;
+                for (int i = 0; i < arr.length() && added < 35; i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String tUrl = normalizeManifestUrl(item.optString("transportUrl"));
+                    JSONObject m = item.optJSONObject("manifest");
+                    if (tUrl.isEmpty() || m == null) continue;
+                    Addon ad = parseManifest(m.toString(), tUrl);
+                    if (ad == null || ad.id.isEmpty() || ad.name.isEmpty()) continue;
+                    if (ad.adult || ad.configurationRequired) continue;
+                    boolean dup = false;
+                    for (Addon ex : current) {
+                        if (ex.manifestUrl.equals(ad.manifestUrl) || (ex.id.equals(ad.id) && ex.baseUrl.equals(ad.baseUrl))) {
+                            dup = true;
+                            break;
+                        }
                     }
+                    if (dup) continue;
+                    ad.enabled = true;
+                    current.add(ad);
+                    added++;
                 }
-                if (dup) continue;
-                ad.enabled = true;
-                current.add(ad);
-                added++;
+                if (added > 0) save(current);
             }
-            if (added > 0) save(current);
         } catch (Exception ignored) { }
     }
 
@@ -564,11 +602,20 @@ final class StremioAddons {
 
     /** Downloads & installs (or updates) a Stremio addon from any URL (`https://`, `stremio://`, `/configure`, `/manifest.json`). Off main thread. */
     static Addon install(String url) throws IOException, JSONException {
+        return install(url, -1);
+    }
+
+    private static Addon install(String url, int expectedGen) throws IOException, JSONException {
         String mUrl = normalizeManifestUrl(url);
         if (mUrl.isEmpty()) throw new IOException("URL inválida");
         String body = httpGet(mUrl, 12000, 20000);
         Addon ad = parseManifest(body, mUrl);
         if (ad == null || ad.id.isEmpty() || ad.name.isEmpty()) throw new JSONException("Manifest de Stremio inválido");
+        return upsertAddon(ad, expectedGen);
+    }
+
+    private static synchronized Addon upsertAddon(Addon ad, int expectedGen) {
+        if (expectedGen >= 0 && expectedGen != seedGeneration) return ad;
         List<Addon> all = list();
         boolean replaced = false;
         for (int i = 0; i < all.size(); i++) {
@@ -940,9 +987,10 @@ final class StremioAddons {
     /** Parallel search across all enabled Stremio searchable catalogs (excluding Cinemeta & Kitsu handled natively). */
     static List<Catalog.Title> searchCatalogs(String query) {
         if (query == null || query.trim().length() < 2) return Collections.emptyList();
+        boolean kid = Profiles.isKidActive();
         List<CompletableFuture<List<Catalog.Title>>> tasks = new ArrayList<>();
         for (Addon a : list()) {
-            if (!a.enabled) continue;
+            if (!a.enabled || (kid && a.adult)) continue;
             if (a.baseUrl.equals(Catalog.BASE) || a.baseUrl.equals(Catalog.KITSU)) continue;
             for (CatalogDef c : a.catalogs) {
                 if (!c.searchable()) continue;
@@ -1065,9 +1113,10 @@ final class StremioAddons {
                                                     java.util.function.BiConsumer<Addon, List<StreamItem>> onAddonDone,
                                                     Runnable onAllDone) {
         String cacheKey = type + ":" + videoId;
+        boolean kid = Profiles.isKidActive();
         List<CompletableFuture<List<StreamItem>>> jobs = new ArrayList<>();
         for (Addon a : list()) {
-            if (!a.supports("stream", type, videoId)) continue;
+            if ((kid && a.adult) || !a.supports("stream", type, videoId)) continue;
             jobs.add(CompletableFuture.supplyAsync(() -> {
                 List<StreamItem> items = Collections.emptyList();
                 try {
