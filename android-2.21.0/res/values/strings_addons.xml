@@ -84,7 +84,7 @@
     <string name="profiles_pick_avatar">Choose your avatar &amp; badge color:</string>
     <string name="profiles_kid_mode">Kids mode (tag slot as kids-friendly)</string>
     <string name="profiles_created_ok">Created &amp; selected: %1$s</string>
-    <string name="profiles_current_help">Switch, create or edit local game-style profile slots</string>
+    <string name="profiles_current_help">Switch, create or edit local profile slots</string>
     <string name="profiles_prompt_launch">Pick profile on launch</string>
     <string name="profiles_prompt_launch_help">Show the profile selector each time you open NEXUS OS</string>
     <string name="perms_title">Permissions</string>

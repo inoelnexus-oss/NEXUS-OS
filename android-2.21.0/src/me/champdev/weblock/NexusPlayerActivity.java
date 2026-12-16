@@ -1509,7 +1509,7 @@ public class NexusPlayerActivity extends Home {
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
 
-        labels.add("💿 Reproducir en Pantalla Completa (Lark)");
+        labels.add("💿 Reproducir en Pantalla Completa (NEXUS)");
         actions.add(() -> {
             NexusMusicEngine.MusicTrack cur = NexusMusicService.currentTrack();
             if (cur == null || !LocalMediaMeta.safeTrackKey(cur).equals(LocalMediaMeta.safeTrackKey(t))) {
@@ -1709,7 +1709,7 @@ public class NexusPlayerActivity extends Home {
         miniTitle.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(miniTitle);
 
-        miniSub = text((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir Lark Player", 11f, ACCENT_LIGHT, false);
+        miniSub = text((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir NEXUS Music", 11f, ACCENT_LIGHT, false);
         miniSub.setSingleLine(true);
         miniSub.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(miniSub);
@@ -1769,7 +1769,7 @@ public class NexusPlayerActivity extends Home {
         if (miniPlayBtn != null) miniPlayBtn.setText(playing ? "⏸" : (prepared ? "▶" : "⏳"));
         if (miniTitle != null) miniTitle.setText(track.title);
         if (miniSub != null) {
-            miniSub.setText((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir Lark Player");
+            miniSub.setText((track.artist.isEmpty() ? track.source : track.artist) + " · Toca para abrir NEXUS Music");
         }
         if (NexusMusicService.isLiveStream()) {
             if (miniSeek != null) miniSeek.setProgress(1000);
@@ -1836,7 +1836,7 @@ public class NexusPlayerActivity extends Home {
 
         boolean autoNext = App.prefs.getBoolean(PREF_AUTO_NEXT, true);
         addToggleCard("⏭ Auto-reproducir siguiente capítulo de la serie/carpeta",
-            "Al terminar el capítulo 1, salta automáticamente al 2, 3, 4… igual que VLC/PotPlayer en PC.",
+            "Al terminar el capítulo 1, salta automáticamente al 2, 3, 4…",
             autoNext ? "ON" : "OFF", () -> {
                 App.prefs.edit().putBoolean(PREF_AUTO_NEXT, !autoNext).apply();
                 build();
@@ -1869,7 +1869,7 @@ public class NexusPlayerActivity extends Home {
             "Abrir Envío →", () -> startActivity(new Intent(this, NearbyShareActivity.class)));
 
         LocalAudioFx proFx = NexusMusicService.audioFx();
-        addToggleCard("🎚 Audio Pro Lark (Volumen 300% · Ecualizador · Bajos · 3D)",
+        addToggleCard("🎚 Audio Pro NEXUS (Volumen 300% · Ecualizador · Bajos · 3D)",
             "Configura el amplificador anti-distorsión hasta 300% y perfiles de sonido para música y audios locales.",
             proFx.getVolumePercent() + "% · " + LocalAudioFx.PRESET_NAMES[proFx.getPresetIndex()],
             () -> LarkMusicSheet.showAudioFxDialog(this, proFx, this::build));

@@ -1019,7 +1019,7 @@ final class LarkMusicSheet {
         syncUi.run();
         sc.addView(root);
         new AlertDialog.Builder(act)
-            .setTitle("🎚 Audio Pro Lark · 300% & Ecualizador")
+            .setTitle("🎚 Audio Pro NEXUS · 300% & Ecualizador")
             .setView(sc)
             .setPositiveButton("Listo", null)
             .setNeutralButton("Reset 100%", (d, w) -> {

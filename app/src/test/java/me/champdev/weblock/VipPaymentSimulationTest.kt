@@ -49,7 +49,13 @@ class VipPaymentSimulationTest {
         val sampleTxHash = "0x" + "ab".repeat(32)
         val expectedWallet = "0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca"
 
-        // Verify optional login suggestion every 3rd launch when signed out
+        // Verify mandatory login gate is active when signed out and auth-gate Intent targets VIP tab
+        assertTrue(NhostVipManager.isLoginRequired(ctx))
+        val gateIntent = NexusComposeActivity.openAuthGate(ctx)
+        assertTrue(gateIntent.getBooleanExtra(NexusComposeActivity.EXTRA_REQUIRE_LOGIN, false))
+        assertEquals(NexusComposeActivity.TAB_VIP, gateIntent.getStringExtra(NexusComposeActivity.EXTRA_START_TAB))
+
+        // Verify optional login counter stays compatible
         assertFalse(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
         assertFalse(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
         assertTrue(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
@@ -267,7 +273,8 @@ class VipPaymentSimulationTest {
                 assertFalse(NexusVipEntitlements.setGlobalBadgeId(ctx, "crown"))
                 assertFalse(NexusVipEntitlements.canUseBiometricOrPatternLock(ctx))
 
-                // Once signed in, launch prompt stays hidden
+                // Once signed in, mandatory login gate & launch prompt stay satisfied
+                assertFalse(NhostVipManager.isLoginRequired(ctx))
                 assertFalse(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
                 assertFalse(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
                 assertFalse(NhostVipManager.recordAppLaunchAndShouldPromptLogin(ctx))
@@ -330,6 +337,10 @@ class VipPaymentSimulationTest {
                 val activated = NhostVipManager.adminManageVip(ctx, "activate", targetUserId).getOrThrow()
                 assertTrue(activated.esVip)
                 assertTrue(targetEsVip.get())
+
+                // 5. Signing out re-enables the mandatory Nexus OS login gate
+                NhostVipManager.signOut(ctx)
+                assertTrue(NhostVipManager.isLoginRequired(ctx))
             }
 
             ss.close()

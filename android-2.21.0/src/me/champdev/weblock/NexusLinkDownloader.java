@@ -89,7 +89,7 @@ final class NexusLinkDownloader {
             "cs_invidious_link",
             "CLOUDSTREAM",
             "Extensión Invidious (MegaRepo)",
-            "Accede al catálogo de YouTube/música vía Invidious y NewPipe sin anuncios.",
+            "Accede al catálogo de YouTube/música sin anuncios.",
             "https://raw.githubusercontent.com/self-similarity/MegaRepo/builds/repo.json",
             "https://cloudstream.miraheze.org/wiki/List_of_extensions",
             "Repositorio oficial para CloudStream: self-similarity MegaRepo."

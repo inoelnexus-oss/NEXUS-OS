@@ -71,7 +71,7 @@
     <string name="torrent_ep_found">%1$d torrents listos para T%2$d E%3$d</string>
     <string name="torrent_ep_exact">★ CAPÍTULO EXACTO</string>
     <string name="profiles_title">Perfiles Locales</string>
-    <string name="profiles_subtitle">Cada perfil guarda aparte Seguir viendo, Mi lista, Favoritos, XP y Nivel (100% local, sin Firebase).</string>
+    <string name="profiles_subtitle">Cada perfil guarda aparte Seguir viendo, Mi lista, Favoritos, XP y Nivel (100% local).</string>
     <string name="profiles_create">Nuevo Perfil</string>
     <string name="profiles_edit">Editar Perfil</string>
     <string name="profiles_switched">Perfil activo: %1$s (Nv.%2$d)</string>
@@ -84,7 +84,7 @@
     <string name="profiles_pick_avatar">Elige tu avatar y color:</string>
     <string name="profiles_kid_mode">Modo infantil (etiqueta segura para peques)</string>
     <string name="profiles_created_ok">Perfil creado y activo: %1$s</string>
-    <string name="profiles_current_help">Cambia, crea o edita ranuras locales de perfil tipo juego</string>
+    <string name="profiles_current_help">Cambia, crea o edita ranuras locales de perfil</string>
     <string name="profiles_prompt_launch">Elegir perfil al iniciar</string>
     <string name="profiles_prompt_launch_help">Mostrar el selector de perfil al abrir NEXUS OS</string>
     <string name="perms_title">Permisos</string>

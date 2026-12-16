@@ -188,7 +188,7 @@ fun NexusDashboardScreen(
                                         text = when {
                                             isVip -> "12 hilos · Velocidad de descarga ilimitada · 4K+"
                                             vipAccount != null -> "Plan Free: 2 hilos · máx 50 MB/s · Activa VIP cuando quieras"
-                                            state.vipState is VipStatusState.SignedOut -> "Plan Free: 2 hilos · máx 50 MB/s · Cuenta opcional"
+                                            state.vipState is VipStatusState.SignedOut -> "Plan Free: 2 hilos · máx 50 MB/s · Inicia sesión en Nexus OS"
                                             else -> "Plan Free: 2 hilos · máx 50 MB/s"
                                         },
                                         style = MaterialTheme.typography.labelMedium,

@@ -45,27 +45,22 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Local Game-Style User Profiles (100% offline in SharedPreferences & internal storage, zero Firebase).
+ * Local User Profiles stored lightly in SharedPreferences.
  * Features:
  * - Circular portrait frames ("marco redondo") across top bar, TV rail, settings, and slot picker
- * - 19 bundled local 4K Anime, Movie, Series, Game & Original NEXUS portraits (zero internet required)
- * - Online 4K circular portrait gallery (all 11 requested collections) loading strictly one by one even at 100 KB/s
- * - Zero-permission Android Photo Picker integration for selecting custom photos from Gallery
+ * - 19 bundled local 4K portraits (zero internet required)
+ * - Optional profile photo strictly via http/https URL link loaded into RAM only (zero files written to disk)
  */
 final class Profiles {
     private static final String PREF_LIST = "profiles_v1";
@@ -219,7 +214,7 @@ final class Profiles {
         }
 
         boolean hasCustomPhoto() {
-            return false;
+            return !normalizePhotoUrl(photoPath).isEmpty();
         }
     }
 
@@ -262,6 +257,33 @@ final class Profiles {
 
     private static List<Profile> cache;
     private static String activeId;
+
+    private static final ExecutorService AVATAR_IO = Executors.newFixedThreadPool(2);
+    private static final android.util.LruCache<String, Bitmap> AVATAR_MEM_CACHE =
+        new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+            @Override protected int sizeOf(String key, Bitmap value) {
+                return value == null ? 0 : value.getByteCount();
+            }
+        };
+
+    static String normalizePhotoUrl(String raw) {
+        if (raw == null) return "";
+        String clean = raw.trim();
+        if (clean.isEmpty() || clean.length() > 1024) return "";
+        for (int i = 0; i < clean.length(); i++) {
+            if (Character.isWhitespace(clean.charAt(i))) return "";
+        }
+        String low = clean.toLowerCase(Locale.US);
+        if (!low.startsWith("http://") && !low.startsWith("https://")) return "";
+        try {
+            Uri u = Uri.parse(clean);
+            String host = u.getHost();
+            if (host == null || host.trim().isEmpty()) return "";
+        } catch (Throwable t) {
+            return "";
+        }
+        return clean;
+    }
 
     static File avatarDir() {
         File dir = new File(App.app.getFilesDir(), "avatars");
@@ -312,8 +334,10 @@ final class Profiles {
                 p.age = Math.max(0, o.optInt("age", 0));
                 p.description = o.optString("desc", "");
                 p.avatarIndex = o.optInt("avatar", i % AVATAR_ICONS.length);
-                if (!o.optString("photo", "").isEmpty()) dirty = true;
-                p.photoPath = "";
+                String rawPhoto = o.optString("photo", "");
+                String cleanPhoto = normalizePhotoUrl(rawPhoto);
+                if (!rawPhoto.equals(cleanPhoto)) dirty = true;
+                p.photoPath = cleanPhoto;
                 p.xp = o.optInt("xp", 0);
                 p.watched = o.optInt("watched", 0);
                 p.kidMode = o.optBoolean("kid", false);
@@ -352,7 +376,7 @@ final class Profiles {
         for (Profile p : profiles) {
             try {
                 if (p.userId == null || p.userId.isEmpty()) p.userId = generateUserId();
-                p.photoPath = "";
+                p.photoPath = normalizePhotoUrl(p.photoPath);
                 a.put(new JSONObject()
                     .put("id", p.id)
                     .put("userId", p.userId)
@@ -361,7 +385,7 @@ final class Profiles {
                     .put("age", Math.max(0, p.age))
                     .put("desc", p.description == null ? "" : p.description)
                     .put("avatar", p.avatarIndex)
-                    .put("photo", "")
+                    .put("photo", p.photoPath)
                     .put("xp", p.xp)
                     .put("watched", p.watched)
                     .put("kid", p.kidMode)
@@ -458,7 +482,7 @@ final class Profiles {
         p.age = Math.max(0, Math.min(120, age));
         p.description = cleanText(description, 160);
         p.avatarIndex = Math.abs(avatarIndex) % AVATAR_ICONS.length;
-        p.photoPath = "";
+        p.photoPath = normalizePhotoUrl(photoPath);
         p.kidMode = kidMode;
         p.setPin(rawPin);
         p.createdAt = System.currentTimeMillis();
@@ -487,7 +511,7 @@ final class Profiles {
                 if (ageOrNull != null) p.age = Math.max(0, Math.min(120, ageOrNull));
                 if (descOrNull != null) p.description = cleanText(descOrNull, 160);
                 p.avatarIndex = Math.abs(avatarIndex) % AVATAR_ICONS.length;
-                p.photoPath = "";
+                if (photoPath != null) p.photoPath = normalizePhotoUrl(photoPath);
                 p.kidMode = kidMode;
                 if (rawPinOrNullToKeep != null) p.setPin(rawPinOrNullToKeep);
                 save(all);
@@ -516,11 +540,6 @@ final class Profiles {
     static synchronized boolean delete(String id) {
         List<Profile> all = list();
         if (all.size() <= 1) return false;
-        for (Profile p : all) {
-            if (p.id.equals(id) && p.photoPath != null && !p.photoPath.isEmpty()) {
-                new File(p.photoPath).delete();
-            }
-        }
         all.removeIf(p -> p.id.equals(id));
         if (id.equals(activeId)) {
             activeId = all.get(0).id;
@@ -1096,8 +1115,49 @@ final class Profiles {
     }
 
     static void bindAvatarImage(ImageView img, String customPhotoPath, int bundledResId, int reqPx) {
-        img.setTag(null);
         img.setImageResource(bundledResId);
+        final String url = normalizePhotoUrl(customPhotoPath);
+        if (url.isEmpty()) {
+            img.setTag(null);
+            return;
+        }
+        Bitmap cached = AVATAR_MEM_CACHE.get(url);
+        if (cached != null && !cached.isRecycled()) {
+            img.setTag(url);
+            img.setImageBitmap(cached);
+            return;
+        }
+        img.setTag(url);
+        final int targetPx = Math.max(128, reqPx);
+        AVATAR_IO.execute(() -> {
+            try (InputStream in = Warp.openPublic(url, 8000, 12000, "image/*,*/*;q=0.8")) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    total += n;
+                    if (total > 4 * 1024 * 1024) return;
+                    baos.write(buf, 0, n);
+                }
+                byte[] bytes = baos.toByteArray();
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                int sample = 1;
+                int longest = Math.max(bounds.outWidth, bounds.outHeight);
+                while (longest / sample > targetPx * 2) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = Math.max(1, sample);
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                if (bmp != null) {
+                    AVATAR_MEM_CACHE.put(url, bmp);
+                    App.main.post(() -> {
+                        if (url.equals(img.getTag())) img.setImageBitmap(bmp);
+                    });
+                }
+            } catch (Throwable ignored) { }
+        });
     }
 
     static String saveUriToAvatarFile(Context c, Uri uri) {
@@ -1328,13 +1388,14 @@ final class Profiles {
         sv.addView(box);
 
         final int[] picked = {existing != null ? Math.abs(existing.avatarIndex) % BUNDLED_RES.length : (8 + (list().size() % 11))};
+        final String[] pendingPhotoUrl = {existing != null ? normalizePhotoUrl(existing.photoPath) : ""};
         final String displayId = (existing != null && existing.userId != null && !existing.userId.isEmpty())
             ? existing.userId : generateUserId();
 
         // Live Circular Preview ("Marco Redondo")
         FrameLayout previewWrap = new FrameLayout(a);
         final int previewLv = existing != null ? existing.level() : 1;
-        FrameLayout previewCircle = circularAvatar(a, "", BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 88, 3, previewLv);
+        FrameLayout previewCircle = circularAvatar(a, pendingPhotoUrl[0], BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 88, 3, previewLv);
         FrameLayout.LayoutParams pvp = new FrameLayout.LayoutParams(Home.dp(a, 88), Home.dp(a, 88));
         pvp.gravity = Gravity.CENTER;
         previewWrap.addView(previewCircle, pvp);
@@ -1354,7 +1415,7 @@ final class Profiles {
         box.addView(idChip, idlp);
 
         Runnable refreshPreview = () ->
-            updateCircularAvatar(previewCircle, "", BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 3, previewLv, Home.dp(a, 172));
+            updateCircularAvatar(previewCircle, pendingPhotoUrl[0], BUNDLED_RES[picked[0]], AVATAR_COLORS[picked[0]], 3, previewLv, Home.dp(a, 172));
 
         EditText nameIn = WebActivity.field(a, App.t(R.string.profiles_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         nameIn.setTextColor(Home.TEXT);
@@ -1398,8 +1459,52 @@ final class Profiles {
         dslp.topMargin = Home.dp(a, 8);
         box.addView(descIn, dslp);
 
+        EditText photoUrlIn = WebActivity.field(a, "Enlace de foto de perfil (solo URL https://...)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        photoUrlIn.setTextColor(Home.TEXT);
+        photoUrlIn.setHintTextColor(Home.MUTED);
+        photoUrlIn.setBackground(Home.rounded(Home.CARD, Home.dp(a, 10)));
+        photoUrlIn.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
+        photoUrlIn.setSingleLine(true);
+        photoUrlIn.setText(pendingPhotoUrl[0]);
+        LinearLayout.LayoutParams phlp = new LinearLayout.LayoutParams(-1, -2);
+        phlp.topMargin = Home.dp(a, 8);
+        box.addView(photoUrlIn, phlp);
+
+        LinearLayout photoBtnRow = new LinearLayout(a);
+        LinearLayout.LayoutParams pbrLp = new LinearLayout.LayoutParams(-1, -2);
+        pbrLp.topMargin = Home.dp(a, 6);
+        TextView previewUrlBtn = actionBtn(a, "🔗 Probar enlace de foto", Home.CARD_HI, Home.ACCENT_LIGHT);
+        previewUrlBtn.setMinimumHeight(Home.dp(a, 48));
+        previewUrlBtn.setOnClickListener(v -> {
+            String raw = photoUrlIn.getText().toString().trim();
+            if (raw.isEmpty()) {
+                pendingPhotoUrl[0] = "";
+                refreshPreview.run();
+                return;
+            }
+            String norm = normalizePhotoUrl(raw);
+            if (norm.isEmpty()) {
+                Toast.makeText(a, "El enlace de la foto debe comenzar con http:// o https://", Toast.LENGTH_LONG).show();
+                return;
+            }
+            pendingPhotoUrl[0] = norm;
+            refreshPreview.run();
+        });
+        TextView clearUrlBtn = actionBtn(a, "Quitar foto URL", Home.CARD_HI, 0xFFF87171);
+        clearUrlBtn.setMinimumHeight(Home.dp(a, 48));
+        clearUrlBtn.setOnClickListener(v -> {
+            photoUrlIn.setText("");
+            pendingPhotoUrl[0] = "";
+            refreshPreview.run();
+        });
+        LinearLayout.LayoutParams pb1 = new LinearLayout.LayoutParams(0, -2, 1.3f);
+        pb1.rightMargin = Home.dp(a, 6);
+        photoBtnRow.addView(previewUrlBtn, pb1);
+        photoBtnRow.addView(clearUrlBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(photoBtnRow, pbrLp);
+
         TextView liteNote = new TextView(a);
-        liteNote.setText("⚡ Perfil ligero: solo guarda tus datos, listas y ajustes (cero fotos en disco para no ocupar espacio).");
+        liteNote.setText("⚡ Perfil ligero: guarda datos, listas y ajustes. Foto de perfil solo mediante enlace URL (sin ocupar espacio en el dispositivo).");
         liteNote.setTextColor(Home.GREEN);
         liteNote.setTextSize(11f);
         liteNote.setPadding(0, Home.dp(a, 8), 0, Home.dp(a, 2));
@@ -1696,13 +1801,19 @@ final class Profiles {
                     if (!ageStr.isEmpty()) ageVal = Math.max(0, Math.min(120, Integer.parseInt(ageStr)));
                 } catch (Exception ignored) { }
                 String descVal = descIn.getText().toString().trim();
+                String rawPhotoUrl = photoUrlIn.getText().toString().trim();
+                String cleanPhotoUrl = normalizePhotoUrl(rawPhotoUrl);
+                if (!rawPhotoUrl.isEmpty() && cleanPhotoUrl.isEmpty()) {
+                    Toast.makeText(a, "El enlace de la foto debe comenzar con http:// o https://", Toast.LENGTH_LONG).show();
+                    return;
+                }
                 String newPin = pinIn.getText().toString().trim();
                 if (!newPin.isEmpty() && (newPin.length() < 4 || newPin.length() > 8)) {
                     Toast.makeText(a, "El PIN debe tener entre 4 y 8 dígitos", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (existing == null) {
-                    Profile created = create(nm, picked[0], "", kid.isChecked(), newPin, nick, ageVal, descVal);
+                    Profile created = create(nm, picked[0], cleanPhotoUrl, kid.isChecked(), newPin, nick, ageVal, descVal);
                     created.userId = displayId;
                     save(list());
                     String remappedPattern = "";
@@ -1714,7 +1825,7 @@ final class Profiles {
                     Toast.makeText(a, App.t(R.string.profiles_created_ok, created.name), Toast.LENGTH_SHORT).show();
                 } else {
                     String pinAction = clearPin[0] ? "" : (newPin.isEmpty() ? null : newPin);
-                    update(existing.id, nm, picked[0], "", kid.isChecked(), pinAction, nick, ageVal, descVal);
+                    update(existing.id, nm, picked[0], cleanPhotoUrl, kid.isChecked(), pinAction, nick, ageVal, descVal);
                     updateSecurityAndBadge(existing.id,
                         kid.isChecked() ? "" : pendingPatternHash[0],
                         !kid.isChecked() && pendingFingerprint[0],

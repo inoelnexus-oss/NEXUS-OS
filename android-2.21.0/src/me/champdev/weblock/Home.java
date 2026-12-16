@@ -170,16 +170,32 @@ public class Home extends Activity {
         if (!NetSpeedGuard.isUltraSlow()) Warp.whenSettled(() -> App.io.execute(Iptv::sweep));
 
         if (tabs() && !launchHandled) {
-            launchHandled = true;
-            requestMissingPermissions(false);
-            Profiles.Profile curP = Profiles.current();
-            if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
-            else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
-            else page.postDelayed(this::maybeShowSupportPrompt, 2500);
+            if (enforceMandatoryNexusAuthIfNeeded()) {
+                pendingInitialPostAuth = true;
+            } else {
+                launchHandled = true;
+                requestMissingPermissions(false);
+                Profiles.Profile curP = Profiles.current();
+                if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
+                else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+                else page.postDelayed(this::maybeShowSupportPrompt, 2500);
+            }
         }
     }
 
     private static String verifiedPinProfileId = "";
+    private static boolean pendingInitialPostAuth = false;
+    private long lastAuthGateLaunchMs = 0L;
+
+    boolean enforceMandatoryNexusAuthIfNeeded() {
+        if (!tabs() || NhostVipManager.hasSession(this)) return false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastAuthGateLaunchMs > 1200L) {
+            lastAuthGateLaunchMs = now;
+            startActivity(NexusComposeActivity.openAuthGate(this));
+        }
+        return true;
+    }
 
     void applyVisualThemeColors() {
         NexusVipEntitlements.applyThemeToHomeConstants(this);
@@ -193,6 +209,15 @@ public class Home extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (enforceMandatoryNexusAuthIfNeeded()) return;
+        if (pendingInitialPostAuth && tabs() && !launchHandled) {
+            pendingInitialPostAuth = false;
+            launchHandled = true;
+            requestMissingPermissions(false);
+            Profiles.Profile curP = Profiles.current();
+            if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
+            else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+        }
         NexusVipEntitlements.applyThemeToHomeConstants(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -2918,7 +2943,7 @@ public class Home extends Activity {
         TextView introVal = new TextView(this);
         boolean introOn = IntroActivity.isEnabled();
         secBox.addView(settingRow(R.drawable.ic_movie, "🎬 Video de presentación al iniciar",
-            "Intro animado estilo anime al abrir NEXUS OS (puedes saltarlo en 1 toque)", introVal, v -> {
+            "Video animado de bienvenida al abrir NEXUS OS (puedes saltarlo en 1 toque)", introVal, v -> {
                 IntroActivity.setEnabled(!introOn);
                 rebuild();
             }));
@@ -3034,7 +3059,7 @@ public class Home extends Activity {
 
         TextView guideVal = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_info, "📖 Guía Completa de NEXUS OS y Nexus VIP",
-            "Aprende cada función de la app, búsqueda multi-fuente, YouTube NewPipe, 12 hilos y beneficios VIP",
+            "Aprende cada función de la app, búsqueda multi-fuente, YouTube sin anuncios, 12 hilos y beneficios VIP",
             guideVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE))));
         guideVal.setText("VER GUÍA");
         guideVal.setTextColor(GREEN);
@@ -3395,15 +3420,15 @@ public class Home extends Activity {
         section(App.t(R.string.support_section_title), R.drawable.ic_wallet, true);
         TextView vipSettingVal = new TextView(this);
         boolean vipActive = NexusVipEntitlements.isVipUnlocked(this);
-        boolean nhostSignedIn = NhostVipManager.hasSession(this);
+        boolean nexusSignedIn = NhostVipManager.hasSession(this);
         secBox.addView(settingRow(R.drawable.ic_sparkle,
-            "👑 Plan Nexus VIP (7 USDT BEP-20/mes)",
-            nhostSignedIn
-                ? "Sesión Nhost activa · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP"
-                : "Iniciar sesión (opcional) · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP",
+            "👑 Cuenta Nexus OS y Plan VIP (7 USDT BEP-20/mes)",
+            nexusSignedIn
+                ? "Cuenta Nexus OS activa · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP"
+                : "Inicia sesión en Nexus OS · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP",
             vipSettingVal,
             v -> AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP))));
-        vipSettingVal.setText(vipActive ? "VIP ACTIVO" : (nhostSignedIn ? "OBTENER VIP" : "CUENTA / VIP"));
+        vipSettingVal.setText(vipActive ? "VIP ACTIVO" : (nexusSignedIn ? "OBTENER VIP" : "INICIAR SESIÓN"));
         vipSettingVal.setTextColor(vipActive ? GREEN : AMBER);
         secBox.addView(settingRow(R.drawable.ic_nearby, App.t(R.string.nearby_share_title), App.t(R.string.nearby_share_help), null,
             v -> startActivity(new Intent(this, NearbyShareActivity.class))));
@@ -3474,20 +3499,20 @@ public class Home extends Activity {
         card.addView(ttl);
 
         TextView lead = text(
-            "Nexus OS reúne en una sola app gratis lo que en otras plataformas cuesta más de $60 USD al mes — sin anuncios y optimizado hasta para conexiones lentas.",
+            "Nexus OS reúne en una sola aplicación todo tu entretenimiento multimedia: sin anuncios, con descargas rápidas y optimizado incluso para conexiones lentas.",
             sp(13, 12), MUTED, false);
         lead.setPadding(0, 0, 0, dp(12));
         card.addView(lead);
 
         String[][] vsRows = {
-            {"🔥 Mejor que Crunchyroll Premium",
-                "Anime + Manga en un solo lugar con Seanime, MangaDex (del Cap. 1 al último) y lectura rápida optimizada en caché offline."},
-            {"🎬 Mejor que Netflix Premium",
-                "Películas y series en múltiples servidores y P2P Torrents con LibVLC: puedes ver mientras se descarga o guardarlo offline sin bloqueos de hogar."},
-            {"⚡ Mejor que HBO Max, Paramount+ y Disney+",
-                "Todo el catálogo mundial en una sola app + canales IPTV internacionales, deportes en vivo, caché offline sin internet y modo ahorro de datos 100 KB/s."},
-            {"🚀 Funciones únicas que ninguna tiene",
-                "Perfiles tipo videojuego con Niveles y Marcos, barra deslizable con navegador Google y envíos por Wi-Fi/Bluetooth tipo Zapya donde los perfiles se ven entre sí."}
+            {"🔥 Anime y Manga en un solo lugar",
+                "Catálogo completo de anime y lectura rápida de manga con caché offline para leer sin conexión."},
+            {"🎬 Películas y Series en múltiples servidores",
+                "Múltiples fuentes y P2P Torrents integrados: puedes reproducir mientras descarga o guardarlo offline."},
+            {"⚡ IPTV, Deportes y Modo Ahorro 50-100 KB/s",
+                "Canales de TV en vivo internacionales, deportes, modo offline y optimización automática para redes lentas."},
+            {"🚀 Perfiles con foto URL y Envío Local",
+                "Perfiles personalizables con foto por enlace URL, niveles, barra deslizable multi-función y envío cercano por Wi-Fi/Bluetooth."}
         };
         for (String[] row : vsRows) {
             LinearLayout box = new LinearLayout(this);
@@ -3698,10 +3723,6 @@ public class Home extends Activity {
 
     void maybeShowSupportPrompt() {
         if (isFinishing() || isDestroyed()) return;
-        if (NhostVipManager.recordAppLaunchAndShouldPromptLogin(this)) {
-            showOptionalNhostLoginSuggestionDialog();
-            return;
-        }
         int launches = App.prefs.getInt("support_prompt_launches", 0) + 1;
         long lastShown = App.prefs.getLong("support_prompt_ts", 0L);
         long now = System.currentTimeMillis();
@@ -3709,17 +3730,6 @@ public class Home extends Activity {
         boolean due = (launches == 2 && lastShown == 0L) || (now - lastShown >= 24L * 3600 * 1000 && launches % 3 == 0);
         if (!due) return;
         showSupportInviteDialog();
-    }
-
-    void showOptionalNhostLoginSuggestionDialog() {
-        if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this)
-            .setTitle("👤 Cuenta Nexus VIP (Opcional)")
-            .setMessage("Puedes seguir usando NEXUS OS gratis sin cuenta. Si inicias sesión en Nhost podrás verificar pagos de 7 USDT BEP-20 y sincronizar tu estado VIP.")
-            .setPositiveButton("Ir a Cuenta / VIP", (d, w) ->
-                AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP)))
-            .setNegativeButton("Seguir sin cuenta", null)
-            .show();
     }
 
     void showSupportInviteDialog() {

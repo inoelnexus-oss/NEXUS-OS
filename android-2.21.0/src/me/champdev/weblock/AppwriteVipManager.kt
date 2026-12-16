@@ -225,7 +225,7 @@ object AppwriteVipManager {
             Result.failure(Exception(mapAppwriteError(e)))
         } catch (e: Exception) {
             Log.w(TAG, "Error de red leyendo esVIP: ${e.message}")
-            Result.failure(Exception("Sin conexión con el servidor Appwrite. Verifica WARP o tu red."))
+            Result.failure(Exception("Sin conexión con el servidor Nexus OS. Verifica WARP o tu red."))
         }
     }
 
@@ -240,7 +240,7 @@ object AppwriteVipManager {
         val appCtx = context.applicationContext
         val cfg = getConfig(appCtx)
         if (!cfg.isConfigured) {
-            return@withContext Result.failure(Exception("Configura primero tu Project ID de Appwrite."))
+            return@withContext Result.failure(Exception("Configura primero los parámetros del servidor Nexus OS."))
         }
         if (email.isBlank() || password.length < 8) {
             return@withContext Result.failure(Exception("Ingresa un correo válido y contraseña (mínimo 8 caracteres)."))
@@ -274,7 +274,7 @@ object AppwriteVipManager {
         val appCtx = context.applicationContext
         val cfg = getConfig(appCtx)
         if (!cfg.isConfigured) {
-            return@withContext Result.failure(Exception("Configura primero tu Project ID de Appwrite."))
+            return@withContext Result.failure(Exception("Configura primero los parámetros del servidor Nexus OS."))
         }
         if (email.isBlank() || password.length < 8) {
             return@withContext Result.failure(Exception("Correo inválido o contraseña menor a 8 caracteres."))
@@ -324,7 +324,7 @@ object AppwriteVipManager {
         val appCtx = context.applicationContext
         val cfg = getConfig(appCtx)
         if (!cfg.isConfigured) {
-            return@withContext Result.failure(Exception("Configura primero tu Project ID de Appwrite."))
+            return@withContext Result.failure(Exception("Configura primero los parámetros del servidor Nexus OS."))
         }
 
         try {
@@ -410,7 +410,7 @@ object AppwriteVipManager {
         val appCtx = context.applicationContext
         val cfg = getConfig(appCtx)
         if (!cfg.isConfigured) {
-            return@withContext Result.failure(Exception("Configura primero tu Project ID de Appwrite."))
+            return@withContext Result.failure(Exception("Configura primero los parámetros del servidor Nexus OS."))
         }
         val cleanTarget = targetId.trim()
         if (action != "list" && cleanTarget.isEmpty()) {
@@ -549,10 +549,10 @@ object AppwriteVipManager {
     private fun mapAppwriteError(e: AppwriteException): String {
         return when (e.code) {
             401 -> "Sesión expirada o credenciales incorrectas."
-            404 -> "Proyecto o función Appwrite no encontrada. Revisa el Project ID."
+            404 -> "Servicio o función de Nexus OS no encontrada. Revisa la configuración."
             409 -> "Ya existe una cuenta registrada con ese correo."
             429 -> "Demasiados intentos. Espera un minuto e intenta de nuevo."
-            else -> e.message?.takeIf { it.isNotBlank() } ?: "Error de Appwrite (código ${e.code})."
+            else -> e.message?.takeIf { it.isNotBlank() } ?: "Error del servidor Nexus OS (código ${e.code})."
         }
     }
 }

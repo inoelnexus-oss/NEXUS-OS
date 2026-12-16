@@ -88,7 +88,7 @@ fun NexusGuideScreen() {
                 summary = "Todo el entretenimiento reunido con diseño rápido para pantalla táctil y Android TV.",
                 bullets = listOf(
                     "Pestañas y Catálogo: Películas, Series, Anime, Doramas, Mangas/Manhwas, TV en vivo e IPTV.",
-                    "Barra deslizable multifunciones: acceso en un toque a Búsqueda Universal, YouTube NewPipe, Navegador Web, Zona +18 (con bloqueo), Descargas, Nexus VIP y esta Guía.",
+                    "Barra deslizable multifunciones: acceso en un toque a Búsqueda Universal, YouTube Sin Anuncios, Navegador Web, Zona +18 (con bloqueo), Descargas, Nexus VIP y esta Guía.",
                     "Comentarios por contenido: en cada película, serie, anime o dorama puedes dejar comentarios de solo texto y emojis (normales o especiales, sin fotos)."
                 )
             ),
@@ -116,25 +116,25 @@ fun NexusGuideScreen() {
                 )
             ),
             GuideSection(
-                title = "YouTube Integrado (Motor NewPipe)",
-                badge = "Sin Login Obligatorio",
+                title = "YouTube Integrado Sin Anuncios",
+                badge = "Motor Nativo",
                 accent = Color(0xFFEF4444),
                 icon = Icons.Filled.PlayCircleOutline,
-                summary = "Explora, reproduce y descarga videos o audio real de YouTube con estilo moderno tipo NewPipe desde la barra deslizable.",
+                summary = "Explora, reproduce y descarga videos o audio real de YouTube sin anuncios desde la barra deslizable.",
                 bullets = listOf(
                     "Descargas reales MP4/M4A/WebM sin errores de códec ni de servidor.",
-                    "Cuenta opcional: puedes ver y descargar cualquier video sin iniciar sesión, o iniciar sesión con Google de forma opcional para tus suscripciones e historial."
+                    "Vinculación opcional de canal de YouTube/Google: puedes ver y descargar cualquier video con tu cuenta Nexus OS, o vincular tu canal para suscripciones e historial."
                 )
             ),
             GuideSection(
-                title = "Perfiles Ligeros y Código ID Único",
-                badge = "0 MB en Fotos",
+                title = "Perfiles Ligeros, Foto por URL y Código ID Único",
+                badge = "0 MB en Disco",
                 accent = Color(0xFF2DD4BF),
                 icon = Icons.Filled.Badge,
-                summary = "Cada perfil se crea con identificador único (NX-XXXXXX) sin guardar imágenes ni archivos pesados.",
+                summary = "Cada perfil se crea con identificador único (NX-XXXXXX) y admite foto de perfil mediante enlace URL sin guardar archivos en el teléfono.",
                 bullets = listOf(
-                    "Datos del perfil: Nombre, Apodo, Edad, Descripción, Mis Listas, Sitios Guardados y Configuraciones.",
-                    "Sin espacio desperdiciado: no guarda fotos ni avatares descargados en disco; solo usa iconos integrados ultra ligeros.",
+                    "Datos del perfil: Nombre, Apodo, Edad, Descripción, enlace URL de foto de perfil (opcional), Mis Listas, Sitios Guardados y Configuraciones.",
+                    "Sin espacio desperdiciado: las fotos se cargan solo por enlace http/https en memoria RAM y nunca se almacenan imágenes en disco.",
                     "ID copiable: comparte tu ID (NX-XXXXXX o ID de cuenta) fácilmente con un toque."
                 )
             ),
@@ -154,7 +154,7 @@ fun NexusGuideScreen() {
                 badge = "VIP",
                 accent = Color(0xFFFBBF24),
                 icon = Icons.Filled.WorkspacePremium,
-                summary = "Membresía mensual pagada en USDT red BEP-20 (BSC) desde cualquier billetera, verificada automáticamente en Appwrite.",
+                summary = "Membresía mensual pagada en USDT red BEP-20 (BSC) desde cualquier billetera, verificada automáticamente en el servidor de Nexus OS.",
                 bullets = listOf(
                     "⚡ Hasta 12 hilos simultáneos de descarga (Gratis: máximo 2).",
                     "🚀 Velocidad de descarga ilimitada en videos, YouTube y torrents (Gratis: máximo 50 MB/s).",
@@ -176,14 +176,14 @@ fun NexusGuideScreen() {
                 )
             ),
             GuideSection(
-                title = "Cuenta Opcional y Privacidad",
-                badge = "Libre",
+                title = "Cuenta Nexus OS y Privacidad",
+                badge = "VIP Opcional",
                 accent = Color(0xFF60A5FA),
                 icon = Icons.Filled.ChatBubbleOutline,
-                summary = "Usa Nexus OS como prefieras: todo funciona al instante sin crear cuenta, o inicia sesión gratis para sincronizar VIP y comentarios.",
+                summary = "Inicia sesión o crea tu cuenta en Nexus OS para entrar a la app y disfrutar todo el contenido; comprar Nexus VIP es opcional.",
                 bullets = listOf(
-                    "Las cuentas gratuitas tienen exactamente los mismos derechos de reproducción HD, comentarios, YouTube y búsqueda que un usuario invitado.",
-                    "La app nunca escribe directamente tu estado VIP: solo Appwrite verifica pagos o asignaciones del servidor."
+                    "Tu cuenta gratuita en Nexus OS te da acceso completo a reproducción HD, búsqueda universal, YouTube sin anuncios, TV/IPTV y comentarios.",
+                    "La app nunca escribe directamente tu estado VIP: solo el servidor de Nexus OS verifica pagos USDT BEP-20 o asignaciones oficiales."
                 )
             )
         )
@@ -233,7 +233,7 @@ fun NexusGuideScreen() {
                             }
                         }
                         Text(
-                            text = "Manual interactivo con cada función de la aplicación, búsqueda multirepositorio, descargas NewPipe, perfiles ligeros sin fotos y beneficios de Nexus VIP.",
+                            text = "Manual interactivo con cada función de la aplicación, búsqueda multirepositorio, descargas de YouTube sin anuncios, perfiles ligeros con foto por enlace URL y beneficios de Nexus VIP.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

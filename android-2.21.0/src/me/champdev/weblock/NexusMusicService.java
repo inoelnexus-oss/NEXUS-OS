@@ -1015,7 +1015,7 @@ public class NexusMusicService extends Service {
             .setContentTitle(t.title == null || t.title.isEmpty() ? "NEXUS Música" : t.title)
             .setContentText((t.artist == null || t.artist.isEmpty() ? t.source : t.artist)
                 + (audioFx.getVolumePercent() > 100 ? " · Vol " + audioFx.getVolumePercent() + "%" : ""))
-            .setSubText(t.isLive ? "NEXUS Player · EN VIVO" : "NEXUS Player · Lark Pro")
+            .setSubText(t.isLive ? "NEXUS Player · EN VIVO" : "NEXUS Player · Audio Pro")
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

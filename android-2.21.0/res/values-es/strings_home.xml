@@ -214,7 +214,7 @@
     <string name="home_clear_web_help">Cookies, inicios de sesión, caché y datos guardados de todos los sitios.</string>
     <string name="home_web_cleared">Datos de sitios borrados</string>
     <string name="home_donate">Donar</string>
-    <string name="home_donate_help">Nexus OS es gratis, sin anuncios y sin cuenta. Si te ahorra tiempo, puedes apoyar su desarrollo.</string>
+    <string name="home_donate_help">Nexus OS es gratis y libre de anuncios. Si te ahorra tiempo, puedes apoyar su desarrollo.</string>
     <string name="home_about">Acerca de</string>
     <string name="home_about_version_title">Versión oficial</string>
     <string name="home_about_version_help">NEXUS OS · Compilación oficial V1.0 (32/64 bits, TV y PC)</string>
@@ -250,7 +250,7 @@
     <string name="support_prompt_msg">NEXUS OS es 100% gratis y sin anuncios.\n\nSi te gusta la app, suscríbete al canal oficial de Inoel Nexus o apoya el proyecto donando USDT (red BEP20).</string>
     <string name="home_tab_mangas">Mangas</string>
     <string name="nearby_share_title">Enviar / Recibir Cercanos (Wi-Fi / BT)</string>
-    <string name="nearby_share_help">Envía y recibe videos, imágenes, APKs o cualquier archivo entre teléfonos cercanos a alta velocidad (tipo Zapya)</string>
+    <string name="nearby_share_help">Envía y recibe videos, imágenes, APKs o cualquier archivo entre teléfonos cercanos a alta velocidad</string>
     <string name="support_hero_badge">COMUNIDAD VIP NEXUS OS · @InoelNexus</string>
     <string name="support_perks_line">✓ Cero anuncios · ✓ Stremio / Kodi / Seanime activos · ✓ Torrents P2P y Manga Offline</string>
     <string name="donate_hero_badge">APOYA EL PROYECTO · RED BNB SMART CHAIN (BEP20)</string>
@@ -291,7 +291,7 @@
     <string name="doramas_add_site_title">Agregar web de Doramas</string>
     <string name="doramas_add_site_hint">https://ejemplo-doramas.com</string>
     <string name="why_nexus_title">¿Por qué usar NEXUS OS?</string>
-    <string name="why_nexus_help">Por qué supera a Crunchyroll, Netflix, HBO Max, Paramount+ y Disney+ · Próximas mejoras</string>
+    <string name="why_nexus_help">Todo lo que incluye NEXUS OS: catálogo, IPTV, torrents y próximas mejoras</string>
     <string name="why_nexus_badge">Nexus OS · SUPERIOR A TODAS LAS PLATAFORMAS</string>
     <string name="why_nexus_report_btn">🐛 Reportar cualquier error</string>
     <string name="home_fav_mangas">"♥  Mangas Favoritos"</string>

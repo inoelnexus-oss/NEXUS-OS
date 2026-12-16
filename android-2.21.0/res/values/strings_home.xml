@@ -214,7 +214,7 @@
     <string name="home_clear_web_help">Cookies, logins, cache and saved data of every site.</string>
     <string name="home_web_cleared">Website data cleared</string>
     <string name="home_donate">Donate</string>
-    <string name="home_donate_help">Nexus OS is free, with no ads and no account. If it saves you time, you can support its development.</string>
+    <string name="home_donate_help">Nexus OS is free and has no ads. If it saves you time, you can support its development.</string>
     <string name="home_about">About</string>
     <string name="home_about_version_title">Official version</string>
     <string name="home_about_version_help">NEXUS OS · Official release V1.0 (32/64-bit, TV &amp; PC)</string>
@@ -250,7 +250,7 @@
     <string name="support_prompt_msg">NEXUS OS is 100% free with zero ads.\n\nIf you enjoy the app, subscribe to Inoel Nexus on YouTube or support development with USDT (BEP20).</string>
     <string name="home_tab_mangas">Mangas</string>
     <string name="nearby_share_title">Nearby Share (Wi-Fi / Bluetooth)</string>
-    <string name="nearby_share_help">Send &amp; receive videos, images, APKs or any file between nearby phones at high speed (Zapya-style)</string>
+    <string name="nearby_share_help">Send &amp; receive videos, images, APKs or any file between nearby phones at high speed</string>
     <string name="support_hero_badge">NEXUS OS VIP COMMUNITY · @InoelNexus</string>
     <string name="support_perks_line">✓ Zero ads · ✓ Stremio / Kodi / Seanime active · ✓ P2P Torrents &amp; Offline Manga</string>
     <string name="donate_hero_badge">SUPPORT DEVELOPMENT · BNB SMART CHAIN (BEP20)</string>
@@ -291,7 +291,7 @@
     <string name="doramas_add_site_title">Add Dorama Website</string>
     <string name="doramas_add_site_hint">https://example-doramas.com</string>
     <string name="why_nexus_title">Why use NEXUS OS?</string>
-    <string name="why_nexus_help">How it beats Crunchyroll, Netflix, HBO Max, Paramount+ &amp; Disney+ · Future updates</string>
+    <string name="why_nexus_help">Everything NEXUS OS includes: catalog, IPTV, torrents &amp; upcoming improvements</string>
     <string name="why_nexus_badge">Nexus OS · BEYOND STREAMING SUBSCRIPTIONS</string>
     <string name="why_nexus_report_btn">🐛 Report any bug</string>
     <string name="home_fav_mangas">"♥  Favorite Mangas"</string>

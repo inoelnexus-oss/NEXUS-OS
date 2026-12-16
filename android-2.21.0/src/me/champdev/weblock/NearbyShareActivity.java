@@ -3032,7 +3032,7 @@ public class NearbyShareActivity extends Home {
                 if (seg.startsWith("S:")) out.ssid = seg.substring(2);
                 else if (seg.startsWith("P:")) out.password = seg.substring(2);
             }
-            out.name = out.ssid.isEmpty() ? "Zapya / Wi-Fi Direct" : out.ssid;
+            out.name = out.ssid.isEmpty() ? "Wi-Fi Direct / LAN" : out.ssid;
             return out;
         }
 
@@ -3043,7 +3043,7 @@ public class NearbyShareActivity extends Home {
                 out.ssid = u.getQueryParameter("ssid") != null ? u.getQueryParameter("ssid") : "";
                 out.password = u.getQueryParameter("pwd") != null ? u.getQueryParameter("pwd") : (u.getQueryParameter("p") != null ? u.getQueryParameter("p") : "");
                 out.host = u.getHost() != null ? u.getHost() : "";
-                out.name = !out.ssid.isEmpty() ? out.ssid : (!out.host.isEmpty() ? out.host : "Zapya");
+                out.name = !out.ssid.isEmpty() ? out.ssid : (!out.host.isEmpty() ? out.host : "Dispositivo Wi-Fi");
                 return out;
             }
             if (u.getHost() != null && !u.getHost().isEmpty()) {

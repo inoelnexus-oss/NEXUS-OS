@@ -257,7 +257,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                 nhostAuthUrl = cfg.authUrl,
                 nhostGraphqlUrl = cfg.graphqlUrl,
                 nhostFunctionsUrl = cfg.functionsUrl,
-                vipMessage = "Endpoints Nhost guardados."
+                vipMessage = "Endpoints de Nexus OS guardados."
             )
         }
         refreshVipStatus(showFeedback = true)
@@ -283,8 +283,8 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                         state is VipStatusState.Loaded ->
                             "Estado consultado en GraphQL: esVIP = false."
                         state is VipStatusState.SignedOut ->
-                            "Nhost conectado. Inicia sesión opcionalmente para ver tu esVIP."
-                        else -> "Revisa los endpoints Nhost."
+                            "Servidor Nexus OS conectado. Inicia sesión para acceder a la app y ver tu esVIP."
+                        else -> "Revisa los endpoints del servidor Nexus OS."
                     }
                     _uiState.update {
                         it.copy(
@@ -297,7 +297,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     if (showFeedback && feedback.isNotEmpty()) postMessage(feedback)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "No se pudo consultar el estado VIP en Nhost."
+                    val msg = err.message ?: "No se pudo consultar el estado de tu cuenta Nexus OS."
                     _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
                     if (showFeedback) postMessage(msg)
                 }
@@ -308,7 +308,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun signInVip(email: String, password: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.vipBusy) return
-        _uiState.update { it.copy(vipBusy = true, vipMessage = "Iniciando sesión en Nhost…") }
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Iniciando sesión en Nexus OS…") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = NhostVipManager.signIn(ctx, email, password)
             res.fold(
@@ -322,7 +322,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                         (state as? VipStatusState.Loaded)?.account?.isGodMode == true) {
                         "✓ Sesión iniciada · Nexus VIP activo"
                     } else {
-                        "✓ Sesión iniciada en Nhost"
+                        "✓ Sesión iniciada en Nexus OS"
                     }
                     _uiState.update {
                         it.copy(
@@ -346,12 +346,12 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun signUpVip(name: String, email: String, password: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.vipBusy) return
-        _uiState.update { it.copy(vipBusy = true, vipMessage = "Creando cuenta en Nhost…") }
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Creando cuenta en Nexus OS…") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = NhostVipManager.signUp(ctx, name, email, password)
             res.fold(
                 onSuccess = { state ->
-                    val msg = "✓ Cuenta Nhost creada y sesión iniciada."
+                    val msg = "✓ Cuenta Nexus OS creada y sesión iniciada."
                     _uiState.update { it.copy(vipBusy = false, vipState = state, vipMessage = msg) }
                     postMessage(msg)
                 },
@@ -377,7 +377,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     adminTarget = null,
                     adminUsers = emptyList(),
                     adminMessage = "",
-                    vipMessage = "Sesión Nhost cerrada."
+                    vipMessage = "Sesión de Nexus OS cerrada."
                 )
             }
             postMessage("Sesión cerrada")
@@ -423,7 +423,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun adminLoadProfiles() {
         val ctx = getApplication<Application>()
         if (_uiState.value.adminBusy) return
-        _uiState.update { it.copy(adminBusy = true, adminMessage = "Cargando perfiles desde Nhost…") }
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Cargando perfiles desde Nexus OS…") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = NhostVipManager.adminListProfiles(ctx)
             res.fold(
@@ -448,7 +448,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun adminLookupVip(targetId: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.adminBusy) return
-        _uiState.update { it.copy(adminBusy = true, adminMessage = "Buscando perfil en Nhost…") }
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Buscando perfil en Nexus OS…") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = NhostVipManager.adminManageVip(ctx, "lookup", targetId)
             res.fold(

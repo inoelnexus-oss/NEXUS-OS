@@ -30,9 +30,9 @@ La interfaz se adapta dinámicamente tanto a **pantallas táctiles (smartphones 
 
 ---
 
-## 💎 Sistema VIP — 7 USDT
+## 💎 Cuenta Nexus OS y Sistema VIP — 7 USDT
 
-Desbloquea todo el potencial sin restricciones con el pase **VIP de Nexus OS por solo 7 USDT**:
+El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita de **Nexus OS**. El pase **VIP de Nexus OS** sigue siendo **opcional** y desbloquea todo el potencial sin restricciones por solo **7 USDT**:
 
 | Característica | Versión Gratuita | Nexus OS VIP (7 USDT) |
 | :--- | :--- | :--- |
@@ -79,7 +79,7 @@ Desbloquea todo el potencial sin restricciones con el pase **VIP de Nexus OS por
   * Subtítulos con descarga desde **OpenSubtitles**, traducción en vivo, ajuste de desfase y **auto-sincronización por detección de voz**.
   * Bucle **A-B**, marcas personalizadas de Intro/Outro, botón flotante *Saltar Intro/Recap*, modo **Picture-in-Picture (PiP)** y **Watch Party** sincronizada en tiempo real con chat.
 
-### 🎵 5. NEXUS Player (Centro Offline + Hub Musical estilo Lark Player)
+### 🎵 5. NEXUS Player (Centro Offline + Hub Musical)
 * **Videos y Series Offline:** Escaneo inteligente de almacenamiento que agrupa capítulos locales en orden (`1, 2, 3...`), detecta subtítulos `.srt / .ass / .vtt` y recuerda el punto exacto de reproducción.
 * **Hub de Música Completo:** Reproducción en segundo plano con letras sincronizadas (`.lrc`) y editor integrado, ecualizador de 5 bandas, **BassBoost**, **Virtualizer 3D**, Boost 300% y editor de carátulas y metadatos **ID3**.
 

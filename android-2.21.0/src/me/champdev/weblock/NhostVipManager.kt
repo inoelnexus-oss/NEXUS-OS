@@ -82,6 +82,9 @@ object NhostVipManager {
     }
 
     @JvmStatic
+    fun isLoginRequired(context: Context): Boolean = !hasSession(context)
+
+    @JvmStatic
     fun accessToken(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
         return prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
@@ -208,7 +211,7 @@ object NhostVipManager {
             return@runCatching VipStatusState.SignedOut
         }
         if (!userResp.isSuccess) {
-            throw IOException(extractErrorMessage(userResp.body, "Error consultando sesión Nhost (${userResp.code})"))
+            throw IOException(extractErrorMessage(userResp.body, "Error consultando sesión Nexus OS (${userResp.code})"))
         }
 
         val userObj = JSONObject(userResp.body)
@@ -301,7 +304,7 @@ object NhostVipManager {
             throw IOException(extractErrorMessage(resp.body, "Correo o contraseña incorrectos (${resp.code})."))
         }
         extractAndPersistTokens(context, resp.body)
-            ?: throw IOException("Nhost Auth no devolvió un token de sesión válido.")
+            ?: throw IOException("El servidor Nexus OS no devolvió un token de sesión válido.")
         readVipStatus(context).getOrThrow()
     }
 

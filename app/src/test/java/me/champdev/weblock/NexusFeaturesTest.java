@@ -4071,4 +4071,55 @@ public class NexusFeaturesTest {
         assertEquals("https://www.youtube.com/api/timedtext?v=abc&lang=es&fmt=srt",
             YouTubeEngine.ensureSubtitleUrlFormat(baseSub + "&fmt=vtt", "srt"));
     }
+
+    // 68. URL-Only Profile Photos (http/https only, stored strictly as URL without writing disk files)
+    @Test
+    public void urlOnlyProfilePhotos_acceptsHttpLinksAndWritesNoDiskFiles() {
+        assertEquals("https://cdn.example.com/avatar.png",
+            Profiles.normalizePhotoUrl("  https://cdn.example.com/avatar.png  "));
+        assertEquals("http://example.org/pic.jpg?size=large",
+            Profiles.normalizePhotoUrl("http://example.org/pic.jpg?size=large"));
+        assertEquals("", Profiles.normalizePhotoUrl("/storage/emulated/0/photo.jpg"));
+        assertEquals("", Profiles.normalizePhotoUrl("file:///sdcard/avatar.png"));
+        assertEquals("", Profiles.normalizePhotoUrl("javascript:alert(1)"));
+        assertEquals("", Profiles.normalizePhotoUrl("https://bad host/img.png"));
+        assertEquals("", Profiles.normalizePhotoUrl("   "));
+
+        String validUrl = "https://images.nexusos.example/u/hero_avatar.webp";
+        Profiles.Profile p = Profiles.create("Nova", 3, "  " + validUrl + " ", false, "");
+        assertEquals(validUrl, p.photoPath);
+        assertTrue(p.hasCustomPhoto());
+
+        String nextUrl = "https://images.nexusos.example/u/hero_v2.png";
+        Profiles.update(p.id, "Nova", 3, nextUrl, false, "", "NovaPrime", 22, "URL avatar");
+        Profiles.Profile reloaded = null;
+        for (Profiles.Profile candidate : Profiles.list()) {
+            if (p.id.equals(candidate.id)) {
+                reloaded = candidate;
+                break;
+            }
+        }
+        assertNotNull(reloaded);
+        assertEquals(nextUrl, reloaded.photoPath);
+        assertTrue(reloaded.hasCustomPhoto());
+
+        Profiles.update(p.id, "Nova", 3, "file:///local/bad.png", false, "", "NovaPrime", 22, "Cleared");
+        for (Profiles.Profile candidate : Profiles.list()) {
+            if (p.id.equals(candidate.id)) {
+                reloaded = candidate;
+                break;
+            }
+        }
+        assertNotNull(reloaded);
+        assertEquals("", reloaded.photoPath);
+        assertFalse(reloaded.hasCustomPhoto());
+
+        File avatarsDir = Profiles.avatarDir();
+        if (avatarsDir != null && avatarsDir.exists()) {
+            String[] files = avatarsDir.list();
+            assertTrue("Avatars directory must remain empty for URL-only photos", files == null || files.length == 0);
+        }
+        Profiles.delete(p.id);
+    }
 }
+

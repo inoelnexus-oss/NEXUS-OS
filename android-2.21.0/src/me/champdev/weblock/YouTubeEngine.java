@@ -717,7 +717,7 @@ final class YouTubeEngine {
         if ((continuation == null || continuation.isEmpty()) && "all".equals(cat)) {
             tryNewPipeTrending(reg, out);
             if (!out.videos.isEmpty()) {
-                out.sourceLabel = "NewPipeExtractor (" + reg + ")";
+                out.sourceLabel = "NEXUS Video (" + reg + ")";
                 return out;
             }
         }
@@ -820,7 +820,7 @@ final class YouTubeEngine {
         if (isFirstPage && !"recent".equals(filter) && !"live".equals(filter)) {
             tryNewPipeSearch(effectiveQuery, isShortsFilter ? "all" : filter, reg, out);
             if (!out.videos.isEmpty() || !out.channels.isEmpty()) {
-                out.sourceLabel = isShortsFilter ? "Shorts Search (NewPipe)" : "NewPipeExtractor Search";
+                out.sourceLabel = isShortsFilter ? "Shorts Search (NEXUS)" : "NEXUS Video Search";
                 finishSearchPostProcess(out, filter, isFirstPage);
                 return out;
             }
@@ -2479,7 +2479,7 @@ final class YouTubeEngine {
             if (hls != null && !hls.isEmpty()) {
                 if (b.hlsUrl.isEmpty()) b.hlsUrl = hls;
                 StreamOption hlsOpt = new StreamOption();
-                hlsOpt.label = "Auto HD (NewPipe HLS Sin Anuncios)";
+                hlsOpt.label = "Auto HD (NEXUS HLS Sin Anuncios)";
                 hlsOpt.url = hls;
                 hlsOpt.mime = "application/x-mpegURL";
                 hlsOpt.isHls = true;
@@ -2546,7 +2546,7 @@ final class YouTubeEngine {
 
                     boolean hasMultiLang = !langCode.isEmpty() || !rawTrackName.isEmpty() || isDubbed;
                     StreamOption ao = new StreamOption();
-                    ao.label = "Solo Audio " + fmtUpper + (hasMultiLang ? " · " + trackLabel : "") + (br > 0 ? " · " + br + " kbps" : "") + " (NewPipe)";
+                    ao.label = "Solo Audio " + fmtUpper + (hasMultiLang ? " · " + trackLabel : "") + (br > 0 ? " · " + br + " kbps" : "") + " (NEXUS)";
                     ao.url = au;
                     ao.mime = mime;
                     ao.ext = ext;
@@ -2597,7 +2597,7 @@ final class YouTubeEngine {
                     String mime = (vs.getFormat() != null && vs.getFormat().getMimeType() != null && !vs.getFormat().getMimeType().isEmpty())
                         ? vs.getFormat().getMimeType() : "video/mp4";
                     StreamOption so = new StreamOption();
-                    so.label = resLabel + " " + ext.toUpperCase(Locale.US) + " Directo (NewPipe)";
+                    so.label = resLabel + " " + ext.toUpperCase(Locale.US) + " Directo (NEXUS)";
                     so.url = vu;
                     so.mime = mime;
                     so.height = h;
@@ -2672,7 +2672,7 @@ final class YouTubeEngine {
 
                     StreamOption so = new StreamOption();
                     String tier = h >= 2160 ? " 4K" : (h >= 1440 ? " 2K" : (h >= 720 ? " HD" : ""));
-                    so.label = resLabel + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio · NewPipe)";
+                    so.label = resLabel + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio · NEXUS)";
                     so.url = vu;
                     so.audioUrl = matchedAud.url;
                     so.audioLangCode = matchedAud.langCode;
@@ -2731,7 +2731,7 @@ final class YouTubeEngine {
             }
 
             if (!b.hlsUrl.isEmpty() || !b.streams.isEmpty()) {
-                b.sourceUsed = "NewPipeExtractor (v0.27.1)";
+                b.sourceUsed = "NEXUS Video Engine";
             }
         } catch (Throwable ignored) { }
     }

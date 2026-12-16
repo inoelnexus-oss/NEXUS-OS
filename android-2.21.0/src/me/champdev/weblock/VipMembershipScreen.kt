@@ -109,6 +109,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun VipMembershipScreen(
     state: NexusControlUiState,
+    mandatoryAuthMode: Boolean = false,
     onSaveServerConfig: (String, String, String) -> Unit,
     onRefreshStatus: () -> Unit,
     onSignIn: (String, String) -> Unit,
@@ -132,6 +133,162 @@ fun VipMembershipScreen(
 
     var showServerEditor by rememberSaveable(state.vipState) {
         mutableStateOf(state.vipState is VipStatusState.Unconfigured)
+    }
+
+    if (mandatoryAuthMode && loadedAccount == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    ElevatedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.linearGradient(listOf(Color(0xFF0A2540), MaterialTheme.colorScheme.surfaceVariant)))
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = "Cuenta Nexus OS",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "NEXUS OS · Acceso con Cuenta",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Inicia sesión o crea tu cuenta en Nexus OS para entrar",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Crea tu cuenta gratuita en Nexus OS o inicia sesión con tu correo para acceder al catálogo completo, descargas, YouTube sin anuncios, IPTV y perfiles. La suscripción VIP es opcional.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            AnimatedVisibility(
+                                visible = state.vipBusy,
+                                enter = fadeIn(tween(180)) + expandVertically(),
+                                exit = fadeOut(tween(150)) + shrinkVertically()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Conectando con Nexus OS…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = state.vipMessage.isNotBlank(),
+                                enter = fadeIn(tween(200)) + expandVertically(),
+                                exit = fadeOut(tween(150)) + shrinkVertically()
+                            ) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Text(
+                                        text = state.vipMessage,
+                                        modifier = Modifier.padding(10.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    VipAuthCard(
+                        busy = state.vipBusy,
+                        onSignIn = onSignIn,
+                        onSignUp = onSignUp
+                    )
+                }
+                item {
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Endpoints Nexus OS",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Conexión Servidor Nexus OS",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { showServerEditor = !showServerEditor },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("vip_toggle_config_btn")
+                                ) {
+                                    Text(if (showServerEditor) "Ocultar" else "Ver URLs")
+                                }
+                            }
+                            AnimatedVisibility(visible = showServerEditor) {
+                                NhostServerConfigForm(
+                                    initialAuthUrl = state.nhostAuthUrl,
+                                    initialGraphqlUrl = state.nhostGraphqlUrl,
+                                    initialFunctionsUrl = state.nhostFunctionsUrl,
+                                    busy = state.vipBusy,
+                                    onSave = { auth, gql, fn ->
+                                        onSaveServerConfig(auth, gql, fn)
+                                        showServerEditor = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -213,8 +370,8 @@ fun VipMembershipScreen(
                                 )
                                 Text(
                                     text = when {
-                                        isGodMode -> "Acceso maestro ∞ autorizado por Nhost Backend"
-                                        isVip -> "Verificado vía Nhost GraphQL (esVIP = true) · Beneficios activos"
+                                        isGodMode -> "Acceso maestro ∞ autorizado por Nexus OS"
+                                        isVip -> "Verificado vía Nexus OS Cloud (esVIP = true) · Beneficios activos"
                                         else -> "Pago directo USDT BEP-20 (BNB Smart Chain) · Verificación automática on-chain"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -252,7 +409,7 @@ fun VipMembershipScreen(
                                     color = NexusPalette.AmberWarn
                                 )
                                 Text(
-                                    text = "Conectando con Nhost / BSC…",
+                                    text = "Conectando con Nexus OS / BSC…",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = NexusPalette.AmberWarn
                                 )
@@ -293,12 +450,12 @@ fun VipMembershipScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Cuenta 100% Opcional · Uso Libre",
+                            text = "Cuenta Nexus OS · VIP Opcional",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Puedes usar toda la aplicación sin crear cuenta. Si inicias sesión en Nhost (incluso gratis con esVIP = false), podrás sincronizar y verificar tu VIP directamente en la red BSC.",
+                            text = "Tu cuenta en Nexus OS guarda tu acceso y perfil. La membresía Nexus VIP (7 USDT BEP-20) es completamente opcional y se activa al instante al verificar tu TxHash.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -320,12 +477,12 @@ fun VipMembershipScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Configuración de Nhost pendiente",
+                                    text = "Configuración de Nexus OS pendiente",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = NexusPalette.AmberWarn
                                 )
                                 Text(
-                                    text = "Verifica los endpoints Auth, GraphQL y Functions de tu proyecto Nhost abajo.",
+                                    text = "Verifica los endpoints Auth, GraphQL y Functions del servidor Nexus OS abajo.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -434,11 +591,11 @@ fun VipMembershipScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
-                                    contentDescription = "Endpoints Nhost",
+                                    contentDescription = "Endpoints Nexus OS",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Conexión Nhost Serverless",
+                                    text = "Conexión Servidor Nexus OS",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
@@ -736,11 +893,11 @@ private fun VipAuthCard(
             ) {
                 Icon(
                     imageVector = Icons.Filled.AccountCircle,
-                    contentDescription = "Cuenta Nhost opcional",
+                    contentDescription = "Cuenta Nexus OS",
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (isRegisterMode) "Crear cuenta Nhost (Gratis)" else "Iniciar sesión en Nhost",
+                    text = if (isRegisterMode) "Crear cuenta en Nexus OS" else "Iniciar sesión en Nexus OS",
                     style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -888,7 +1045,7 @@ private fun VipAccountSummaryCard(
                     )
                     Text(
                         text = when {
-                            account.isGodMode -> "Rango: ∞ Nivel Dios · Modo Administrador Nhost"
+                            account.isGodMode -> "Rango: ∞ Nivel Dios · Administrador Nexus OS"
                             account.esVip -> "Plan activo: Nexus VIP (esVIP = true en GraphQL)"
                             else -> "Plan actual: Gratis (esVIP = false)"
                         },
@@ -934,7 +1091,7 @@ private fun VipAccountSummaryCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "User ID (Nhost): ${account.userId}",
+                            text = "User ID (Nexus OS): ${account.userId}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
@@ -1461,7 +1618,7 @@ private fun VipUnlockedFeaturesCard(account: VipAccountInfo) {
                     "✓ Calidad 4K+ desbloqueada en torrents, addons y YouTube\n" +
                     "✓ Bloqueo parental con PIN, Patrón 3x3 y Huella\n" +
                     "✓ Insignias exclusivas + Temas futuristas y Editor Visual\n" +
-                    "✓ Cuenta Nhost verificada: ${account.email}",
+                    "✓ Cuenta Nexus OS verificada: ${account.email}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -1485,7 +1642,7 @@ private fun NhostServerConfigForm(
         OutlinedTextField(
             value = authUrl,
             onValueChange = { authUrl = it },
-            label = { Text("Nhost Auth URL") },
+            label = { Text("Nexus OS Auth URL") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1494,7 +1651,7 @@ private fun NhostServerConfigForm(
         OutlinedTextField(
             value = graphqlUrl,
             onValueChange = { graphqlUrl = it },
-            label = { Text("Nhost GraphQL URL") },
+            label = { Text("Nexus OS GraphQL URL") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1503,7 +1660,7 @@ private fun NhostServerConfigForm(
         OutlinedTextField(
             value = functionsUrl,
             onValueChange = { functionsUrl = it },
-            label = { Text("Nhost Functions URL") },
+            label = { Text("Nexus OS Functions URL") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1517,7 +1674,7 @@ private fun NhostServerConfigForm(
                 .heightIn(min = 48.dp)
                 .testTag("vip_save_config_btn")
         ) {
-            Text("Guardar endpoints Nhost", fontWeight = FontWeight.Bold)
+            Text("Guardar endpoints Nexus OS", fontWeight = FontWeight.Bold)
         }
     }
 }

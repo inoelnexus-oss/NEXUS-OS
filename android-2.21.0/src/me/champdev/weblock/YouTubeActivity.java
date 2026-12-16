@@ -248,9 +248,9 @@ public class YouTubeActivity extends Home {
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(title);
-        String newPipeBadge = "⚡ NewPipe · Sin anuncios · "
-            + (NexusVipEntitlements.isVipUnlocked(this) ? "12 hilos VIP" : "Cuenta opcional");
-        TextView sub = text(newPipeBadge, 11f, 0xFF38BDF8, true);
+        String ytSubBadge = "⚡ NEXUS Video · Sin anuncios · "
+            + (NexusVipEntitlements.isVipUnlocked(this) ? "12 hilos VIP" : "Canal opcional");
+        TextView sub = text(ytSubBadge, 11f, 0xFF38BDF8, true);
         sub.setMaxLines(1);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(sub);
@@ -863,12 +863,12 @@ public class YouTubeActivity extends Home {
         resultsWrap.addView(sbCard, sblp);
 
         // 3) Pre-configured & Active YouTube Engines & Addons Status
-        resultsWrap.addView(heading("Motor NewPipe & Addons de YouTube", "NewPipeExtractor · Stremio · Seanime · Kodi · CloudStream"));
+        resultsWrap.addView(heading("Motor NEXUS Video & Addons de YouTube", "NEXUS Video · Stremio · Seanime · Kodi · CloudStream"));
         addAddonStatusRow(
-            "TeamNewPipe · NewPipeExtractor v0.27.1",
-            "Motor principal sin anuncios para reproducción HD/4K, HLS y descargas MP4/M4A (con failover InnerTube/Piped/Invidious/Seanime)",
+            "NEXUS Video · Extractor Nativo HD/4K",
+            "Motor principal sin anuncios para reproducción HD/4K, HLS y descargas MP4/M4A (con failover multicliente)",
             true,
-            () -> toast("✓ Motor NewPipeExtractor v0.27.1 activo en YouTube")
+            () -> toast("✓ Motor Nativo NEXUS Video activo en YouTube")
         );
 
         for (StremioAddons.Addon a : StremioAddons.list()) {
@@ -1425,7 +1425,7 @@ public class YouTubeActivity extends Home {
             boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
             int maxThreads = NexusVipEntitlements.effectiveDownloadThreads(this);
             String speedLabel = vipUnlocked ? "Velocidad ilimitada" : "Máx 50 MB/s";
-            String srcTag = bundle.sourceUsed.isEmpty() ? "NewPipe" : bundle.sourceUsed;
+            String srcTag = bundle.sourceUsed.isEmpty() ? "NEXUS Video" : bundle.sourceUsed;
             String baseName = v.title.isEmpty() ? ("YouTube_" + v.videoId) : v.title;
 
             LinearLayout container = new LinearLayout(this);

@@ -1,9 +1,11 @@
 package me.champdev.weblock
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -89,13 +91,19 @@ class NexusComposeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialTab = intent?.getStringExtra(EXTRA_START_TAB) ?: TAB_OVERVIEW
+        val requireLogin = intent?.getBooleanExtra(EXTRA_REQUIRE_LOGIN, false) == true
 
         setContent {
             NexusTheme {
                 NexusComposeShell(
                     viewModel = viewModel,
-                    initialTab = initialTab,
-                    onBack = { AnimUtil.finishWithTransition(this) }
+                    initialTab = if (requireLogin) TAB_VIP else initialTab,
+                    requireLogin = requireLogin,
+                    onBack = { AnimUtil.finishWithTransition(this) },
+                    onAuthSuccess = {
+                        setResult(Activity.RESULT_OK)
+                        AnimUtil.finishWithTransition(this)
+                    }
                 )
             }
         }
@@ -108,6 +116,7 @@ class NexusComposeActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_START_TAB = "start_tab"
+        const val EXTRA_REQUIRE_LOGIN = "require_login"
         const val TAB_OVERVIEW = "overview"
         const val TAB_MODULES = "modules"
         const val TAB_EXTRACTORS = "extractors"
@@ -119,6 +128,14 @@ class NexusComposeActivity : ComponentActivity() {
             return Intent(context, NexusComposeActivity::class.java)
                 .putExtra(EXTRA_START_TAB, startTab)
         }
+
+        @JvmStatic
+        fun openAuthGate(context: Context): Intent {
+            return Intent(context, NexusComposeActivity::class.java)
+                .putExtra(EXTRA_START_TAB, TAB_VIP)
+                .putExtra(EXTRA_REQUIRE_LOGIN, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
     }
 }
 
@@ -127,13 +144,28 @@ class NexusComposeActivity : ComponentActivity() {
 private fun NexusComposeShell(
     viewModel: NexusControlViewModel,
     initialTab: String,
-    onBack: () -> Unit
+    requireLogin: Boolean,
+    onBack: () -> Unit,
+    onAuthSuccess: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
-    val windowSize = calculateWindowSizeClass(androidx.compose.ui.platform.LocalContext.current as ComponentActivity)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val windowSize = calculateWindowSizeClass(context as ComponentActivity)
     val useRail = windowSize.widthSizeClass != WindowWidthSizeClass.Compact || App.tv
+    val isSignedIn = state.vipState is VipStatusState.Loaded
+    val blockNavigation = requireLogin && !isSignedIn
+
+    LaunchedEffect(requireLogin, isSignedIn) {
+        if (requireLogin && isSignedIn) {
+            onAuthSuccess()
+        }
+    }
+
+    BackHandler(enabled = blockNavigation) {
+        (context as? Activity)?.moveTaskToBack(true)
+    }
 
     val startDest: Any = remember(initialTab) {
         when (initialTab) {
@@ -173,19 +205,21 @@ private fun NexusComposeShell(
             TopAppBar(
                 title = {
                     Text(
-                        text = "NEXUS OS · Material 3",
+                        text = if (blockNavigation) "NEXUS OS · Iniciar Sesión" else "NEXUS OS · Material 3",
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("compose_back_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Volver a Inicio"
-                        )
+                    if (!blockNavigation) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("compose_back_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Volver a Inicio"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -196,7 +230,7 @@ private fun NexusComposeShell(
             )
         },
         bottomBar = {
-            if (!useRail) {
+            if (!useRail && !blockNavigation) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
@@ -237,7 +271,7 @@ private fun NexusComposeShell(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (useRail) {
+            if (useRail && !blockNavigation) {
                 NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
@@ -350,6 +384,7 @@ private fun NexusComposeShell(
                 composable<RouteVip> {
                     VipMembershipScreen(
                         state = state,
+                        mandatoryAuthMode = blockNavigation,
                         onSaveServerConfig = viewModel::saveNhostServerConfig,
                         onRefreshStatus = { viewModel.refreshVipStatus(showFeedback = true) },
                         onSignIn = viewModel::signInVip,
