@@ -1,0 +1,12 @@
+{
+  "name": "nexus-vip-nhost-functions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/vip.simulation.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

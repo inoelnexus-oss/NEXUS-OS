@@ -1,5 +1,13 @@
 package me.champdev.weblock
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -115,7 +123,11 @@ fun ExternalExtractorsScreen(
                             }
                         }
 
-                        if (state.isSyncingRepo) {
+                        AnimatedVisibility(
+                            visible = state.isSyncingRepo,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
@@ -173,7 +185,11 @@ fun ExternalExtractorsScreen(
                             }
                         }
 
-                        if (state.testResultText.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = state.testResultText.isNotEmpty(),
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
                             Text(
                                 text = state.testResultText,
                                 style = MaterialTheme.typography.labelMedium,
@@ -246,6 +262,7 @@ fun ExternalExtractorsScreen(
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy))
                         .testTag("extractor_card_${ext.id}"),
                     colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
                     border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)

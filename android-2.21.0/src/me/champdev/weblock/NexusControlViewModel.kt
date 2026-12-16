@@ -33,14 +33,15 @@ data class NexusControlUiState(
     val testResultText: String = "",
     val snackMessage: String? = null,
     val vipState: VipStatusState = VipStatusState.Unconfigured,
-    val vipEndpoint: String = AppwriteVipManager.DEFAULT_ENDPOINT,
-    val vipProjectId: String = "",
+    val nhostAuthUrl: String = NhostVipManager.DEFAULT_AUTH_URL,
+    val nhostGraphqlUrl: String = NhostVipManager.DEFAULT_GRAPHQL_URL,
+    val nhostFunctionsUrl: String = NhostVipManager.DEFAULT_FUNCTIONS_URL,
     val vipBusy: Boolean = false,
     val vipMessage: String = "",
-    val pendingCheckout: VipCheckoutResult? = null,
     val adminBusy: Boolean = false,
     val adminMessage: String = "",
-    val adminTarget: AdminVipTarget? = null
+    val adminTarget: AdminVipTarget? = null,
+    val adminUsers: List<AdminVipTarget> = emptyList()
 )
 
 class NexusControlViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,8 +71,14 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             val totalBytes = OnDemandModules.totalInstalledBytes(ctx)
             val exts = ExternalExtractors.byCategory(_uiState.value.selectedCategory)
             val repoList = ExternalExtractors.syncedRepositories()
-            val vipCfg = AppwriteVipManager.getConfig(ctx)
-            val vipResult = AppwriteVipManager.readVipStatus(ctx)
+            val cfg = NhostVipManager.getConfig(ctx)
+            val vipResult = NhostVipManager.readVipStatus(ctx)
+            val loadedState = vipResult.getOrNull()
+            val adminList = if ((loadedState as? VipStatusState.Loaded)?.account?.isGodMode == true) {
+                NhostVipManager.adminListProfiles(ctx).getOrDefault(_uiState.value.adminUsers)
+            } else {
+                emptyList()
+            }
             _uiState.update {
                 it.copy(
                     warpEnabled = Warp.isEnabled(),
@@ -88,16 +95,11 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     isKidProfile = Profiles.isKidActive(),
                     extractors = exts,
                     repos = repoList,
-                    vipEndpoint = vipCfg.endpoint,
-                    vipProjectId = if (vipCfg.projectId == AppwriteVipManager.DEFAULT_PROJECT_ID) "" else vipCfg.projectId,
-                    vipState = vipResult.getOrElse { current ->
-                        if (vipCfg.isConfigured) it.vipState else VipStatusState.Unconfigured
-                    },
-                    pendingCheckout = if ((vipResult.getOrNull() as? VipStatusState.Loaded)?.account?.esVip == true) {
-                        null
-                    } else {
-                        it.pendingCheckout
-                    }
+                    nhostAuthUrl = cfg.authUrl,
+                    nhostGraphqlUrl = cfg.graphqlUrl,
+                    nhostFunctionsUrl = cfg.functionsUrl,
+                    vipState = loadedState ?: if (cfg.isConfigured) it.vipState else VipStatusState.Unconfigured,
+                    adminUsers = adminList
                 )
             }
         }
@@ -128,11 +130,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun toggleWarp() {
         val next = !Warp.isEnabled()
         Warp.setEnabled(next)
-        if (!next) {
-            Warp.route(false)
-        } else {
-            Warp.route(true)
-        }
+        if (!next) Warp.route(false) else Warp.route(true)
         refreshTelemetry()
         postMessage(if (next) "WARP activado manualmente" else "WARP desactivado manualmente")
     }
@@ -250,18 +248,16 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun saveVipServerConfig(endpoint: String, projectId: String) {
+    fun saveNhostServerConfig(authUrl: String, graphqlUrl: String, functionsUrl: String) {
         val ctx = getApplication<Application>()
-        if (projectId.trim().isEmpty()) {
-            _uiState.update { it.copy(vipMessage = "Ingresa un Project ID válido de Appwrite.") }
-            return
-        }
-        AppwriteVipManager.saveServerConfig(ctx, endpoint, projectId)
+        NhostVipManager.saveServerConfig(ctx, authUrl, graphqlUrl, functionsUrl)
+        val cfg = NhostVipManager.getConfig(ctx)
         _uiState.update {
             it.copy(
-                vipEndpoint = endpoint.trim().ifEmpty { AppwriteVipManager.DEFAULT_ENDPOINT },
-                vipProjectId = projectId.trim(),
-                vipMessage = "Servidor Appwrite guardado. Ahora inicia sesión o crea tu cuenta."
+                nhostAuthUrl = cfg.authUrl,
+                nhostGraphqlUrl = cfg.graphqlUrl,
+                nhostFunctionsUrl = cfg.functionsUrl,
+                vipMessage = "Endpoints Nhost guardados."
             )
         }
         refreshVipStatus(showFeedback = true)
@@ -272,35 +268,36 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         if (_uiState.value.vipBusy) return
         _uiState.update { it.copy(vipBusy = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.readVipStatus(ctx)
+            val res = NhostVipManager.readVipStatus(ctx)
             res.fold(
                 onSuccess = { state ->
+                    val adminRows = if ((state as? VipStatusState.Loaded)?.account?.isGodMode == true) {
+                        NhostVipManager.adminListProfiles(ctx).getOrDefault(_uiState.value.adminUsers)
+                    } else {
+                        emptyList()
+                    }
                     val feedback = when {
                         !showFeedback -> ""
-                        state is VipStatusState.Loaded && state.account.esVip ->
-                            "✓ Membresía VIP verificada y activa."
+                        state is VipStatusState.Loaded && (state.account.esVip || state.account.isGodMode) ->
+                            "✓ Membresía Nexus VIP verificada vía GraphQL."
                         state is VipStatusState.Loaded ->
-                            "Estado actualizado: esVIP = false (aún pendiente de activación)."
+                            "Estado consultado en GraphQL: esVIP = false."
                         state is VipStatusState.SignedOut ->
-                            "Servidor conectado. Inicia sesión para ver tu estado VIP."
-                        else -> "Configura primero tu Project ID de Appwrite."
+                            "Nhost conectado. Inicia sesión opcionalmente para ver tu esVIP."
+                        else -> "Revisa los endpoints Nhost."
                     }
                     _uiState.update {
                         it.copy(
                             vipBusy = false,
                             vipState = state,
                             vipMessage = feedback.ifEmpty { it.vipMessage },
-                            pendingCheckout = if ((state as? VipStatusState.Loaded)?.account?.esVip == true) {
-                                null
-                            } else {
-                                it.pendingCheckout
-                            }
+                            adminUsers = adminRows
                         )
                     }
                     if (showFeedback && feedback.isNotEmpty()) postMessage(feedback)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "No se pudo consultar el estado VIP."
+                    val msg = err.message ?: "No se pudo consultar el estado VIP en Nhost."
                     _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
                     if (showFeedback) postMessage(msg)
                 }
@@ -311,17 +308,30 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun signInVip(email: String, password: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.vipBusy) return
-        _uiState.update { it.copy(vipBusy = true, vipMessage = "Iniciando sesión en Appwrite…") }
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Iniciando sesión en Nhost…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.signIn(ctx, email, password)
+            val res = NhostVipManager.signIn(ctx, email, password)
             res.fold(
                 onSuccess = { state ->
-                    val okMsg = if ((state as? VipStatusState.Loaded)?.account?.esVip == true) {
-                        "✓ Sesión iniciada · Cuenta VIP activa"
+                    val adminRows = if ((state as? VipStatusState.Loaded)?.account?.isGodMode == true) {
+                        NhostVipManager.adminListProfiles(ctx).getOrDefault(emptyList())
                     } else {
-                        "✓ Sesión iniciada · Listo para adquirir VIP"
+                        emptyList()
                     }
-                    _uiState.update { it.copy(vipBusy = false, vipState = state, vipMessage = okMsg) }
+                    val okMsg = if ((state as? VipStatusState.Loaded)?.account?.esVip == true ||
+                        (state as? VipStatusState.Loaded)?.account?.isGodMode == true) {
+                        "✓ Sesión iniciada · Nexus VIP activo"
+                    } else {
+                        "✓ Sesión iniciada en Nhost"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipState = state,
+                            vipMessage = okMsg,
+                            adminUsers = adminRows
+                        )
+                    }
                     postMessage(okMsg)
                 },
                 onFailure = { err ->
@@ -336,12 +346,12 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun signUpVip(name: String, email: String, password: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.vipBusy) return
-        _uiState.update { it.copy(vipBusy = true, vipMessage = "Creando cuenta en Appwrite…") }
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Creando cuenta en Nhost…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.signUp(ctx, name, email, password)
+            val res = NhostVipManager.signUp(ctx, name, email, password)
             res.fold(
                 onSuccess = { state ->
-                    val msg = "✓ Cuenta creada y sesión iniciada."
+                    val msg = "✓ Cuenta Nhost creada y sesión iniciada."
                     _uiState.update { it.copy(vipBusy = false, vipState = state, vipMessage = msg) }
                     postMessage(msg)
                 },
@@ -359,34 +369,95 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         if (_uiState.value.vipBusy) return
         _uiState.update { it.copy(vipBusy = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val state = AppwriteVipManager.signOut(ctx).getOrDefault(VipStatusState.SignedOut)
+            val state = NhostVipManager.signOut(ctx).getOrDefault(VipStatusState.SignedOut)
             _uiState.update {
                 it.copy(
                     vipBusy = false,
                     vipState = state,
-                    pendingCheckout = null,
                     adminTarget = null,
+                    adminUsers = emptyList(),
                     adminMessage = "",
-                    vipMessage = "Sesión cerrada en este dispositivo."
+                    vipMessage = "Sesión Nhost cerrada."
                 )
             }
-            postMessage("Sesión Appwrite cerrada")
+            postMessage("Sesión cerrada")
+        }
+    }
+
+    fun verifyUsdtPayment(txHash: String) {
+        val ctx = getApplication<Application>()
+        if (_uiState.value.vipBusy) return
+        _uiState.update {
+            it.copy(vipBusy = true, vipMessage = "Verificando TxHash en BNB Smart Chain (BEP-20)…")
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = NhostVipManager.verifyPayment(ctx, txHash)
+            res.fold(
+                onSuccess = { outcome ->
+                    if (outcome.success) {
+                        val refreshed = NhostVipManager.readVipStatus(ctx).getOrNull()
+                        _uiState.update {
+                            it.copy(
+                                vipBusy = false,
+                                vipState = refreshed ?: it.vipState,
+                                vipMessage = "✓ ${outcome.message} · Beneficios VIP desbloqueados"
+                            )
+                        }
+                        postMessage("✓ Nexus VIP activado automáticamente")
+                    } else {
+                        _uiState.update {
+                            it.copy(vipBusy = false, vipMessage = outcome.message)
+                        }
+                        postMessage(outcome.message)
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "No se pudo verificar el pago USDT BEP-20."
+                    _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
+                    postMessage(msg)
+                }
+            )
+        }
+    }
+
+    fun adminLoadProfiles() {
+        val ctx = getApplication<Application>()
+        if (_uiState.value.adminBusy) return
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Cargando perfiles desde Nhost…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = NhostVipManager.adminListProfiles(ctx)
+            res.fold(
+                onSuccess = { rows ->
+                    _uiState.update {
+                        it.copy(
+                            adminBusy = false,
+                            adminUsers = rows,
+                            adminMessage = "${rows.size} perfiles cargados"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Error listando perfiles."
+                    _uiState.update { it.copy(adminBusy = false, adminMessage = msg) }
+                    postMessage(msg)
+                }
+            )
         }
     }
 
     fun adminLookupVip(targetId: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.adminBusy) return
-        _uiState.update { it.copy(adminBusy = true, adminMessage = "Buscando usuario en Appwrite…") }
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Buscando perfil en Nhost…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.adminManageVip(ctx, "lookup", targetId, 0)
+            val res = NhostVipManager.adminManageVip(ctx, "lookup", targetId)
             res.fold(
                 onSuccess = { target ->
                     _uiState.update {
                         it.copy(
                             adminBusy = false,
                             adminTarget = target,
-                            adminMessage = "Cuenta encontrada: ${target.email.ifBlank { target.userId }}"
+                            adminMessage = "Perfil encontrado: ${target.email.ifBlank { target.userId }}"
                         )
                     }
                 },
@@ -399,17 +470,18 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun adminGrantVip(targetId: String, durationDays: Int) {
+    fun adminGrantVip(targetId: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.adminBusy) return
-        _uiState.update { it.copy(adminBusy = true, adminMessage = "Activando Nexus VIP gratis (Nivel Dios ∞)…") }
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Activando Nexus VIP sin pago (Modo Dios ∞)…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.adminManageVip(ctx, "grant", targetId, durationDays)
+            val res = NhostVipManager.adminManageVip(ctx, "activate", targetId)
             res.fold(
                 onSuccess = { target ->
-                    val msg = target.message.ifBlank { "✓ Nexus VIP activado sin costo para ${target.userId}" }
+                    val rows = NhostVipManager.adminListProfiles(ctx).getOrDefault(_uiState.value.adminUsers)
+                    val msg = target.message.ifBlank { "✓ Nexus VIP activado sin costo" }
                     _uiState.update {
-                        it.copy(adminBusy = false, adminTarget = target, adminMessage = msg)
+                        it.copy(adminBusy = false, adminTarget = target, adminUsers = rows, adminMessage = msg)
                     }
                     postMessage(msg)
                     refreshVipStatus(showFeedback = false)
@@ -426,20 +498,21 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     fun adminRevokeVip(targetId: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.adminBusy) return
-        _uiState.update { it.copy(adminBusy = true, adminMessage = "Revocando membresía VIP…") }
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Desactivando membresía VIP…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.adminManageVip(ctx, "revoke", targetId, 0)
+            val res = NhostVipManager.adminManageVip(ctx, "deactivate", targetId)
             res.fold(
                 onSuccess = { target ->
-                    val msg = target.message.ifBlank { "VIP revocado para ${target.userId}" }
+                    val rows = NhostVipManager.adminListProfiles(ctx).getOrDefault(_uiState.value.adminUsers)
+                    val msg = target.message.ifBlank { "VIP desactivado" }
                     _uiState.update {
-                        it.copy(adminBusy = false, adminTarget = target, adminMessage = msg)
+                        it.copy(adminBusy = false, adminTarget = target, adminUsers = rows, adminMessage = msg)
                     }
                     postMessage(msg)
                     refreshVipStatus(showFeedback = false)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "No se pudo revocar VIP."
+                    val msg = err.message ?: "No se pudo desactivar VIP."
                     _uiState.update { it.copy(adminBusy = false, adminMessage = msg) }
                     postMessage(msg)
                 }
@@ -447,43 +520,25 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun startVipCheckout(onOpenBrowser: (String) -> Unit) {
+    fun adminForceVip(targetId: String) {
         val ctx = getApplication<Application>()
-        if (_uiState.value.vipBusy) return
-        _uiState.update {
-            it.copy(vipBusy = true, vipMessage = "Generando factura USDT BEP-20 en PayerURL…")
-        }
+        if (_uiState.value.adminBusy) return
+        _uiState.update { it.copy(adminBusy = true, adminMessage = "Forzando estado VIP de prueba…") }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = AppwriteVipManager.createVipCheckout(ctx)
+            val res = NhostVipManager.adminManageVip(ctx, "force_vip", targetId)
             res.fold(
-                onSuccess = { checkout ->
-                    if (checkout.alreadyVip) {
-                        val refreshed = AppwriteVipManager.readVipStatus(ctx).getOrNull()
-                        _uiState.update {
-                            it.copy(
-                                vipBusy = false,
-                                vipState = refreshed ?: it.vipState,
-                                pendingCheckout = null,
-                                vipMessage = checkout.message
-                            )
-                        }
-                        postMessage(checkout.message)
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                vipBusy = false,
-                                pendingCheckout = checkout,
-                                vipMessage = "Orden ${checkout.orderId} lista (${checkout.amount} ${checkout.currency} ${checkout.network}). Abriendo navegador…"
-                            )
-                        }
-                        launch(Dispatchers.Main) {
-                            onOpenBrowser(checkout.redirectUrl)
-                        }
+                onSuccess = { target ->
+                    val rows = NhostVipManager.adminListProfiles(ctx).getOrDefault(_uiState.value.adminUsers)
+                    val msg = target.message.ifBlank { "✓ Estado VIP forzado" }
+                    _uiState.update {
+                        it.copy(adminBusy = false, adminTarget = target, adminUsers = rows, adminMessage = msg)
                     }
+                    postMessage(msg)
+                    refreshVipStatus(showFeedback = false)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "No se pudo generar el enlace de pago."
-                    _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
+                    val msg = err.message ?: "No se pudo forzar VIP."
+                    _uiState.update { it.copy(adminBusy = false, adminMessage = msg) }
                     postMessage(msg)
                 }
             )
@@ -498,4 +553,3 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(snackMessage = msg) }
     }
 }
-

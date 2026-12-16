@@ -1,6 +1,17 @@
 package me.champdev.weblock
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,13 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MenuBook
@@ -35,14 +47,20 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private data class GuideSection(
     val title: String,
@@ -121,14 +139,14 @@ fun NexusGuideScreen() {
                 )
             ),
             GuideSection(
-                title = "Hilos de Descarga: Gratis (2) vs Nexus VIP (12)",
-                badge = "Acelerador",
+                title = "Hilos y Velocidad de Descarga: Free (50 MB/s) vs VIP (Ilimitada)",
+                badge = "Turbo",
                 accent = Color(0xFFF59E0B),
                 icon = Icons.Filled.CloudDownload,
                 summary = "Administra múltiples descargas paralelas de películas, capítulos, torrents o videos de YouTube.",
                 bullets = listOf(
-                    "Plan Gratis: hasta 2 descargas simultáneas sin límite de uso ni registro obligatorio.",
-                    "Plan Nexus VIP: hasta 12 hilos simultáneos al mismo tiempo (ajustable de 3 a 12 desde Descargas)."
+                    "Plan Gratis: hasta 2 hilos simultáneos y velocidad de descarga limitada a 50 MB/s.",
+                    "Plan Nexus VIP: hasta 12 hilos simultáneos (ajustable de 3 a 12) y conexión sin límite de velocidad."
                 )
             ),
             GuideSection(
@@ -139,6 +157,7 @@ fun NexusGuideScreen() {
                 summary = "Membresía mensual pagada en USDT red BEP-20 (BSC) desde cualquier billetera, verificada automáticamente en Appwrite.",
                 bullets = listOf(
                     "⚡ Hasta 12 hilos simultáneos de descarga (Gratis: máximo 2).",
+                    "🚀 Velocidad de descarga ilimitada en videos, YouTube y torrents (Gratis: máximo 50 MB/s).",
                     "🎬 Contenido y torrents en 4K / UHD y superior (Gratis: máximo HD 1080p).",
                     "🛡️ Protección parental avanzada para perfiles de adultos: PIN + Patrón 3x3 + Huella biométrica.",
                     "👑 Insignias exclusivas en perfiles y comentarios.",
@@ -204,9 +223,9 @@ fun NexusGuideScreen() {
                                 )
                                 Text(
                                     text = when {
-                                        isGod -> "Estado actual: ∞ Nivel Dios · Todo desbloqueado"
-                                        isVip -> "Estado actual: 👑 Nexus VIP activo (12 hilos · 4K+)"
-                                        else -> "Estado actual: Plan Gratis (2 hilos · HD 1080p) · Idioma: $detectedLang"
+                                        isGod -> "Estado actual: ∞ Nivel Dios · Velocidad Ilimitada · Todo desbloqueado"
+                                        isVip -> "Estado actual: 👑 Nexus VIP activo (12 hilos · Ilimitada · 4K+)"
+                                        else -> "Estado actual: Plan Gratis (2 hilos · máx 50 MB/s · HD 1080p) · Idioma: $detectedLang"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isVip) NexusPalette.EmeraldOk else MaterialTheme.colorScheme.primary
@@ -222,73 +241,116 @@ fun NexusGuideScreen() {
                 }
             }
 
-            items(sections) { sec ->
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    border = BorderStroke(1.dp, sec.accent.copy(alpha = 0.45f))
+            itemsIndexed(sections) { index, sec ->
+                var visible by remember { mutableStateOf(false) }
+                var expanded by remember { mutableStateOf(true) }
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "guide_chevron_rot"
+                )
+                LaunchedEffect(Unit) {
+                    delay((index.coerceAtMost(6) * 28).toLong())
+                    visible = true
+                }
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = fadeIn(tween(220)) + slideInVertically(
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy),
+                        initialOffsetY = { it / 6 }
+                    )
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy))
+                            .clickable { expanded = !expanded },
+                        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        border = BorderStroke(1.dp, sec.accent.copy(alpha = 0.45f))
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = sec.icon,
-                                    contentDescription = sec.title,
-                                    tint = sec.accent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Text(
-                                    text = sec.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = sec.icon,
+                                        contentDescription = sec.title,
+                                        tint = sec.accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = sec.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = sec.accent.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = sec.badge,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = sec.accent
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.ExpandMore,
+                                        contentDescription = if (expanded) "Contraer sección" else "Expandir sección",
+                                        tint = sec.accent,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(chevronRotation)
+                                    )
+                                }
                             }
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = sec.accent.copy(alpha = 0.16f)
+                            Text(
+                                text = sec.summary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = fadeIn() + expandVertically(),
+                                exit = shrinkVertically()
                             ) {
-                                Text(
-                                    text = sec.badge,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = sec.accent
-                                )
-                            }
-                        }
-                        Text(
-                            text = sec.summary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        sec.bullets.forEach { bullet ->
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = sec.accent,
-                                    modifier = Modifier
-                                        .padding(top = 3.dp)
-                                        .size(14.dp)
-                                )
-                                Text(
-                                    text = bullet,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    sec.bullets.forEach { bullet ->
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = sec.accent,
+                                                modifier = Modifier
+                                                    .padding(top = 3.dp)
+                                                    .size(14.dp)
+                                            )
+                                            Text(
+                                                text = bullet,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

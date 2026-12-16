@@ -29,7 +29,7 @@ public class YouTubeAuthActivity extends Activity {
 
     private static final String LOGIN_URL =
         "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fm.youtube.com%2F";
-    private static final String CHROME_UA =
+    static final String CHROME_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private WebView web;

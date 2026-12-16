@@ -3,9 +3,7 @@ package me.champdev.weblock
 import androidx.annotation.Keep
 
 /**
- * ============================================================================
- * BLOQUE 4: MODELOS DE DATOS PARA VIP EN NEXUS OS (APPWRITE SDK 29.0.0)
- * ============================================================================
+ * Modelos de datos para membresia Nexus VIP (Nhost + Pagos USDT BEP-20 + Modo Dios).
  * Anotados con @Keep para compatibilidad segura con R8 / ProGuard.
  */
 
@@ -26,6 +24,16 @@ data class VipServerConfig(
 }
 
 @Keep
+data class NhostServerConfig(
+    val authUrl: String = NhostVipManager.DEFAULT_AUTH_URL,
+    val graphqlUrl: String = NhostVipManager.DEFAULT_GRAPHQL_URL,
+    val functionsUrl: String = NhostVipManager.DEFAULT_FUNCTIONS_URL
+) {
+    val isConfigured: Boolean
+        get() = authUrl.startsWith("http") && graphqlUrl.startsWith("http") && functionsUrl.startsWith("http")
+}
+
+@Keep
 data class VipAccountInfo(
     val userId: String,
     val name: String,
@@ -37,7 +45,9 @@ data class VipAccountInfo(
     val vipPlan: String = NexusVipEntitlements.PLAN_NAME,
     val vipExpiresAt: String = "",
     val grantedByAdmin: String = "",
-    val isGodMode: Boolean = false
+    val isGodMode: Boolean = false,
+    val profileId: String = "",
+    val txHash: String = ""
 )
 
 @Keep
@@ -50,7 +60,9 @@ data class AdminVipTarget(
     val vipExpiresAt: String = "",
     val grantedByAdmin: String = "",
     val vipUpdatedAt: String = "",
-    val message: String = ""
+    val message: String = "",
+    val profileId: String = "",
+    val txHash: String = ""
 )
 
 @Keep
@@ -78,6 +90,15 @@ data class VipCheckoutResult(
     val recipientWallet: String = NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET,
     val redirectUrl: String = "",
     val message: String = ""
+)
+
+@Keep
+data class VerifyPaymentResult(
+    val success: Boolean,
+    val message: String,
+    val esVip: Boolean = false,
+    val txHash: String = "",
+    val recipientWallet: String = NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET
 )
 
 sealed interface VipStatusState {

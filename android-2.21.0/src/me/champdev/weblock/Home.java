@@ -660,7 +660,7 @@ public class Home extends Activity {
             v -> LevelsRewards.showMissions(this, () -> { refreshProfilePill(); rebuild(); })));
 
         bar.addView(multiBarItem(R.drawable.ic_download, "Descargas", 0xFF34D399, v ->
-            startActivity(new Intent(this, DownloadsActivity.class))));
+            AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class))));
 
         bar.addView(multiBarItem(R.drawable.ic_sparkle, App.t(R.string.swipe_bar_tab_why), 0xFFA855F7, v -> {
             AppAudioEngine.playTap(v);
@@ -669,12 +669,12 @@ public class Home extends Activity {
 
         bar.addView(multiBarItem(R.drawable.ic_sparkle, "Centro M3", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
-            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW));
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW));
         }));
 
         bar.addView(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
-            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
         }));
 
         boolean isGodMode = NexusVipEntitlements.isGodModeActive(this);
@@ -683,12 +683,12 @@ public class Home extends Activity {
         String vipBtnLabel = isGodMode ? "∞ VIP" : (isVipCached ? (activeBadgeEmoji + " VIP ✓").trim() : "Nexus VIP");
         bar.addView(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
             AppAudioEngine.playTap(v);
-            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
         }));
 
         bar.addView(multiBarItem(R.drawable.ic_info, "Guía", 0xFF34D399, v -> {
             AppAudioEngine.playTap(v);
-            startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
         }));
 
         if (!Profiles.isKidActive()) {
@@ -1169,9 +1169,18 @@ public class Home extends Activity {
                 box.setVisibility(View.VISIBLE);
                 heroImg = next;
                 heroAt = i;
-                if (old == null) { words(t); return; }
-                next.animate().alpha(1f).setDuration(600).withEndAction(() -> box.removeView(old)).start();
-                heroInfo.animate().alpha(0f).setDuration(220).withEndAction(() -> { words(t); heroInfo.animate().alpha(1f).setDuration(380).start(); }).start();
+                if (old == null) {
+                    words(t);
+                    AnimUtil.animateHeroReveal(box);
+                    return;
+                }
+                next.setScaleX(1.03f);
+                next.setScaleY(1.03f);
+                next.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(480).withEndAction(() -> box.removeView(old)).start();
+                heroInfo.animate().alpha(0f).translationY(dp(6)).setDuration(190).withEndAction(() -> {
+                    words(t);
+                    heroInfo.animate().alpha(1f).translationY(0f).setDuration(300).start();
+                }).start();
             }
         };
         // loaded at once, not when "near the screen": the box is hidden until this very picture is here
@@ -1202,7 +1211,7 @@ public class Home extends Activity {
             AddonPlayHelper.openMangaFromCatalogTitle(this, t);
             return;
         }
-        startActivity(new Intent(this, TitleActivity.class).putExtra("id", t.id).putExtra("type", t.type).putExtra("name", t.name).putExtra("year", t.year)
+        AnimUtil.startWithTransition(this, new Intent(this, TitleActivity.class).putExtra("id", t.id).putExtra("type", t.type).putExtra("name", t.name).putExtra("year", t.year)
             .putExtra("poster", t.poster).putExtra("anime", t.anime).putExtra("dorama", t.dorama).putExtra("adult", t.adult).putExtra("genres", t.genres)
             .putExtra("tmdb", t.tmdb).putExtra("altImdb", t.altImdb).putExtra("mdlSlug", t.mdlSlug).putExtra("addonUrl", t.addonUrl));
     }
@@ -1519,7 +1528,7 @@ public class Home extends Activity {
         name.setPadding(0, 0, dp(10), 0);
         bar.addView(name);
         // One search for everything, from every tab: movies, series, IPTV channels and sites
-        TextView search = chip(v -> startActivity(new Intent(this, SearchActivity.class)));
+        TextView search = chip(v -> AnimUtil.startWithTransition(this, new Intent(this, SearchActivity.class)));
         search.setText(App.t(R.string.home_search));
         search.setSingleLine(true);
         search.setEllipsize(TextUtils.TruncateAt.END);
@@ -1917,7 +1926,14 @@ public class Home extends Activity {
         boolean anime = genre.equals(Catalog.POPULAR_ANIME);
         @SuppressWarnings("unchecked") java.util.Set<String> seen = holder.getTag() instanceof java.util.Set ? (java.util.Set<String>) holder.getTag() : new java.util.HashSet<>();
         holder.setTag(seen);
-        for (Catalog.Title t : list) if (seen.add(t.id)) { grid.add(posterCard(t, grid.cell)); stepCards++; }
+        int batchIdx = 0;
+        for (Catalog.Title t : list) if (seen.add(t.id)) {
+            View card = posterCard(t, grid.cell);
+            grid.add(card);
+            if (skip == 0 && batchIdx < 12) AnimUtil.staggerIn(card, batchIdx);
+            batchIdx++;
+            stepCards++;
+        }
         if (firstCard != null) focusContent(firstCard);
         if (list.isEmpty() || (!anime && list.size() < 20) || genre.equals(Catalog.NEW) || genre.equals(Catalog.GENRE_INTL) || genre.equals(Catalog.GENRE_ARCHIVE)) return;   // single-page curated lists
         // No "Load more" button: pressing it removed the card the remote was on, so the focus went back to the tabs
@@ -3289,7 +3305,12 @@ public class Home extends Activity {
 
         section(App.t(R.string.dl_title), R.drawable.ic_download);
         TextView dlValue = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_download, App.t(R.string.dl_open_settings), App.t(R.string.dl_open_help), dlValue, v -> startActivity(new Intent(this, DownloadsActivity.class))));
+        String speedSummary = NexusVipEntitlements.isVipUnlocked(this)
+            ? App.t(R.string.dl_open_help) + " · 👑 Velocidad ilimitada (12 hilos)"
+            : App.t(R.string.dl_open_help) + " · Free: máx 50 MB/s (2 hilos)";
+        secBox.addView(settingRow(R.drawable.ic_download, App.t(R.string.dl_open_settings), speedSummary, dlValue, v -> {
+            AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class));
+        }));
         int dlRunning = Downloads.active();
         dlValue.setText(dlRunning > 0 ? App.t(R.string.dl_active_count, dlRunning) : String.valueOf(Downloads.list().size()));
         dlValue.setTextColor(dlRunning > 0 ? GREEN : MUTED);
@@ -3373,13 +3394,16 @@ public class Home extends Activity {
 
         section(App.t(R.string.support_section_title), R.drawable.ic_wallet, true);
         TextView vipSettingVal = new TextView(this);
-        boolean vipActive = AppwriteVipManager.isVipCached(this);
+        boolean vipActive = NexusVipEntitlements.isVipUnlocked(this);
+        boolean nhostSignedIn = NhostVipManager.hasSession(this);
         secBox.addView(settingRow(R.drawable.ic_sparkle,
-            "👑 Membresía VIP (USDT BEP-20)",
-            "Activa beneficios VIP con Appwrite + PayerURL desde cualquier billetera BEP-20",
+            "👑 Plan Nexus VIP (7 USDT BEP-20/mes)",
+            nhostSignedIn
+                ? "Sesión Nhost activa · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP"
+                : "Iniciar sesión (opcional) · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP",
             vipSettingVal,
-            v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP))));
-        vipSettingVal.setText(vipActive ? "VIP ACTIVO" : "OBTENER");
+            v -> AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP))));
+        vipSettingVal.setText(vipActive ? "VIP ACTIVO" : (nhostSignedIn ? "OBTENER VIP" : "CUENTA / VIP"));
         vipSettingVal.setTextColor(vipActive ? GREEN : AMBER);
         secBox.addView(settingRow(R.drawable.ic_nearby, App.t(R.string.nearby_share_title), App.t(R.string.nearby_share_help), null,
             v -> startActivity(new Intent(this, NearbyShareActivity.class))));
@@ -3674,6 +3698,10 @@ public class Home extends Activity {
 
     void maybeShowSupportPrompt() {
         if (isFinishing() || isDestroyed()) return;
+        if (NhostVipManager.recordAppLaunchAndShouldPromptLogin(this)) {
+            showOptionalNhostLoginSuggestionDialog();
+            return;
+        }
         int launches = App.prefs.getInt("support_prompt_launches", 0) + 1;
         long lastShown = App.prefs.getLong("support_prompt_ts", 0L);
         long now = System.currentTimeMillis();
@@ -3681,6 +3709,17 @@ public class Home extends Activity {
         boolean due = (launches == 2 && lastShown == 0L) || (now - lastShown >= 24L * 3600 * 1000 && launches % 3 == 0);
         if (!due) return;
         showSupportInviteDialog();
+    }
+
+    void showOptionalNhostLoginSuggestionDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+            .setTitle("👤 Cuenta Nexus VIP (Opcional)")
+            .setMessage("Puedes seguir usando NEXUS OS gratis sin cuenta. Si inicias sesión en Nhost podrás verificar pagos de 7 USDT BEP-20 y sincronizar tu estado VIP.")
+            .setPositiveButton("Ir a Cuenta / VIP", (d, w) ->
+                AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP)))
+            .setNegativeButton("Seguir sin cuenta", null)
+            .show();
     }
 
     void showSupportInviteDialog() {

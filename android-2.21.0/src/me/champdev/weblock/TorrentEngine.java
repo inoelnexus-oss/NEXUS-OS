@@ -90,9 +90,27 @@ final class TorrentEngine {
         sp.setInteger(settings_pack.int_types.active_downloads.swigValue(), 4);
         sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 16);
         sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), 200);
+        sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), currentDownloadRateLimitBytes());
         sm.start(new SessionParams(sp));
         session = sm;
         return session;
+    }
+
+    static int currentDownloadRateLimitBytes() {
+        long limit = NexusVipEntitlements.maxDownloadBytesPerSec(App.app);
+        return limit <= 0L ? 0 : (int) Math.min(Integer.MAX_VALUE, limit);
+    }
+
+    static void applyBandwidthPolicy(SessionManager sm) {
+        if (sm == null) return;
+        try {
+            if (!sm.isRunning()) return;
+            SettingsPack sp = new SettingsPack();
+            sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), currentDownloadRateLimitBytes());
+            sm.applySettings(sp);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyBandwidthPolicy: " + t.getMessage());
+        }
     }
 
     static File baseDir() {
@@ -131,6 +149,7 @@ final class TorrentEngine {
     static void download(Downloads.Item it) throws Exception {
         if (it.stop) throw new Downloads.Stopped();
         SessionManager sm = ensureSession();
+        applyBandwidthPolicy(sm);
         File saveDir = itemDir(it);
         it.segs = 100;
 
@@ -215,6 +234,7 @@ final class TorrentEngine {
                 if (now - lastBoostAt >= 2000L) {
                     lastBoostAt = now;
                     boostNextSequentialPieces(th, firstPiece, lastPiece);
+                    applyBandwidthPolicy(sm);
                 }
 
                 boolean completed = st.isFinished() || st.isSeeding()

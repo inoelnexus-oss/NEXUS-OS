@@ -96,6 +96,10 @@ final class YouTubeWebResolver {
                 return;
             }
 
+            try {
+                PasswordVault.restoreWebCookiesIfNeeded(host, true);
+            } catch (Throwable ignored) { }
+
             final WebView wv;
             try {
                 wv = new WebView(host);
@@ -104,7 +108,7 @@ final class YouTubeWebResolver {
                 return;
             }
 
-            final String ua = wv.getSettings().getUserAgentString();
+            final String ua = YouTubeAuthActivity.CHROME_UA;
             final String headersJson = buildHeadersJson(ua);
             final AtomicBoolean done = new AtomicBoolean(false);
             final AtomicBoolean finishScheduled = new AtomicBoolean(false);
@@ -233,10 +237,12 @@ final class YouTubeWebResolver {
                 s.setJavaScriptEnabled(true);
                 s.setDomStorageEnabled(true);
                 s.setMediaPlaybackRequiresUserGesture(false);
+                s.setUserAgentString(ua);
                 s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
                 cm.setAcceptThirdPartyCookies(wv, true);
+                cm.flush();
 
                 wv.addJavascriptInterface(new Object() {
                     @JavascriptInterface
@@ -541,8 +547,11 @@ final class YouTubeWebResolver {
                 }
             }
             YouTubeEngine.extractCaptionsFromPlayerJson(b, j);
-            if (addedAny && b.sourceUsed.isEmpty()) {
-                b.sourceUsed = "YouTube WebView (Sin Anuncios)";
+            if (addedAny) {
+                b.error = "";
+                if (b.sourceUsed.isEmpty()) {
+                    b.sourceUsed = "YouTube WebView (Sin Anuncios)";
+                }
             }
             return addedAny;
         } catch (Throwable ignored) {

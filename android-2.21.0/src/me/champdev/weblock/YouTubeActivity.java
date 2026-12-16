@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -21,6 +22,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -1411,77 +1413,241 @@ public class YouTubeActivity extends Home {
             requireLoginForAction("descargar este video de YouTube", () -> downloadVideoDialog(v));
             return;
         }
-        resolveWithProgress(v.videoId, "Extrayendo calidades y tamaños con NewPipe…", bundle -> {
-            if (bundle.streams.isEmpty()) {
+        resolveWithProgress(v.videoId, "Extrayendo calidades, pistas de audio, subtítulos y tamaños…", bundle -> {
+            List<YouTubeEngine.StreamOption> videoOpts = YouTubeEngine.filterVideoDownloadOptions(bundle.streams);
+            List<YouTubeEngine.StreamOption> audioOpts = YouTubeEngine.filterAudioDownloadOptions(bundle.streams);
+            List<YouTubeEngine.SubTrack> subOpts = bundle.subtitles;
+            if (videoOpts.isEmpty() && audioOpts.isEmpty() && subOpts.isEmpty()) {
                 toast("No se encontraron enlaces descargables para este video.");
                 return;
             }
-            List<YouTubeEngine.StreamOption> picks = new ArrayList<>();
-            for (YouTubeEngine.StreamOption so : bundle.streams) {
-                if (so != null && !so.url.isEmpty() && !so.verifiedDead && !so.isHls) {
-                    picks.add(so);
-                }
-            }
-            if (picks.isEmpty()) {
-                for (YouTubeEngine.StreamOption so : bundle.streams) {
-                    if (so != null && !so.url.isEmpty() && !so.verifiedDead) picks.add(so);
-                }
-            }
-            YouTubeEngine.sortStreamsForDisplay(picks);
 
-            boolean hasSubs = !bundle.subtitles.isEmpty();
             boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
             int maxThreads = NexusVipEntitlements.effectiveDownloadThreads(this);
-            String[] labels = new String[picks.size() + (hasSubs ? 1 : 0)];
-            for (int i = 0; i < picks.size(); i++) {
-                YouTubeEngine.StreamOption so = picks.get(i);
-                boolean locked4k = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, so.height, so.label);
-                labels[i] = so.label + (locked4k ? "  👑 4K VIP" : "");
-            }
-            if (hasSubs) {
-                labels[picks.size()] = "💬 Subtítulos VTT / Auto-traducidos (" + bundle.subtitles.size() + ")";
-            }
-
+            String speedLabel = vipUnlocked ? "Velocidad ilimitada" : "Máx 50 MB/s";
             String srcTag = bundle.sourceUsed.isEmpty() ? "NewPipe" : bundle.sourceUsed;
             String baseName = v.title.isEmpty() ? ("YouTube_" + v.videoId) : v.title;
-            new AlertDialog.Builder(this)
-                .setTitle("⬇ " + shortName(v.title, 28) + " [" + srcTag + " · " + maxThreads + " hilos]")
-                .setItems(labels, (d, idx) -> {
-                    if (hasSubs && idx == picks.size()) {
-                        downloadSubtitlesPicker(baseName, bundle.subtitles);
-                        return;
+
+            LinearLayout container = new LinearLayout(this);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setBackgroundColor(BG);
+            container.setPadding(dp(14), dp(12), dp(14), dp(8));
+
+            TextView metaInfo = new TextView(this);
+            metaInfo.setText("Fuente: " + srcTag + " · " + maxThreads + " hilos · " + speedLabel);
+            metaInfo.setTextColor(MUTED);
+            metaInfo.setTextSize(12f);
+            metaInfo.setPadding(dp(2), 0, dp(2), dp(10));
+            container.addView(metaInfo);
+
+            // Category Tabs: Video | Audio | Subtitulos
+            LinearLayout tabRow = new LinearLayout(this);
+            tabRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(-1, -2);
+            tabRowLp.bottomMargin = dp(10);
+            container.addView(tabRow, tabRowLp);
+
+            TextView tabVideo = new TextView(this);
+            TextView tabAudio = new TextView(this);
+            TextView tabSubs = new TextView(this);
+            tabVideo.setText("🎬 Video (" + videoOpts.size() + ")");
+            tabAudio.setText("🎵 Audio (" + audioOpts.size() + ")");
+            tabSubs.setText("💬 Subs (" + subOpts.size() + ")");
+            TextView[] tabs = new TextView[]{tabVideo, tabAudio, tabSubs};
+            for (int i = 0; i < tabs.length; i++) {
+                TextView tb = tabs[i];
+                tb.setGravity(Gravity.CENTER);
+                tb.setTextSize(12.5f);
+                tb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                tb.setPadding(dp(6), dp(10), dp(6), dp(10));
+                tb.setMinimumHeight(dp(44));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (i < tabs.length - 1) tlp.rightMargin = dp(6);
+                tabRow.addView(tb, tlp);
+                focusable(tb, dp(10));
+            }
+
+            ScrollView sv = new ScrollView(this);
+            LinearLayout listBox = new LinearLayout(this);
+            listBox.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(listBox);
+            container.addView(sv, new LinearLayout.LayoutParams(-1, dp(320)));
+
+            final AlertDialog[] dlgRef = new AlertDialog[1];
+            final int[] activeCat = new int[]{ !videoOpts.isEmpty() ? 0 : (!audioOpts.isEmpty() ? 1 : 2) };
+
+            Runnable renderCategory = new Runnable() {
+                @Override
+                public void run() {
+                    for (int i = 0; i < tabs.length; i++) {
+                        boolean sel = i == activeCat[0];
+                        tabs[i].setBackground(roundedCard(sel ? ACCENT : CARD, sel ? ACCENT_LIGHT : BORDER, dp(10)));
+                        tabs[i].setTextColor(sel ? 0xFFFFFFFF : MUTED);
                     }
-                    YouTubeEngine.StreamOption opt = picks.get(idx);
-                    if (NexusVipEntitlements.isQualityRequiresVip(this, opt.height, opt.label)) {
-                        NexusVipEntitlements.showVipUpgradeDialog(
-                            this,
-                            "Las descargas en 2K/4K (" + opt.label + ") están reservadas para Nexus VIP (7 USDT/mes). En el plan Free puedes descargar hasta HD 1080p."
-                        );
-                        return;
-                    }
-                    if (!opt.audioUrl.isEmpty() && !opt.isAudioOnly) {
-                        List<YouTubeEngine.AudioTrackOption> dubs = collectDistinctAudioForExt(bundle.audioTracks, opt.ext);
-                        if (dubs.size() > 1) {
-                            String[] dLabels = new String[dubs.size()];
-                            for (int k = 0; k < dubs.size(); k++) {
-                                YouTubeEngine.AudioTrackOption ao = dubs.get(k);
-                                String sz = ao.sizeBytes > 0L ? (" · " + Downloads.formatSize(ao.sizeBytes)) : "";
-                                dLabels[k] = ao.label + sz;
-                            }
-                            new AlertDialog.Builder(this)
-                                .setTitle("🔊 Pista de audio / Auto-doblaje (" + (opt.height > 0 ? opt.height + "p" : opt.ext) + ")")
-                                .setItems(dLabels, (d2, k) -> startStreamDownload(opt, dubs.get(k).url, baseName))
-                                .setNegativeButton(R.string.home_close, null)
-                                .show();
+                    listBox.removeAllViews();
+
+                    if (activeCat[0] == 0) {
+                        if (videoOpts.isEmpty()) {
+                            TextView empty = new TextView(YouTubeActivity.this);
+                            empty.setText("No hay pistas de video directas disponibles.");
+                            empty.setTextColor(MUTED);
+                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
+                            listBox.addView(empty);
                             return;
                         }
+                        for (YouTubeEngine.StreamOption opt : videoOpts) {
+                            boolean locked4k = !vipUnlocked && NexusVipEntitlements.isQualityBlockedForPlan(false, opt.height, opt.label);
+                            String sizeText = opt.sizeBytes > 0L
+                                ? ((opt.sizeEstimated ? "~" : "") + Downloads.formatSize(opt.sizeBytes))
+                                : "Peso variable";
+                            String subtitle = opt.ext.toUpperCase(Locale.US)
+                                + (opt.fps >= 50 ? (" · " + opt.fps + "fps") : "")
+                                + (!opt.audioUrl.isEmpty() ? " · Video+Audio" : " · Directo")
+                                + " · " + sizeText
+                                + (locked4k ? " · 👑 VIP 4K" : "");
+                            View row = buildDownloadOptionCard(opt.label, subtitle, locked4k, () -> {
+                                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                if (NexusVipEntitlements.isQualityRequiresVip(YouTubeActivity.this, opt.height, opt.label)) {
+                                    NexusVipEntitlements.showVipUpgradeDialog(
+                                        YouTubeActivity.this,
+                                        "Las descargas en 2K/4K (" + opt.label + ") están reservadas para Nexus VIP (7 USDT/mes). En el plan Free puedes descargar hasta HD 1080p."
+                                    );
+                                    return;
+                                }
+                                if (!opt.audioUrl.isEmpty()) {
+                                    List<YouTubeEngine.AudioTrackOption> dubs = collectDistinctAudioForExt(bundle.audioTracks, opt.ext);
+                                    if (dubs.size() > 1) {
+                                        String[] dLabels = new String[dubs.size()];
+                                        for (int k = 0; k < dubs.size(); k++) {
+                                            YouTubeEngine.AudioTrackOption ao = dubs.get(k);
+                                            String sz = ao.sizeBytes > 0L ? (" · " + Downloads.formatSize(ao.sizeBytes)) : "";
+                                            dLabels[k] = ao.label + sz;
+                                        }
+                                        new AlertDialog.Builder(YouTubeActivity.this)
+                                            .setTitle("🔊 Pista de audio / Auto-doblaje (" + (opt.height > 0 ? opt.height + "p" : opt.ext) + ")")
+                                            .setItems(dLabels, (d2, k) -> startStreamDownload(opt, dubs.get(k).url, baseName))
+                                            .setNegativeButton(R.string.home_close, null)
+                                            .show();
+                                        return;
+                                    }
+                                }
+                                startStreamDownload(opt, opt.audioUrl, baseName);
+                            });
+                            listBox.addView(row);
+                        }
+                    } else if (activeCat[0] == 1) {
+                        if (audioOpts.isEmpty()) {
+                            TextView empty = new TextView(YouTubeActivity.this);
+                            empty.setText("No hay pistas solo-audio disponibles.");
+                            empty.setTextColor(MUTED);
+                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
+                            listBox.addView(empty);
+                            return;
+                        }
+                        for (YouTubeEngine.StreamOption opt : audioOpts) {
+                            String sizeText = opt.sizeBytes > 0L
+                                ? ((opt.sizeEstimated ? "~" : "") + Downloads.formatSize(opt.sizeBytes))
+                                : "Peso variable";
+                            String subtitle = opt.ext.toUpperCase(Locale.US)
+                                + (opt.audioTrackLabel != null && !opt.audioTrackLabel.isEmpty() ? (" · " + opt.audioTrackLabel) : "")
+                                + " · " + sizeText;
+                            View row = buildDownloadOptionCard(opt.label, subtitle, false, () -> {
+                                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                startStreamDownload(opt, "", baseName);
+                            });
+                            listBox.addView(row);
+                        }
+                    } else {
+                        if (subOpts.isEmpty()) {
+                            TextView empty = new TextView(YouTubeActivity.this);
+                            empty.setText("Este video no incluye pistas de subtítulos.");
+                            empty.setTextColor(MUTED);
+                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
+                            listBox.addView(empty);
+                            return;
+                        }
+                        for (YouTubeEngine.SubTrack st : subOpts) {
+                            String sizeText = st.sizeBytes > 0L ? Downloads.formatSize(st.sizeBytes) : "~15 KB";
+                            String kind = st.isAutoTranslated ? "Auto-traducido" : (st.isAutoGenerated ? "Auto-generado" : "Manual");
+                            String subtitle = kind + " · VTT / SRT · " + sizeText;
+                            View row = buildDownloadOptionCard("💬 " + st.label, subtitle, false, () -> {
+                                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                chooseSubtitleFormatAndDownload(baseName, st);
+                            });
+                            listBox.addView(row);
+                        }
                     }
-                    startStreamDownload(opt, opt.audioUrl, baseName);
-                })
+                }
+            };
+
+            tabVideo.setOnClickListener(x -> { activeCat[0] = 0; renderCategory.run(); });
+            tabAudio.setOnClickListener(x -> { activeCat[0] = 1; renderCategory.run(); });
+            tabSubs.setOnClickListener(x -> { activeCat[0] = 2; renderCategory.run(); });
+            renderCategory.run();
+
+            dlgRef[0] = new AlertDialog.Builder(this)
+                .setTitle("⬇ Descargar · " + shortName(v.title, 28))
+                .setView(container)
                 .setNeutralButton(R.string.player_downloads, (d, w) -> startActivity(new Intent(this, DownloadsActivity.class)))
                 .setNegativeButton(R.string.home_close, null)
-                .show();
+                .create();
+            dlgRef[0].show();
         });
+    }
+
+    private View buildDownloadOptionCard(String title, String subtitle, boolean highlightVip, Runnable onClick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.setBackground(roundedCard(
+            CARD_HI,
+            highlightVip ? 0x88FBBF24 : BORDER,
+            dp(10)
+        ));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        card.setLayoutParams(lp);
+        card.setMinimumHeight(dp(48));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(highlightVip ? 0xFFFDE68A : TEXT);
+        tvTitle.setTextSize(13.5f);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        card.addView(tvTitle);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(MUTED);
+        tvSub.setTextSize(11.5f);
+        tvSub.setPadding(0, dp(3), 0, 0);
+        card.addView(tvSub);
+
+        card.setOnClickListener(v -> onClick.run());
+        focusable(card, dp(10));
+        return card;
+    }
+
+    private void chooseSubtitleFormatAndDownload(String baseName, YouTubeEngine.SubTrack st) {
+        String[] fmts = new String[]{"Formato WebVTT (.vtt)", "Formato SubRip (.srt)"};
+        new AlertDialog.Builder(this)
+            .setTitle("💬 " + st.label)
+            .setItems(fmts, (d, idx) -> {
+                String fmt = idx == 1 ? "srt" : "vtt";
+                Downloads.Plan plan = new Downloads.Plan();
+                plan.ext = fmt;
+                plan.kind = "file";
+                plan.height = 0;
+                plan.total = st.sizeBytes;
+                String tag = st.langCode != null && !st.langCode.isEmpty() ? ("_" + st.langCode) : "";
+                String subUrl = YouTubeEngine.ensureSubtitleUrlFormat(st.url, fmt);
+                Downloads.Item dl = Downloads.enqueue(subUrl, "{}", baseName + tag + "_subs", false, plan);
+                toast(dl != null
+                    ? ("⬇ Subtítulo ." + fmt.toUpperCase(Locale.US) + " (" + st.label + ") → " + Downloads.folder())
+                    : "No se pudo descargar el subtítulo.");
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
     }
 
     private static List<YouTubeEngine.AudioTrackOption> collectDistinctAudioForExt(
@@ -1531,17 +1697,8 @@ public class YouTubeActivity extends Home {
         String[] labels = new String[subs.size()];
         for (int i = 0; i < subs.size(); i++) labels[i] = subs.get(i).label;
         new AlertDialog.Builder(this)
-            .setTitle("💬 Descargar subtítulo (.vtt)")
-            .setItems(labels, (d, idx) -> {
-                YouTubeEngine.SubTrack st = subs.get(idx);
-                Downloads.Plan plan = new Downloads.Plan();
-                plan.ext = "vtt";
-                plan.kind = "file";
-                plan.height = 0;
-                String tag = st.langCode != null && !st.langCode.isEmpty() ? ("_" + st.langCode) : "";
-                Downloads.Item dl = Downloads.enqueue(st.url, "{}", baseName + tag + "_subs", false, plan);
-                toast(dl != null ? ("⬇ Subtítulo (" + st.label + ") → " + Downloads.folder()) : "No se pudo descargar el subtítulo.");
-            })
+            .setTitle("💬 Descargar subtítulo (.vtt / .srt)")
+            .setItems(labels, (d, idx) -> chooseSubtitleFormatAndDownload(baseName, subs.get(idx)))
             .setNegativeButton(R.string.home_close, null)
             .show();
     }

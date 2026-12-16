@@ -7,8 +7,24 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,13 +46,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -72,8 +88,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -83,32 +101,30 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * ============================================================================
- * PANTALLA COMPOSE MATERIAL 3 DE MEMBRESÍA "NEXUS VIP" (7.00 USDT / MES)
- * ============================================================================
- * - Iniciar sesión es 100% OPCIONAL para usar la app; usuarios sin VIP también
- *   pueden iniciar sesión o registrarse libremente (esVIP = false).
- * - Lee "esVIP" únicamente desde Appwrite (nunca lo escribe Android).
- * - Incluye Panel exclusivo Nivel Dios (∞) para otorgar VIP sin costo por ID.
- * - Incluye Estudio Visual VIP: Temas Tecnológicos + Editor Visual + Insignias.
+ * Pantalla Compose Material 3 de Membresia "NEXUS VIP" (7 USDT BEP-20 / mes).
+ * - Conectada a Nhost Auth, GraphQL (lectura estricta de "esVIP") y Nhost Functions.
+ * - Pantalla Comprar VIP con direccion Trust Wallet BEP-20, QR ZXing, monto "7 USDT BEP-20" y campo TxHash.
+ * - Panel Modo Dios (∞) visible unicamente cuando el backend confirma el email admin en ADMIN_EMAILS.
  */
 @Composable
 fun VipMembershipScreen(
     state: NexusControlUiState,
-    onSaveServerConfig: (String, String) -> Unit,
+    onSaveServerConfig: (String, String, String) -> Unit,
     onRefreshStatus: () -> Unit,
     onSignIn: (String, String) -> Unit,
     onSignUp: (String, String, String) -> Unit,
     onSignOut: () -> Unit,
-    onBuyVip: ((String) -> Unit) -> Unit,
+    onVerifyPayment: (String) -> Unit,
+    onAdminLoadProfiles: () -> Unit = {},
     onAdminLookup: (String) -> Unit = {},
-    onAdminGrant: (String, Int) -> Unit = { _, _ -> },
-    onAdminRevoke: (String) -> Unit = {}
+    onAdminGrant: (String) -> Unit = {},
+    onAdminRevoke: (String) -> Unit = {},
+    onAdminForce: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val visualConfig by NexusVipEntitlements.visualConfigFlow.collectAsStateWithLifecycle()
     val loadedAccount = (state.vipState as? VipStatusState.Loaded)?.account
-    val isGodMode = loadedAccount?.isGodMode == true || NexusVipEntitlements.isGodModeActive(context)
+    val isGodMode = loadedAccount?.isGodMode == true
     val isVip = isGodMode || loadedAccount?.esVip == true || NexusVipEntitlements.isVipUnlocked(context)
     val localProfileCode = remember(state.vipState) {
         runCatching { Profiles.current()?.userId.orEmpty() }.getOrDefault("")
@@ -116,21 +132,6 @@ fun VipMembershipScreen(
 
     var showServerEditor by rememberSaveable(state.vipState) {
         mutableStateOf(state.vipState is VipStatusState.Unconfigured)
-    }
-
-    val openPaymentBrowser: (String) -> Unit = { url ->
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(
-                context,
-                "No se encontró un navegador para abrir el enlace de pago.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -141,15 +142,36 @@ fun VipMembershipScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Hero VIP Card (Plan Nexus VIP · 7.00 USDT/mes)
+            // 1. Hero VIP Card
             item {
                 val gradientColors = when {
                     isGodMode -> listOf(Color(0xFF2E1065), Color(0xFF0F172A))
                     isVip -> listOf(Color(0xFF063B2D), MaterialTheme.colorScheme.surfaceVariant)
                     else -> listOf(Color(0xFF2B2007), MaterialTheme.colorScheme.surfaceVariant)
                 }
+                val pulseTransition = rememberInfiniteTransition(label = "vipHeroPulse")
+                val heroIconScale by pulseTransition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = if (isVip) 1.09f else 1.05f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1700),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "vipHeroIconScale"
+                )
+                val statusAccentColor by animateColorAsState(
+                    targetValue = when {
+                        isGodMode -> Color(0xFFC084FC)
+                        isVip -> NexusPalette.EmeraldOk
+                        else -> NexusPalette.AmberWarn
+                    },
+                    animationSpec = tween(260),
+                    label = "vipStatusAccent"
+                )
                 ElevatedCard(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
                     colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
                 ) {
                     Column(
@@ -169,20 +191,18 @@ fun VipMembershipScreen(
                                     isVip -> Icons.Filled.Verified
                                     else -> Icons.Filled.WorkspacePremium
                                 },
-                                contentDescription = "Estado del plan Nexus VIP",
-                                tint = when {
-                                    isGodMode -> Color(0xFFC084FC)
-                                    isVip -> NexusPalette.EmeraldOk
-                                    else -> NexusPalette.AmberWarn
-                                },
-                                modifier = Modifier.size(32.dp)
+                                contentDescription = "Estado Nexus VIP",
+                                tint = statusAccentColor,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .scale(heroIconScale)
                             )
                             Column {
                                 Text(
                                     text = when {
                                         isGodMode -> "∞ NIVEL DIOS · NEXUS VIP ACTIVO"
                                         isVip -> "NEXUS VIP ACTIVO"
-                                        else -> "PLAN NEXUS VIP · 7.00 USDT / MES"
+                                        else -> "COMPRAR NEXUS VIP · 7 USDT BEP-20"
                                     },
                                     style = MaterialTheme.typography.titleLarge,
                                     color = when {
@@ -193,9 +213,9 @@ fun VipMembershipScreen(
                                 )
                                 Text(
                                     text = when {
-                                        isGodMode -> "Acceso maestro ∞ permanente · Autorizado para asignar VIP sin costo"
-                                        isVip -> "Verificado desde Appwrite (esVIP = true) · Todos los beneficios activos"
-                                        else -> "Pago USDT BEP-20 (BSC) desde cualquier billetera · Activación automática"
+                                        isGodMode -> "Acceso maestro ∞ autorizado por Nhost Backend"
+                                        isVip -> "Verificado vía Nhost GraphQL (esVIP = true) · Beneficios activos"
+                                        else -> "Pago directo USDT BEP-20 (BNB Smart Chain) · Verificación automática on-chain"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -205,19 +225,23 @@ fun VipMembershipScreen(
 
                         Text(
                             text = if (isVip) {
-                                "Disfrutas de hasta 12 hilos de descarga, calidad 4K+, protección parental con Patrón y Huella, insignias exclusivas y personalización visual completa."
+                                "Disfrutas hasta 12 hilos de descarga con velocidad ilimitada, calidad 4K+, bloqueo parental con Patrón y Huella, insignias exclusivas y temas futuristas."
                             } else {
-                                "• Hasta 12 hilos simultáneos de descarga (Gratis: máx 2)\n" +
+                                "• Velocidad de descarga ilimitada (Gratis: máximo 50 MB/s)\n" +
+                                    "• Hasta 12 hilos simultáneos de descarga (Gratis: máx 2)\n" +
                                     "• Contenido y torrents en 4K y más (Gratis: máximo HD 1080p)\n" +
                                     "• Protección parental adultos con PIN, Patrón 3x3 y Huella\n" +
-                                    "• Insignias exclusivas en perfiles y comentarios\n" +
-                                    "• Temas futuristas y personalización visual libre de la interfaz"
+                                    "• Insignias exclusivas en perfiles y comentarios + Temas VIP"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        if (state.vipBusy) {
+                        AnimatedVisibility(
+                            visible = state.vipBusy,
+                            enter = fadeIn(tween(180)) + expandVertically(),
+                            exit = fadeOut(tween(150)) + shrinkVertically()
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -228,14 +252,18 @@ fun VipMembershipScreen(
                                     color = NexusPalette.AmberWarn
                                 )
                                 Text(
-                                    text = "Sincronizando con Appwrite…",
+                                    text = "Conectando con Nhost / BSC…",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = NexusPalette.AmberWarn
                                 )
                             }
                         }
 
-                        if (state.vipMessage.isNotBlank()) {
+                        AnimatedVisibility(
+                            visible = state.vipMessage.isNotBlank(),
+                            enter = fadeIn(tween(200)) + expandVertically(),
+                            exit = fadeOut(tween(150)) + shrinkVertically()
+                        ) {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
@@ -270,7 +298,7 @@ fun VipMembershipScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "No es obligatorio iniciar sesión ni crear cuenta para usar Nexus OS. También puedes iniciar sesión o crear tu cuenta gratuita sin comprar VIP (esVIP = false).",
+                            text = "Puedes usar toda la aplicación sin crear cuenta. Si inicias sesión en Nhost (incluso gratis con esVIP = false), podrás sincronizar y verificar tu VIP directamente en la red BSC.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -278,7 +306,7 @@ fun VipMembershipScreen(
                 }
             }
 
-            // 2. Estado de Cuenta + Botón Comprar VIP o Beneficios Activos
+            // 2. Estado de Cuenta Nhost + Comprar VIP Directo BEP-20 + Modo Dios
             when (val vipState = state.vipState) {
                 is VipStatusState.Unconfigured -> {
                     item {
@@ -292,12 +320,12 @@ fun VipMembershipScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Falta conectar tu proyecto Appwrite",
+                                    text = "Configuración de Nhost pendiente",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = NexusPalette.AmberWarn
                                 )
                                 Text(
-                                    text = "Puedes seguir usando la app sin cuenta. Si quieres iniciar sesión o activar Nexus VIP (7 USDT/mes), ingresa abajo tu Endpoint y Project ID de Appwrite.",
+                                    text = "Verifica los endpoints Auth, GraphQL y Functions de tu proyecto Nhost abajo.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -312,6 +340,20 @@ fun VipMembershipScreen(
                             busy = state.vipBusy,
                             onSignIn = onSignIn,
                             onSignUp = onSignUp
+                        )
+                    }
+                    // Mostrar tambien la tarjeta de direccion + QR informativa
+                    item {
+                        VipPurchaseActionCard(
+                            busy = state.vipBusy,
+                            signedIn = false,
+                            onVerifyPayment = {
+                                Toast.makeText(
+                                    context,
+                                    "Inicia sesión arriba para vincular el TxHash a tu cuenta.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         )
                     }
                 }
@@ -333,9 +375,12 @@ fun VipMembershipScreen(
                                 busy = state.adminBusy,
                                 statusMessage = state.adminMessage,
                                 target = state.adminTarget,
+                                usersList = state.adminUsers,
+                                onLoadList = onAdminLoadProfiles,
                                 onLookup = onAdminLookup,
                                 onGrant = onAdminGrant,
-                                onRevoke = onAdminRevoke
+                                onRevoke = onAdminRevoke,
+                                onForce = onAdminForce
                             )
                         }
                     }
@@ -348,17 +393,15 @@ fun VipMembershipScreen(
                         item {
                             VipPurchaseActionCard(
                                 busy = state.vipBusy,
-                                pendingCheckout = state.pendingCheckout,
-                                onBuyVip = { onBuyVip(openPaymentBrowser) },
-                                onOpenPendingUrl = openPaymentBrowser,
-                                onVerifyPayment = onRefreshStatus
+                                signedIn = true,
+                                onVerifyPayment = onVerifyPayment
                             )
                         }
                     }
                 }
             }
 
-            // 3. Estudio Visual VIP: Temas Tecnológicos + Editor Visual Libre + Insignias
+            // 3. Estudio Visual VIP
             item {
                 VipVisualStudioCard(
                     isVip = isVip,
@@ -369,7 +412,7 @@ fun VipMembershipScreen(
                 )
             }
 
-            // 4. Sección colapsable para configurar Appwrite Endpoint / Project ID
+            // 4. Endpoints Nhost colapsables
             item {
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -391,11 +434,11 @@ fun VipMembershipScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
-                                    contentDescription = "Configuración de Appwrite",
+                                    contentDescription = "Endpoints Nhost",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Servidor Appwrite",
+                                    text = "Conexión Nhost Serverless",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
@@ -405,17 +448,18 @@ fun VipMembershipScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("vip_toggle_config_btn")
                             ) {
-                                Text(if (showServerEditor) "Ocultar" else "Editar ID")
+                                Text(if (showServerEditor) "Ocultar" else "Ver URLs")
                             }
                         }
 
                         AnimatedVisibility(visible = showServerEditor) {
-                            VipServerConfigForm(
-                                initialEndpoint = state.vipEndpoint,
-                                initialProjectId = state.vipProjectId,
+                            NhostServerConfigForm(
+                                initialAuthUrl = state.nhostAuthUrl,
+                                initialGraphqlUrl = state.nhostGraphqlUrl,
+                                initialFunctionsUrl = state.nhostFunctionsUrl,
                                 busy = state.vipBusy,
-                                onSave = { ep, pid ->
-                                    onSaveServerConfig(ep, pid)
+                                onSave = { auth, gql, fn ->
+                                    onSaveServerConfig(auth, gql, fn)
                                     showServerEditor = false
                                 }
                             )
@@ -443,7 +487,9 @@ private fun VipVisualStudioCard(
     var activeBadge by remember(isVip) { mutableStateOf(NexusVipEntitlements.selectedGlobalBadgeId(context)) }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(
@@ -535,23 +581,29 @@ private fun VipVisualStudioCard(
                 }
             }
 
-            Text(
-                text = "Personalización visual libre (color de acento, fondo, bordes y curvatura):",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Acento:", style = MaterialTheme.typography.bodyMedium)
                 NexusVipEntitlements.CUSTOM_ACCENT_SWATCHES.forEach { col ->
+                    val isPicked = selectedAccent == col
+                    val swatchScale by animateFloatAsState(
+                        targetValue = if (isPicked) 1.18f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "accentSwatchScale"
+                    )
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
+                            .scale(swatchScale)
                             .clip(CircleShape)
                             .background(Color(col))
+                            .border(
+                                width = if (isPicked) 2.dp else 0.dp,
+                                color = if (isPicked) Color.White else Color.Transparent,
+                                shape = CircleShape
+                            )
                             .clickable { selectedAccent = col }
                     )
                 }
@@ -563,11 +615,23 @@ private fun VipVisualStudioCard(
             ) {
                 Text("Fondo:", style = MaterialTheme.typography.bodyMedium)
                 NexusVipEntitlements.CUSTOM_BG_SWATCHES.forEach { col ->
+                    val isPicked = selectedBg == col
+                    val swatchScale by animateFloatAsState(
+                        targetValue = if (isPicked) 1.18f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "bgSwatchScale"
+                    )
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
+                            .scale(swatchScale)
                             .clip(CircleShape)
                             .background(Color(col))
+                            .border(
+                                width = if (isPicked) 2.dp else 0.dp,
+                                color = if (isPicked) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = CircleShape
+                            )
                             .clickable { selectedBg = col }
                     )
                 }
@@ -657,7 +721,9 @@ private fun VipAuthCard(
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(
@@ -670,11 +736,11 @@ private fun VipAuthCard(
             ) {
                 Icon(
                     imageVector = Icons.Filled.AccountCircle,
-                    contentDescription = "Cuenta Appwrite opcional",
+                    contentDescription = "Cuenta Nhost opcional",
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (isRegisterMode) "Crear cuenta Nexus (Gratis u Opcional VIP)" else "Iniciar sesión (Gratis o VIP)",
+                    text = if (isRegisterMode) "Crear cuenta Nhost (Gratis)" else "Iniciar sesión en Nhost",
                     style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -711,7 +777,11 @@ private fun VipAuthCard(
                 )
             }
 
-            if (isRegisterMode) {
+            AnimatedVisibility(
+                visible = isRegisterMode,
+                enter = fadeIn(tween(200)) + expandVertically(),
+                exit = fadeOut(tween(150)) + shrinkVertically()
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -818,9 +888,9 @@ private fun VipAccountSummaryCard(
                     )
                     Text(
                         text = when {
-                            account.isGodMode -> "Rango: ∞ Nivel Dios · Nexus VIP Permanente"
-                            account.esVip -> "Plan activo: ${account.vipPlan} (esVIP = true)"
-                            else -> "Plan actual: Gratis (esVIP = false · Sesión activa sin pagar)"
+                            account.isGodMode -> "Rango: ∞ Nivel Dios · Modo Administrador Nhost"
+                            account.esVip -> "Plan activo: Nexus VIP (esVIP = true en GraphQL)"
+                            else -> "Plan actual: Gratis (esVIP = false)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = when {
@@ -829,13 +899,6 @@ private fun VipAccountSummaryCard(
                             else -> MaterialTheme.colorScheme.primary
                         }
                     )
-                    if (account.vipExpiresAt.isNotBlank() && account.esVip && !account.isGodMode) {
-                        Text(
-                            text = "Vigencia hasta: ${account.vipExpiresAt.take(10)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
                 Icon(
                     imageVector = when {
@@ -866,45 +929,50 @@ private fun VipAccountSummaryCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { copyId("ID Appwrite", account.userId) },
+                            .clickable { copyId("User ID", account.userId) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "ID de Cuenta: ${account.userId}",
+                            text = "User ID (Nhost): ${account.userId}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = "Copiar ID de cuenta",
+                            contentDescription = "Copiar User ID",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    val displayCode = account.profileCode.ifBlank { localProfileCode }
-                    if (displayCode.isNotBlank()) {
+                    if (account.profileId.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { copyId("ID de Perfil", displayCode) },
+                                .clickable { copyId("Profile ID", account.profileId) },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "ID de Perfil: $displayCode",
+                                text = "Profile ID: ${account.profileId}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = "Copiar ID de perfil",
+                                contentDescription = "Copiar Profile ID",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                    } else if (localProfileCode.isNotBlank()) {
+                        Text(
+                            text = "Perfil local: $localProfileCode",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -923,7 +991,7 @@ private fun VipAccountSummaryCard(
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Actualizar VIP")
+                    Text("Refrescar GraphQL")
                 }
                 OutlinedButton(
                     onClick = onSignOut,
@@ -947,25 +1015,19 @@ private fun GodModeAdminPanelCard(
     busy: Boolean,
     statusMessage: String,
     target: AdminVipTarget?,
+    usersList: List<AdminVipTarget>,
+    onLoadList: () -> Unit,
     onLookup: (String) -> Unit,
-    onGrant: (String, Int) -> Unit,
-    onRevoke: (String) -> Unit
+    onGrant: (String) -> Unit,
+    onRevoke: (String) -> Unit,
+    onForce: (String) -> Unit
 ) {
     var targetInput by rememberSaveable { mutableStateOf("") }
-    var selectedDurationDays by rememberSaveable { mutableIntStateOf(30) }
-    val durations = remember {
-        listOf(
-            7 to "7 días",
-            30 to "30 días",
-            90 to "90 días",
-            365 to "1 año",
-            0 to "Permanente ∞"
-        )
-    }
 
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
             .testTag("god_mode_panel"),
         colors = CardDefaults.elevatedCardColors(containerColor = Color(0xFF1A1033))
     ) {
@@ -974,26 +1036,44 @@ private fun GodModeAdminPanelCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Filled.AllInclusive,
-                    contentDescription = "Panel Nivel Dios",
-                    tint = Color(0xFFD8B4FE),
-                    modifier = Modifier.size(26.dp)
-                )
-                Column {
-                    Text(
-                        text = "PANEL NIVEL DIOS (∞)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE9D5FF)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AllInclusive,
+                        contentDescription = "Panel Modo Dios",
+                        tint = Color(0xFFD8B4FE),
+                        modifier = Modifier.size(26.dp)
                     )
-                    Text(
-                        text = "Otorga o revoca Nexus VIP sin costo USDT por ID de cuenta, código NX o correo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFC4B5FD)
+                    Column {
+                        Text(
+                            text = "MODO DIOS (∞) · PANEL ADMIN",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE9D5FF)
+                        )
+                        Text(
+                            text = "Activa, desactiva o fuerza esVIP sin pago por profile_id, user_id o email.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFC4B5FD)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onLoadList,
+                    enabled = !busy,
+                    modifier = Modifier.testTag("god_list_refresh_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Recargar lista de usuarios",
+                        tint = Color(0xFFE9D5FF)
                     )
                 }
             }
@@ -1001,45 +1081,38 @@ private fun GodModeAdminPanelCard(
             OutlinedTextField(
                 value = targetInput,
                 onValueChange = { targetInput = it },
-                label = { Text("ID de usuario, código NX-... o correo") },
+                label = { Text("profile_id, user_id (UUID) o correo") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("god_target_id_input")
             )
 
-            OutlinedButton(
-                onClick = { onLookup(targetInput) },
-                enabled = !busy && targetInput.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("god_lookup_btn")
-            ) {
-                Icon(Icons.Filled.Search, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Consultar estado del ID")
-            }
-
-            Text(
-                text = "Duración del Nexus VIP gratuito:",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFE9D5FF)
-            )
-
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                durations.forEach { (days, label) ->
-                    FilterChip(
-                        selected = selectedDurationDays == days,
-                        onClick = { selectedDurationDays = days },
-                        label = { Text(label) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
+                OutlinedButton(
+                    onClick = { onLookup(targetInput) },
+                    enabled = !busy && targetInput.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("god_lookup_btn")
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Buscar")
+                }
+                OutlinedButton(
+                    onClick = { onForce(targetInput) },
+                    enabled = !busy && targetInput.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("god_force_vip_btn")
+                ) {
+                    Text("Forzar Prueba", color = Color(0xFFD8B4FE))
                 }
             }
 
@@ -1048,10 +1121,10 @@ private fun GodModeAdminPanelCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = { onGrant(targetInput, selectedDurationDays) },
+                    onClick = { onGrant(targetInput) },
                     enabled = !busy && targetInput.isNotBlank(),
                     modifier = Modifier
-                        .weight(1.2f)
+                        .weight(1.1f)
                         .heightIn(min = 48.dp)
                         .testTag("god_grant_vip_btn"),
                     colors = ButtonDefaults.buttonColors(
@@ -1059,21 +1132,21 @@ private fun GodModeAdminPanelCard(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("Activar VIP Gratis", fontWeight = FontWeight.Bold)
+                    Text("Activar VIP", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = { onRevoke(targetInput) },
                     enabled = !busy && targetInput.isNotBlank(),
                     modifier = Modifier
-                        .weight(0.8f)
+                        .weight(0.9f)
                         .heightIn(min = 48.dp)
                         .testTag("god_revoke_vip_btn")
                 ) {
-                    Text("Revocar", color = Color(0xFFFCA5A5))
+                    Text("Revocar VIP", color = Color(0xFFFCA5A5))
                 }
             }
 
-            if (target != null && target.userId.isNotBlank()) {
+            if (target != null && (target.userId.isNotBlank() || target.profileId.isNotBlank())) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = Color(0x550F172A),
@@ -1091,21 +1164,80 @@ private fun GodModeAdminPanelCard(
                             color = Color.White
                         )
                         Text(
-                            text = "ID: ${target.userId}" +
-                                if (target.profileCode.isNotBlank()) " · Perfil: ${target.profileCode}" else "",
+                            text = "user_id: ${target.userId}",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFCBD5E1)
                         )
+                        if (target.profileId.isNotBlank()) {
+                            Text(
+                                text = "profile_id: ${target.profileId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFCBD5E1)
+                            )
+                        }
                         Text(
-                            text = if (target.esVip) {
-                                val exp = if (target.vipExpiresAt.isBlank()) "Permanente (∞)" else "Expira: ${target.vipExpiresAt.take(10)}"
-                                "Estado: ✓ VIP ACTIVO · $exp"
-                            } else {
-                                "Estado: Gratis (esVIP = false)"
-                            },
+                            text = if (target.esVip) "Estado: ✓ esVIP = true" else "Estado: esVIP = false",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (target.esVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn
                         )
+                        if (target.txHash.isNotBlank()) {
+                            Text(
+                                text = "tx_hash: ${target.txHash.take(22)}…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA5B4FC)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (usersList.isNotEmpty()) {
+                Text(
+                    text = "Usuarios y perfiles registrados (${usersList.size}):",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFE9D5FF)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    usersList.take(25).forEach { row ->
+                        val rowKey = row.userId.ifBlank { row.profileId }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = Color(0x440F172A),
+                            border = BorderStroke(1.dp, Color(0x558B5CF6))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { targetInput = rowKey }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.email.ifBlank { row.userId.take(18) + "…" },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "ID: ${row.profileId.take(8)} · UID: ${row.userId.take(8)}" +
+                                            if (row.txHash.isNotBlank()) " · TX: ${row.txHash.take(10)}…" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFCBD5E1)
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { if (row.esVip) onRevoke(rowKey) else onGrant(rowKey) },
+                                    enabled = !busy
+                                ) {
+                                    Text(
+                                        text = if (row.esVip) "VIP ON" else "Dar VIP",
+                                        color = if (row.esVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1124,37 +1256,70 @@ private fun GodModeAdminPanelCard(
 @Composable
 private fun VipPurchaseActionCard(
     busy: Boolean,
-    pendingCheckout: VipCheckoutResult?,
-    onBuyVip: () -> Unit,
-    onOpenPendingUrl: (String) -> Unit,
-    onVerifyPayment: () -> Unit
+    signedIn: Boolean,
+    onVerifyPayment: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val officialWallet = pendingCheckout?.recipientWallet?.takeIf { it.isNotBlank() }
-        ?: NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET
+    val officialWallet = NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET
+    val qrBitmap = remember(officialWallet) {
+        NhostVipManager.generateWalletQrBitmap(officialWallet, 512)
+    }
+    var txHashInput by rememberSaveable { mutableStateOf("") }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Mejorar a Nexus VIP · 7.00 USDT / mes",
-                style = MaterialTheme.typography.titleMedium,
-                color = NexusPalette.AmberWarn
-            )
-            Text(
-                text = "• Hasta 12 hilos de descarga paralelos (Free: máx 2)\n" +
-                    "• Películas, series, torrents y streams en 4K y más (Free: HD 1080p)\n" +
-                    "• Protección parental adultos: PIN + Patrón 3x3 + Huella\n" +
-                    "• Insignias exclusivas para perfiles + Temas futuristas y Editor Visual\n" +
-                    "• Pago USDT red BEP-20 (BSC) desde cualquier billetera vía PayerURL",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.QrCode2,
+                    contentDescription = "Pago USDT BEP-20",
+                    tint = NexusPalette.AmberWarn
+                )
+                Column {
+                    Text(
+                        text = "Comprar VIP · Transferencia Directa BEP-20",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = NexusPalette.AmberWarn
+                    )
+                    Text(
+                        text = "Monto exacto: 7 USDT BEP-20 (BNB Smart Chain)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NexusPalette.EmeraldOk
+                    )
+                }
+            }
+
+            if (qrBitmap != null) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = Color.White,
+                        border = BorderStroke(2.dp, NexusPalette.AmberWarn)
+                    ) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "Código QR Trust Wallet USDT BEP-20",
+                            modifier = Modifier
+                                .size(190.dp)
+                                .padding(10.dp)
+                                .testTag("vip_wallet_qr_image")
+                        )
+                    }
+                }
+            }
 
             Surface(
                 shape = MaterialTheme.shapes.small,
@@ -1170,7 +1335,7 @@ private fun VipPurchaseActionCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Dirección oficial USDT BEP-20 (BNB Smart Chain)",
+                            text = "Trust Wallet USDT BEP-20 (BSC Chain ID 56)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1186,84 +1351,83 @@ private fun VipPurchaseActionCard(
                             runCatching {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("USDT BEP20", officialWallet))
-                                Toast.makeText(context, "Dirección USDT BEP-20 copiada", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Dirección Trust Wallet copiada", Toast.LENGTH_SHORT).show()
                             }
                         },
                         modifier = Modifier.testTag("vip_copy_wallet_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = "Copiar dirección USDT BEP-20",
+                            contentDescription = "Copiar dirección Trust Wallet",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             }
 
-            Button(
-                onClick = onBuyVip,
-                enabled = !busy,
+            Text(
+                text = "1. Envía exactamente 7 USDT por red BEP-20 (BSC) a la dirección de arriba.\n" +
+                    "2. Copia el TxHash (0x...) de tu comprobante y pégalo abajo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = txHashInput,
+                onValueChange = { txHashInput = it },
+                label = { Text("TxHash de transacción BSC (0x...)") },
+                placeholder = { Text("0x...") },
+                singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 54.dp)
-                    .testTag("vip_buy_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NexusPalette.AmberWarn,
-                    contentColor = Color(0xFF1F1602)
-                )
-            ) {
-                Icon(Icons.Filled.WorkspacePremium, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Comprar Nexus VIP (7 USDT BEP-20)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                    .testTag("vip_tx_hash_input")
+            )
 
-            if (pendingCheckout != null && pendingCheckout.redirectUrl.isNotBlank()) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Orden lista: ${pendingCheckout.orderId} · ${pendingCheckout.amount} ${pendingCheckout.currency} (${pendingCheckout.network})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onOpenPendingUrl(pendingCheckout.redirectUrl) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("vip_reopen_checkout_btn")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Abrir pago")
-                            }
-                            Button(
-                                onClick = onVerifyPayment,
-                                enabled = !busy,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("vip_verify_after_pay_btn"),
-                                colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.EmeraldOk)
-                            ) {
-                                Text("Ya pagué", fontWeight = FontWeight.Bold)
-                            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            val deepLink = "trust://send?coin=20000714&address=$officialWallet&amount=7"
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(deepLink))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                "Escanea el QR o copia la dirección en tu billetera BEP-20.",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
-                    }
+                    },
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .heightIn(min = 50.dp)
+                ) {
+                    Text("Trust Wallet")
+                }
+
+                Button(
+                    onClick = { onVerifyPayment(txHashInput) },
+                    enabled = !busy && signedIn && txHashInput.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .heightIn(min = 50.dp)
+                        .testTag("vip_verify_payment_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NexusPalette.AmberWarn,
+                        contentColor = Color(0xFF1F1602)
+                    )
+                ) {
+                    Icon(Icons.Filled.Verified, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (signedIn) "Verificar pago" else "Inicia sesión arriba",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1286,75 +1450,74 @@ private fun VipUnlockedFeaturesCard(account: VipAccountInfo) {
                 text = if (account.isGodMode) {
                     "∞ Nivel Dios · Todos los beneficios Nexus VIP"
                 } else {
-                    "Nexus VIP (7 USDT/mes) Desbloqueado"
+                    "Nexus VIP (7 USDT BEP-20) Desbloqueado"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = if (account.isGodMode) Color(0xFFD8B4FE) else NexusPalette.EmeraldOk
             )
             Text(
-                text = "✓ Hasta 12 hilos de descarga paralelos activos\n" +
+                text = "✓ Velocidad de descarga ilimitada (sin tope de 50 MB/s)\n" +
+                    "✓ Hasta 12 hilos de descarga paralelos activos\n" +
                     "✓ Calidad 4K+ desbloqueada en torrents, addons y YouTube\n" +
                     "✓ Bloqueo parental con PIN, Patrón 3x3 y Huella\n" +
                     "✓ Insignias exclusivas + Temas futuristas y Editor Visual\n" +
-                    "✓ Cuenta verificada: ${account.email}",
+                    "✓ Cuenta Nhost verificada: ${account.email}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (account.grantedByAdmin.isNotBlank() && !account.isGodMode) {
-                Text(
-                    text = "Asignado sin costo por Nivel Dios (∞)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFC4B5FD)
-                )
-            } else if (account.lastOrderId.isNotBlank()) {
-                Text(
-                    text = "Última orden verificada: ${account.lastOrderId}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun VipServerConfigForm(
-    initialEndpoint: String,
-    initialProjectId: String,
+private fun NhostServerConfigForm(
+    initialAuthUrl: String,
+    initialGraphqlUrl: String,
+    initialFunctionsUrl: String,
     busy: Boolean,
-    onSave: (String, String) -> Unit
+    onSave: (String, String, String) -> Unit
 ) {
-    var endpoint by remember(initialEndpoint) { mutableStateOf(initialEndpoint) }
-    var projectId by remember(initialProjectId) { mutableStateOf(initialProjectId) }
+    var authUrl by remember(initialAuthUrl) { mutableStateOf(initialAuthUrl) }
+    var graphqlUrl by remember(initialGraphqlUrl) { mutableStateOf(initialGraphqlUrl) }
+    var functionsUrl by remember(initialFunctionsUrl) { mutableStateOf(initialFunctionsUrl) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
-            value = endpoint,
-            onValueChange = { endpoint = it },
-            label = { Text("Appwrite Endpoint") },
+            value = authUrl,
+            onValueChange = { authUrl = it },
+            label = { Text("Nhost Auth URL") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("vip_endpoint_input")
+                .testTag("vip_nhost_auth_input")
         )
         OutlinedTextField(
-            value = projectId,
-            onValueChange = { projectId = it },
-            label = { Text("Appwrite Project ID") },
+            value = graphqlUrl,
+            onValueChange = { graphqlUrl = it },
+            label = { Text("Nhost GraphQL URL") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("vip_project_id_input")
+                .testTag("vip_nhost_graphql_input")
+        )
+        OutlinedTextField(
+            value = functionsUrl,
+            onValueChange = { functionsUrl = it },
+            label = { Text("Nhost Functions URL") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vip_nhost_functions_input")
         )
         Button(
-            onClick = { onSave(endpoint, projectId) },
+            onClick = { onSave(authUrl, graphqlUrl, functionsUrl) },
             enabled = !busy,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .testTag("vip_save_config_btn")
         ) {
-            Text("Guardar conexión Appwrite", fontWeight = FontWeight.Bold)
+            Text("Guardar endpoints Nhost", fontWeight = FontWeight.Bold)
         }
     }
 }

@@ -1,5 +1,14 @@
 package me.champdev.weblock
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -110,10 +120,19 @@ fun ModuleManagerScreen(
                             )
                         }
 
-                        if (busy) {
+                        AnimatedVisibility(
+                            visible = busy,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            val smoothProgress by animateFloatAsState(
+                                targetValue = (state.moduleProgress.coerceIn(0, 100)) / 100f,
+                                animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                label = "module_dl_progress"
+                            )
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LinearProgressIndicator(
-                                    progress = { (state.moduleProgress.coerceIn(0, 100)) / 100f },
+                                    progress = { smoothProgress },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("module_download_progress"),
@@ -156,6 +175,7 @@ fun ModuleManagerScreen(
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy))
                         .testTag("module_card_${mod.id}"),
                     colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
                     border = BorderStroke(

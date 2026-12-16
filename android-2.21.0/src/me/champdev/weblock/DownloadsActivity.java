@@ -86,21 +86,23 @@ public class DownloadsActivity extends Home {
         LinearLayout tInfo = new LinearLayout(this);
         tInfo.setOrientation(LinearLayout.VERTICAL);
         TextView tTitle = text(
-            (vipUnlocked ? "👑 " : "⚡ ") + "Hilos paralelos de descarga: " + runningCount + " / " + maxThreads,
+            (vipUnlocked ? "👑 " : "⚡ ")
+                + "Hilos: " + runningCount + " / " + maxThreads
+                + (vipUnlocked ? "  ·  Velocidad: Ilimitada 🚀" : "  ·  Máx 50 MB/s"),
             sp(13, 12), vipUnlocked ? GREEN : AMBER, true
         );
         tInfo.addView(tTitle);
         TextView tSub = text(
             vipUnlocked
-                ? "Plan Nexus VIP activo · Toca para ajustar entre 3 y 12 hilos simultáneos"
-                : "Plan Free limitado a 2 hilos simultáneos · Nexus VIP desbloquea hasta 12 hilos (7 USDT/mes)",
+                ? "Plan Nexus VIP activo · 3 a 12 hilos paralelos y conexión sin límite de velocidad"
+                : "Plan Free: máx 2 hilos y 50 MB/s · Nexus VIP desbloquea 12 hilos y velocidad ilimitada (7 USDT/mes)",
             sp(11, 10.5f), MUTED, false
         );
         tSub.setPadding(0, dp(2), 0, 0);
         tInfo.addView(tSub);
         threadCard.addView(tInfo, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView tAction = text(vipUnlocked ? "Ajustar" : "12 hilos 👑", sp(11.5f, 11), 0xFF0A0A0A, true);
+        TextView tAction = text(vipUnlocked ? "Ajustar" : "Ilimitado 👑", sp(11.5f, 11), 0xFF0A0A0A, true);
         tAction.setPadding(dp(10), dp(6), dp(10), dp(6));
         tAction.setBackground(rounded(vipUnlocked ? GREEN : AMBER, dp(10)));
         threadCard.addView(tAction);
@@ -109,7 +111,7 @@ public class DownloadsActivity extends Home {
             if (!NexusVipEntitlements.isVipUnlocked(this)) {
                 NexusVipEntitlements.showVipUpgradeDialog(
                     this,
-                    "El plan gratuito permite máximo 2 descargas simultáneas.\nCon Nexus VIP (7.00 USDT/mes) puedes descargar hasta 12 archivos al mismo tiempo."
+                    "El plan gratuito limita la descarga a máximo 2 hilos y 50 MB/s de conexión.\nCon Nexus VIP (7.00 USDT/mes) desbloqueas hasta 12 hilos simultáneos y velocidad ilimitada."
                 );
                 return;
             }
@@ -117,10 +119,10 @@ public class DownloadsActivity extends Home {
             String[] opts = new String[choices.length];
             for (int i = 0; i < choices.length; i++) {
                 int cVal = choices[i];
-                opts[i] = cVal + " hilos simultáneos" + (cVal == 12 ? " (Máximo VIP)" : "") + (maxThreads == cVal ? " ✓" : "");
+                opts[i] = cVal + " hilos simultáneos · Velocidad ilimitada" + (cVal == 12 ? " (Máximo VIP)" : "") + (maxThreads == cVal ? " ✓" : "");
             }
             new AlertDialog.Builder(this)
-                .setTitle("⚡ Hilos de descarga VIP (Nexus VIP)")
+                .setTitle("⚡ Hilos y Velocidad VIP (Nexus VIP)")
                 .setItems(opts, (d, idx) -> {
                     int chosen = choices[idx];
                     NexusVipEntitlements.setVipDownloadThreads(this, chosen);
@@ -132,8 +134,13 @@ public class DownloadsActivity extends Home {
                 .show();
         });
         col.addView(threadCard);
+        AnimUtil.staggerIn(threadCard, 0);
 
-        for (Downloads.Item it : list) col.addView(card(it));
+        for (int idx = 0; idx < list.size(); idx++) {
+            View c = card(list.get(idx));
+            col.addView(c);
+            AnimUtil.staggerIn(c, idx + 1);
+        }
         View first = firstCard;
         if (App.tv && first != null && !skipFocus && !first.requestFocus()) col.post(first::requestFocus);
     }
@@ -258,7 +265,7 @@ public class DownloadsActivity extends Home {
         boolean done = it.status.equals("done");
         long got = done && it.total > 0 ? it.total : it.doneBytes();
         row.done.setText(Formatter.formatFileSize(this, got));
-        row.bar.setProgress(done ? 1000 : it.percent() * 10);
+        AnimUtil.animateProgressSmooth(row.bar, done ? 1000 : it.percent() * 10);
         row.pct.setText(done ? "100%" : it.percent() + "%");
         row.total.setText(it.total > 0 ? Formatter.formatFileSize(this, it.total) : "?");
     }

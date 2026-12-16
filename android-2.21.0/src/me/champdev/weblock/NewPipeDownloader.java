@@ -85,6 +85,14 @@ final class NewPipeDownloader extends Downloader {
         }
     }
 
+    static boolean shouldAttachYouTubeSessionCookies(
+            String url, boolean nativeClient, boolean hasCookieHeader, boolean loggedIn) {
+        if (!loggedIn || nativeClient || hasCookieHeader || url == null || url.isEmpty()) return false;
+        String host = safeHost(url).toLowerCase(Locale.ROOT);
+        if (host.isEmpty()) return false;
+        return host.equals("youtube.com") || host.endsWith(".youtube.com") || host.equals("youtu.be");
+    }
+
     private Response executeWithRedirects(
         String startUrl,
         String startMethod,
@@ -93,6 +101,12 @@ final class NewPipeDownloader extends Downloader {
         Localization localization,
         Proxy proxy
     ) throws IOException, ReCaptchaException {
+        try {
+            if (App.app != null) {
+                PasswordVault.restoreWebCookiesIfNeeded(App.app, false);
+            }
+        } catch (Throwable ignored) { }
+
         String currentUrl = startUrl;
         String method = startMethod;
         byte[] payload = body;
@@ -110,15 +124,18 @@ final class NewPipeDownloader extends Downloader {
             boolean hasContentType = false;
             boolean hasCookie = false;
             boolean hasAcceptLang = false;
+            boolean hasAuthHeader = false;
             boolean nativeClient = false;
 
             if (reqHeaders != null) {
                 for (Map.Entry<String, List<String>> e : reqHeaders.entrySet()) {
                     String k = e.getKey();
                     if (k == null || e.getValue() == null || e.getValue().isEmpty()) continue;
+                    String v = joinHeaderValues(k, e.getValue());
                     if ("User-Agent".equalsIgnoreCase(k)) {
                         hasUa = true;
-                        if (YouTubeEngine.isNativeAppUa(e.getValue().get(0))) nativeClient = true;
+                        v = v.replace("; wv)", ")").replace("; wv;", ";");
+                        if (YouTubeEngine.isNativeAppUa(v)) nativeClient = true;
                     }
                     if ("X-YouTube-Client-Name".equalsIgnoreCase(k)) {
                         String cn = e.getValue().get(0);
@@ -129,7 +146,8 @@ final class NewPipeDownloader extends Downloader {
                     if ("Content-Type".equalsIgnoreCase(k)) hasContentType = true;
                     if ("Cookie".equalsIgnoreCase(k)) hasCookie = true;
                     if ("Accept-Language".equalsIgnoreCase(k)) hasAcceptLang = true;
-                    conn.setRequestProperty(k, joinHeaderValues(k, e.getValue()));
+                    if ("Authorization".equalsIgnoreCase(k)) hasAuthHeader = true;
+                    conn.setRequestProperty(k, v);
                 }
             }
 
@@ -141,7 +159,25 @@ final class NewPipeDownloader extends Downloader {
                     ? localization.getLanguageCode() : YouTubeEngine.defaultLangCode();
                 conn.setRequestProperty("Accept-Language", lang + ",en;q=0.8");
             }
-            if (!hasCookie && !nativeClient && currentUrl.contains("youtube.com")
+
+            boolean loggedIn = false;
+            String ytCookies = "";
+            try {
+                loggedIn = YouTubeEngine.isLoggedIn();
+                if (loggedIn) ytCookies = YouTubeEngine.cookiesForYouTube();
+            } catch (Throwable ignored) { }
+
+            if (shouldAttachYouTubeSessionCookies(currentUrl, nativeClient, hasCookie, loggedIn && !ytCookies.isEmpty())) {
+                conn.setRequestProperty("Cookie", ytCookies);
+                if (!hasAuthHeader) {
+                    String auth = YouTubeEngine.sapisidHashHeader(ytCookies);
+                    if (!auth.isEmpty()) {
+                        conn.setRequestProperty("Authorization", auth);
+                        conn.setRequestProperty("X-Goog-AuthUser", "0");
+                        conn.setRequestProperty("X-Origin", "https://www.youtube.com");
+                    }
+                }
+            } else if (!hasCookie && !nativeClient && currentUrl.contains("youtube.com")
                 && !currentUrl.contains("/youtubei/")
                 && !currentUrl.contains("/api/")
                 && !currentUrl.contains("/get_video_info")) {

@@ -3933,4 +3933,142 @@ public class NexusFeaturesTest {
         assertEquals("0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca", Home.USDT_BEP20_ADDR);
         assertEquals("0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca", NexusVipEntitlements.OFFICIAL_USDT_BEP20_WALLET);
     }
+
+    // 66. Free 50 MB/s Download Speed Limit vs VIP & God Mode Unlimited Bandwidth
+    @Test
+    public void bandwidthLimit_freeCapsAt50MBps_vipAndGodModeUnlimited() {
+        Context ctx = ApplicationProvider.getApplicationContext();
+        try {
+            long expectedFreeLimit = 50L * 1024L * 1024L;
+            assertEquals(expectedFreeLimit, NexusVipEntitlements.FREE_MAX_DOWNLOAD_BYTES_PER_SEC);
+            assertEquals(expectedFreeLimit, NexusVipEntitlements.resolveMaxDownloadBytesPerSec(false));
+            assertEquals(0L, NexusVipEntitlements.resolveMaxDownloadBytesPerSec(true));
+
+            // 1) Free mode enforces 50 MB/s cap across Entitlements, Downloads & TorrentEngine
+            ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit();
+            assertEquals(expectedFreeLimit, NexusVipEntitlements.maxDownloadBytesPerSec(ctx));
+            assertTrue(NexusVipEntitlements.isDownloadSpeedLimited(ctx));
+            assertEquals(expectedFreeLimit, Downloads.maxDownloadBytesPerSec());
+            assertEquals((int) expectedFreeLimit, TorrentEngine.currentDownloadRateLimitBytes());
+
+            // 2) VIP unlocked removes speed cap (0 = unlimited)
+            ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("es_vip_cached", true)
+                .commit();
+            assertEquals(0L, NexusVipEntitlements.maxDownloadBytesPerSec(ctx));
+            assertFalse(NexusVipEntitlements.isDownloadSpeedLimited(ctx));
+            assertEquals(0L, Downloads.maxDownloadBytesPerSec());
+            assertEquals(0, TorrentEngine.currentDownloadRateLimitBytes());
+
+            // 3) God Mode (∞) also removes speed cap permanently
+            ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("es_vip_cached", false)
+                .putBoolean("god_mode_cached", true)
+                .putString("last_account_email", "Inoelnexus@gmail.com")
+                .commit();
+            assertEquals(0L, NexusVipEntitlements.maxDownloadBytesPerSec(ctx));
+            assertFalse(NexusVipEntitlements.isDownloadSpeedLimited(ctx));
+            assertEquals(0, TorrentEngine.currentDownloadRateLimitBytes());
+
+            // 4) Token-bucket BandwidthLimiter enforces 50 MB/s for Free and skips throttling for VIP
+            Downloads.BANDWIDTH_LIMITER.reset();
+            long t0 = 1_000_000_000L;
+            int tenMb = 10 * 1024 * 1024;
+            int fiveMb = 5 * 1024 * 1024;
+            long d1 = Downloads.BANDWIDTH_LIMITER.reserveAndComputeDelayMs(tenMb, expectedFreeLimit, t0);
+            assertEquals("Initial burst within 10 MB/200ms window must not sleep", 0L, d1);
+            long d2 = Downloads.BANDWIDTH_LIMITER.reserveAndComputeDelayMs(tenMb, expectedFreeLimit, t0);
+            assertTrue("Exceeding 50 MB/s window must compute positive throttle delay", d2 >= 100L);
+            long d3 = Downloads.BANDWIDTH_LIMITER.reserveAndComputeDelayMs(fiveMb, expectedFreeLimit, t0 + 1_000_000_000L);
+            assertEquals("Bucket must refill after 1 second to allow next burst", 0L, d3);
+            long vipDelay = Downloads.BANDWIDTH_LIMITER.reserveAndComputeDelayMs(100_000_000, 0L, t0 + 1_000_000_000L);
+            assertEquals("VIP unlimited mode must never delay downloads", 0L, vipDelay);
+        } finally {
+            Downloads.BANDWIDTH_LIMITER.reset();
+            ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    // 67. YouTube Bot-Check Cookie Policy & Tabbed Download Picker (Video / Audio / Subtitles)
+    @Test
+    public void youtubeBotPolicyAndTabbedDownloadPicker_workCorrectly() {
+        // 1) Session cookies + SAPISIDHASH attach ONLY to web/InnerTube youtube.com when logged in & non-native
+        assertTrue(
+            NewPipeDownloader.shouldAttachYouTubeSessionCookies(
+                "https://www.youtube.com/youtubei/v1/player", false, false, true
+            )
+        );
+        assertTrue(
+            NewPipeDownloader.shouldAttachYouTubeSessionCookies(
+                "https://m.youtube.com/watch?v=dQw4w9WgXcQ", false, false, true
+            )
+        );
+        assertFalse(
+            "Native clients (IOS/ANDROID_VR) must never send web session cookies",
+            NewPipeDownloader.shouldAttachYouTubeSessionCookies(
+                "https://www.youtube.com/youtubei/v1/player", true, false, true
+            )
+        );
+        assertFalse(
+            "Video CDN requests must not carry YouTube session cookies",
+            NewPipeDownloader.shouldAttachYouTubeSessionCookies(
+                "https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback", false, false, true
+            )
+        );
+        assertFalse(
+            NewPipeDownloader.shouldAttachYouTubeSessionCookies(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ", false, false, false
+            )
+        );
+
+        // 2) Bot-check suppression messages
+        assertTrue(YouTubeEngine.isBotChallengeMessage("Sign in to confirm you're not a bot"));
+        assertTrue(YouTubeEngine.isBotChallengeMessage("reCaptcha Challenge requested"));
+        assertFalse(YouTubeEngine.isBotChallengeMessage("Video unavailable"));
+        String cleanSignedIn = YouTubeEngine.sanitizeBotErrorForUser("Sign in to confirm you're not a bot", true);
+        assertFalse(cleanSignedIn.toLowerCase(java.util.Locale.ROOT).contains("not a bot"));
+
+        // 3) Tabbed download picker filtering separates Video, Audio, and formats VTT/SRT subtitles cleanly
+        YouTubeEngine.StreamOption hls = new YouTubeEngine.StreamOption();
+        hls.label = "Auto HLS";
+        hls.url = "https://manifest.googlevideo.com/api/manifest/hls_playlist/x.m3u8";
+        hls.isHls = true;
+
+        YouTubeEngine.StreamOption vid1080 = new YouTubeEngine.StreamOption();
+        vid1080.label = "1080p HD (MP4+Audio)";
+        vid1080.url = "https://rr1.googlevideo.com/v1080";
+        vid1080.height = 1080;
+        vid1080.ext = "mp4";
+
+        YouTubeEngine.StreamOption vid720 = new YouTubeEngine.StreamOption();
+        vid720.label = "720p MP4 Directo";
+        vid720.url = "https://rr1.googlevideo.com/v720";
+        vid720.height = 720;
+        vid720.ext = "mp4";
+
+        YouTubeEngine.StreamOption audOriginal = new YouTubeEngine.StreamOption();
+        audOriginal.label = "Solo Audio M4A · Español (Original)";
+        audOriginal.url = "https://rr1.googlevideo.com/a1";
+        audOriginal.isAudioOnly = true;
+        audOriginal.audioTrackLabel = "Español (Original)";
+        audOriginal.sizeBytes = 4_200_000L;
+
+        java.util.List<YouTubeEngine.StreamOption> all = java.util.Arrays.asList(hls, vid720, audOriginal, vid1080);
+        java.util.List<YouTubeEngine.StreamOption> vids = YouTubeEngine.filterVideoDownloadOptions(all);
+        assertEquals(2, vids.size());
+        assertEquals(1080, vids.get(0).height);
+        assertEquals(720, vids.get(1).height);
+
+        java.util.List<YouTubeEngine.StreamOption> auds = YouTubeEngine.filterAudioDownloadOptions(all);
+        assertEquals(1, auds.size());
+        assertTrue(auds.get(0).isAudioOnly);
+
+        String baseSub = "https://www.youtube.com/api/timedtext?v=abc&lang=es";
+        assertEquals("https://www.youtube.com/api/timedtext?v=abc&lang=es&fmt=vtt",
+            YouTubeEngine.ensureSubtitleUrlFormat(baseSub, "vtt"));
+        assertEquals("https://www.youtube.com/api/timedtext?v=abc&lang=es&fmt=srt",
+            YouTubeEngine.ensureSubtitleUrlFormat(baseSub + "&fmt=vtt", "srt"));
+    }
 }

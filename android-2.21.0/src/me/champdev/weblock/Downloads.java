@@ -73,6 +73,65 @@ final class Downloads {
         return NexusVipEntitlements.maxDownloadThreads(App.app);
     }
 
+    static long maxDownloadBytesPerSec() {
+        return NexusVipEntitlements.maxDownloadBytesPerSec(App.app);
+    }
+
+    /** Thread-safe token bucket limiter shared across all download workers (Free: 50 MB/s, VIP: unlimited). */
+    static final class BandwidthLimiter {
+        private double availableBytes = -1.0;
+        private long lastRefillNs = 0L;
+
+        synchronized long reserveAndComputeDelayMs(int bytesRead, long maxBytesPerSec, long nowNs) {
+            if (maxBytesPerSec <= 0L || bytesRead <= 0) {
+                availableBytes = -1.0;
+                lastRefillNs = 0L;
+                return 0L;
+            }
+            double burstCap = Math.max(bytesRead, maxBytesPerSec / 5.0);
+            if (lastRefillNs == 0L) {
+                availableBytes = burstCap;
+                lastRefillNs = nowNs;
+            } else {
+                long elapsedNs = Math.max(0L, nowNs - lastRefillNs);
+                availableBytes = Math.min(burstCap, availableBytes + (elapsedNs * (double) maxBytesPerSec) / 1_000_000_000.0);
+                lastRefillNs = nowNs;
+            }
+            availableBytes -= bytesRead;
+            if (availableBytes >= 0.0) return 0L;
+            double deficit = -availableBytes;
+            long delayMs = (long) Math.ceil((deficit * 1000.0) / maxBytesPerSec);
+            return Math.max(1L, Math.min(500L, delayMs));
+        }
+
+        synchronized void reset() {
+            availableBytes = -1.0;
+            lastRefillNs = 0L;
+        }
+    }
+
+    static final BandwidthLimiter BANDWIDTH_LIMITER = new BandwidthLimiter();
+
+    static void throttleDownloadBytes(int bytesRead, Item it) throws Stopped {
+        if (bytesRead <= 0) return;
+        long limit = maxDownloadBytesPerSec();
+        if (limit <= 0L) return;
+        long delayMs = BANDWIDTH_LIMITER.reserveAndComputeDelayMs(bytesRead, limit, System.nanoTime());
+        if (delayMs <= 0L) return;
+        long remaining = delayMs;
+        while (remaining > 0L) {
+            if (it != null && it.stop) throw new Stopped();
+            long slice = Math.min(50L, remaining);
+            try {
+                Thread.sleep(slice);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new Stopped();
+            }
+            remaining -= slice;
+        }
+    }
+
     private static final String KNOWN_EXT_REGEX =
         "mp4|mkv|webm|flv|avi|mov|m4v|ts|m2ts|mts|3gp|ogv|mpg|mpeg|wmv|m4a|mp3|aac|flac|ogg|opus|wav";
 
@@ -850,6 +909,7 @@ final class Downloads {
                     if (it.stop || failed[0] != null) throw new Stopped();
                     int len = to >= 0 ? (int) Math.min(r, to - it.pos[p] + 1) : r;
                     if (len <= 0) break;
+                    throttleDownloadBytes(len, it);
                     Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, len), it.pos[p]);
                     it.pos[p] += len;
                 }
@@ -1287,6 +1347,7 @@ final class Downloads {
                                         if (it.stop || failed[0] != null) return;
                                         int take = (int) Math.min(r, end - pos + 1);
                                         if (take <= 0) break;
+                                        throttleDownloadBytes(take, it);
                                         Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, take), pos);
                                         pos += take;
                                         doneParts[idx] = pos - start;
@@ -1353,6 +1414,7 @@ final class Downloads {
                     int r;
                     while ((r = in.read(buf)) > 0) {
                         if (it.stop) throw new Stopped();
+                        throttleDownloadBytes(r, it);
                         Sink.write(sink.ch, ByteBuffer.wrap(buf, 0, r), off);
                         off += r;
                         if (isVideo) it.done = off; else it.aDone = off;
@@ -2196,6 +2258,7 @@ final class Downloads {
                 try (InputStream in = c.getInputStream()) {
                     while ((n = in.read(b)) > 0) {
                         if (it.stop) throw new Stopped();
+                        throttleDownloadBytes(n, it);
                         out.write(b, 0, n);
                     }
                 }

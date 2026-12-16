@@ -38,6 +38,10 @@ object NexusVipEntitlements {
     const val VIP_MIN_DOWNLOAD_THREADS = 3
     const val VIP_MAX_DOWNLOAD_THREADS = 12
 
+    // Limite de velocidad de conexion en descargas: Free = 50 MB/s, Nexus VIP = ilimitada (0)
+    const val FREE_MAX_DOWNLOAD_BYTES_PER_SEC = 50L * 1024L * 1024L
+    const val VIP_UNLIMITED_DOWNLOAD_BYTES_PER_SEC = 0L
+
     const val FREE_MAX_VIDEO_HEIGHT = 1080
     const val VIP_MAX_VIDEO_HEIGHT = 4320
 
@@ -253,13 +257,16 @@ object NexusVipEntitlements {
     @JvmStatic
     fun isGodModeActive(context: Context?): Boolean {
         val ctx = context ?: App.app ?: return false
-        return AppwriteVipManager.isGodModeCached(ctx)
+        return NhostVipManager.isGodModeCached(ctx) || AppwriteVipManager.isGodModeCached(ctx)
     }
 
     @JvmStatic
     fun isVipUnlocked(context: Context?): Boolean {
         val ctx = context ?: App.app ?: return false
-        return AppwriteVipManager.isVipCached(ctx) || AppwriteVipManager.isGodModeCached(ctx)
+        return NhostVipManager.isVipCached(ctx)
+            || NhostVipManager.isGodModeCached(ctx)
+            || AppwriteVipManager.isVipCached(ctx)
+            || AppwriteVipManager.isGodModeCached(ctx)
     }
 
     @JvmOverloads
@@ -345,6 +352,26 @@ object NexusVipEntitlements {
     fun resolveMaxDownloadThreads(isVip: Boolean, requestedThreads: Int): Int {
         if (!isVip) return FREE_MAX_DOWNLOAD_THREADS
         return requestedThreads.coerceIn(VIP_MIN_DOWNLOAD_THREADS, VIP_MAX_DOWNLOAD_THREADS)
+    }
+
+    @JvmStatic
+    fun resolveMaxDownloadBytesPerSec(isVip: Boolean): Long {
+        return if (isVip) VIP_UNLIMITED_DOWNLOAD_BYTES_PER_SEC else FREE_MAX_DOWNLOAD_BYTES_PER_SEC
+    }
+
+    @JvmStatic
+    fun maxDownloadBytesPerSec(context: Context?): Long {
+        return resolveMaxDownloadBytesPerSec(isVipUnlocked(context))
+    }
+
+    @JvmStatic
+    fun isDownloadSpeedLimited(context: Context?): Boolean {
+        return maxDownloadBytesPerSec(context) > 0L
+    }
+
+    @JvmStatic
+    fun downloadSpeedLimitLabel(context: Context?): String {
+        return if (isVipUnlocked(context)) "Velocidad Ilimitada (VIP)" else "Máx 50 MB/s (Plan Free)"
     }
 
     @JvmStatic
@@ -642,6 +669,7 @@ object NexusVipEntitlements {
         box.addView(TextView(activity).apply {
             text = "\nIncluye en $PLAN_NAME:\n" +
                 "• ⚡ Hasta 12 hilos simultáneos de descarga (Free: máx 2)\n" +
+                "• 🚀 Conexión de descarga ilimitada (Free: máx 50 MB/s)\n" +
                 "• 🎬 Contenido y torrents en 4K y más (Free: HD 1080p)\n" +
                 "• 🛡️ Bloqueo parental con PIN, Patrón y Huella en perfiles adultos\n" +
                 "• 👑 Insignias exclusivas para tus perfiles y comentarios\n" +

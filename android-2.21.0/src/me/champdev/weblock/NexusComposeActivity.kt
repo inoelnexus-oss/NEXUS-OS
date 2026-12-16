@@ -7,6 +7,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -39,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,7 +95,7 @@ class NexusComposeActivity : ComponentActivity() {
                 NexusComposeShell(
                     viewModel = viewModel,
                     initialTab = initialTab,
-                    onBack = { finish() }
+                    onBack = { AnimUtil.finishWithTransition(this) }
                 )
             }
         }
@@ -190,6 +200,14 @@ private fun NexusComposeShell(
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.14f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "nav_icon_scale"
+                        )
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
@@ -199,7 +217,13 @@ private fun NexusComposeShell(
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale)
+                                )
+                            },
                             label = { Text(tab.label) },
                             modifier = Modifier.testTag(tab.tag)
                         )
@@ -217,6 +241,14 @@ private fun NexusComposeShell(
                 NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                     tabs.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.14f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "rail_icon_scale"
+                        )
                         NavigationRailItem(
                             selected = selected,
                             onClick = {
@@ -226,7 +258,13 @@ private fun NexusComposeShell(
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale)
+                                )
+                            },
                             label = { Text(tab.label) },
                             modifier = Modifier.testTag(tab.tag)
                         )
@@ -237,7 +275,43 @@ private fun NexusComposeShell(
             NavHost(
                 navController = navController,
                 startDestination = startDest,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                enterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        scaleIn(initialScale = 0.97f, animationSpec = tween(240)) +
+                        slideIntoContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(240),
+                            initialOffset = { it / 10 }
+                        )
+                },
+                exitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        scaleOut(targetScale = 0.98f, animationSpec = tween(200)) +
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(200),
+                            targetOffset = { it / 14 }
+                        )
+                },
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        scaleIn(initialScale = 0.98f, animationSpec = tween(240)) +
+                        slideIntoContainer(
+                            AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(240),
+                            initialOffset = { it / 12 }
+                        )
+                },
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        scaleOut(targetScale = 0.97f, animationSpec = tween(200)) +
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(200),
+                            targetOffset = { it / 10 }
+                        )
+                }
             ) {
                 composable<RouteOverview> {
                     NexusDashboardScreen(
@@ -276,15 +350,17 @@ private fun NexusComposeShell(
                 composable<RouteVip> {
                     VipMembershipScreen(
                         state = state,
-                        onSaveServerConfig = viewModel::saveVipServerConfig,
+                        onSaveServerConfig = viewModel::saveNhostServerConfig,
                         onRefreshStatus = { viewModel.refreshVipStatus(showFeedback = true) },
                         onSignIn = viewModel::signInVip,
                         onSignUp = viewModel::signUpVip,
                         onSignOut = viewModel::signOutVip,
-                        onBuyVip = viewModel::startVipCheckout,
+                        onVerifyPayment = viewModel::verifyUsdtPayment,
+                        onAdminLoadProfiles = viewModel::adminLoadProfiles,
                         onAdminLookup = viewModel::adminLookupVip,
                         onAdminGrant = viewModel::adminGrantVip,
-                        onAdminRevoke = viewModel::adminRevokeVip
+                        onAdminRevoke = viewModel::adminRevokeVip,
+                        onAdminForce = viewModel::adminForceVip
                     )
                 }
                 composable<RouteGuide> {
