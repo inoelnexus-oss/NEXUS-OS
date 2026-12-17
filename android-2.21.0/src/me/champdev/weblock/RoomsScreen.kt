@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -50,7 +50,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -62,7 +61,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,13 +72,6 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Pantalla Compose Material 3 para Salas de Watch Party sincronizadas:
- * - Listado de Salas Públicas (`is_public = true`, ordenadas por `updated_at DESC`).
- * - Mis Salas / Privadas.
- * - Unión por código o enlace (`nexusos://sala/{code}` / `https://nexusos.app/sala/{code}`).
- * - Creación de sala pública o privada con título, descripción, URL de video y episodios opcionales.
- */
 @Composable
 fun RoomsScreen(
     state: NexusControlUiState,
@@ -142,18 +133,19 @@ fun RoomsScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Groups,
-                                    contentDescription = "Salas Watch Party",
+                                    contentDescription = "Salas para ver juntos",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(28.dp)
                                 )
                                 Column {
                                     Text(
-                                        text = "Salas Nexus · Ver Juntos en Vivo",
+                                        text = "Salas para Ver Juntos",
                                         style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "Sincroniza reproducción, episodios y chat en vivo efímero.",
+                                        text = "Mira películas o series al mismo tiempo con amigos.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -179,7 +171,7 @@ fun RoomsScreen(
                             OutlinedTextField(
                                 value = inviteInput,
                                 onValueChange = { inviteInput = it },
-                                label = { Text("Código o enlace (nexusos://sala/...)") },
+                                label = { Text("Código o enlace de invitación") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -192,7 +184,7 @@ fun RoomsScreen(
                                     .heightIn(min = 52.dp)
                                     .testTag("rooms_join_code_btn")
                             ) {
-                                Text("Unirse")
+                                Text("Entrar")
                             }
                         }
 
@@ -207,7 +199,7 @@ fun RoomsScreen(
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Text(
-                                    text = "Sincronizando salas con Nexus OS…",
+                                    text = "Cargando salas…",
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
@@ -216,6 +208,18 @@ fun RoomsScreen(
                         if (state.roomsMessage.isNotBlank()) {
                             Text(
                                 text = state.roomsMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        NexusExpandableTextBox(
+                            title = "¿Cómo funcionan las salas?",
+                            icon = Icons.Filled.Info,
+                            accent = MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(
+                                text = "• Crea una sala pública o privada con un enlace de video.\n• Comparte el código para que tus amigos entren al mismo punto del video.\n• Incluye chat rápido que se borra al cerrar.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -233,7 +237,7 @@ fun RoomsScreen(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null) },
-                        label = { Text("Salas Públicas (${state.publicRooms.size})") },
+                        label = { Text("Públicas (${state.publicRooms.size})") },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -264,11 +268,11 @@ fun RoomsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (selectedTab == 0) "No hay salas públicas activas aún" else "Aún no creaste ni te uniste a ninguna sala",
+                                text = if (selectedTab == 0) "Todavía no hay salas públicas" else "Todavía no tienes salas",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Toca el botón «+ Crear Sala» abajo para iniciar una sala pública o privada con tus episodios o película.",
+                                text = "Toca el botón «+ Crear Sala» abajo para iniciar una y ver con amigos.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -287,7 +291,7 @@ fun RoomsScreen(
                             val (deepLink, httpsLink) = WatchRoomsManager.buildShareLinks(room.inviteCode)
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("Enlace Sala Nexus", "$deepLink\n$httpsLink"))
-                            Toast.makeText(context, "Enlace de sala copiado (${room.inviteCode})", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Enlace copiado (${room.inviteCode})", Toast.LENGTH_SHORT).show()
                         },
                         onShareInvite = {
                             val (deepLink, httpsLink) = WatchRoomsManager.buildShareLinks(room.inviteCode)
@@ -364,13 +368,6 @@ private fun WatchRoomCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    if (room.description.isNotBlank()) {
-                        Text(
-                            text = room.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -385,13 +382,34 @@ private fun WatchRoomCard(
                 }
             }
 
+            if (room.description.isNotBlank()) {
+                if (room.description.length > 75) {
+                    NexusExpandableTextBox(
+                        title = "Ver descripción",
+                        accent = MaterialTheme.colorScheme.primary
+                    ) {
+                        Text(
+                            text = room.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Text(
+                        text = room.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             val epBadge = if (room.episodeList.isNotEmpty()) {
-                "Episodio ${room.currentEpisodeIndex + 1}/${room.episodeList.size} (${room.activeEpisodeTitle()})"
+                "Cap. ${room.currentEpisodeIndex + 1}/${room.episodeList.size} (${room.activeEpisodeTitle()})"
             } else {
                 "Video único"
             }
             Text(
-                text = "$epBadge · Código: ${room.inviteCode} · ${if (room.isPlaying) "▶ En vivo" else "⏸ En pausa"}${if (isHost) " · Eres Anfitrión" else ""}",
+                text = "$epBadge · Código: ${room.inviteCode} · ${if (room.isPlaying) "▶ En vivo" else "⏸ En pausa"}${if (isHost) " · Tuya" else ""}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -413,7 +431,7 @@ private fun WatchRoomCard(
                     Text("Entrar y Ver")
                 }
                 IconButton(onClick = onCopyInvite) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copiar enlace de sala")
+                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copiar enlace")
                 }
                 IconButton(onClick = onShareInvite) {
                     Icon(Icons.Filled.Share, contentDescription = "Compartir sala")
@@ -422,7 +440,7 @@ private fun WatchRoomCard(
                     IconButton(onClick = onDelete, enabled = !busy) {
                         Icon(
                             imageVector = Icons.Filled.Delete,
-                            contentDescription = "Eliminar sala",
+                            contentDescription = "Borrar sala",
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
@@ -446,13 +464,13 @@ private fun CreateWatchRoomDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Crear Sala Watch Party") },
+        title = { Text("Crear Sala") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Título de la sala") },
+                    label = { Text("Nombre de la sala") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("create_room_title_input")
                 )
@@ -466,14 +484,14 @@ private fun CreateWatchRoomDialog(
                 OutlinedTextField(
                     value = videoUrl,
                     onValueChange = { videoUrl = it },
-                    label = { Text("URL principal del video (MP4 / HLS / Stream)") },
+                    label = { Text("Enlace del video") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("create_room_url_input")
                 )
                 OutlinedTextField(
                     value = extraEpisodesText,
                     onValueChange = { extraEpisodesText = it },
-                    label = { Text("Lista de episodios (opcional: 1 URL por línea o JSON)") },
+                    label = { Text("Más capítulos (opcional, 1 enlace por línea)") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -484,11 +502,11 @@ private fun CreateWatchRoomDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isPublic) "Sala Pública (visible en listado)" else "Sala Privada (solo enlace/código)",
+                            text = if (isPublic) "Sala Pública" else "Sala Privada",
                             style = MaterialTheme.typography.labelLarge
                         )
                         Text(
-                            text = "Siempre incluye enlace único de invitación",
+                            text = if (isPublic) "Cualquiera puede verla en la lista" else "Solo entran con tu enlace o código",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -506,7 +524,7 @@ private fun CreateWatchRoomDialog(
                 enabled = !busy && title.isNotBlank() && (videoUrl.isNotBlank() || extraEpisodesText.isNotBlank()),
                 modifier = Modifier.testTag("create_room_confirm_btn")
             ) {
-                Text("Crear Sala")
+                Text("Crear")
             }
         },
         dismissButton = {
@@ -551,7 +569,7 @@ private fun parseEpisodeListInput(raw: String, primaryUrl: String): List<WatchRo
     if (primaryUrl.isNotBlank() && lines.none { it == primaryUrl.trim() }) {
         out.add(WatchRoomEpisode("Episodio 1", primaryUrl.trim(), 1, 1))
     }
-    lines.forEachIndexed { idx, line ->
+    lines.forEach { line ->
         out.add(WatchRoomEpisode("Episodio ${out.size + 1}", line, 1, out.size + 1))
     }
     return out

@@ -736,7 +736,7 @@ public class Home extends Activity {
             showWhyNexusDialog();
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_sparkle, "Centro M3", 0xFF38BDF8, v -> {
+        bar.addView(multiBarItem(R.drawable.ic_sparkle, "Centro", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW));
         }));
@@ -3095,10 +3095,10 @@ public class Home extends Activity {
         slowValue.setTextColor(NetSpeedGuard.isUltraSlow() ? GREEN : (NetSpeedGuard.MODE_AUTO.equals(slowMode) ? ACCENT_LIGHT : MUTED));
 
         TextView composeHubVal = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_sparkle, "✨ Centro Moderno Compose Material 3",
-            "Dashboard reactivo Jetpack Compose · Telemetría WARP, Red 50KB, Módulos, Nexus VIP y Guía",
+        secBox.addView(settingRow(R.drawable.ic_sparkle, "✨ Centro Nexus",
+            "Accesos rápidos, VIP, salas en vivo, conexión y guía",
             composeHubVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW))));
-        composeHubVal.setText("M3 LIVE");
+        composeHubVal.setText("ABRIR ›");
         composeHubVal.setTextColor(ACCENT_LIGHT);
 
         TextView guideVal = new TextView(this);
@@ -4031,7 +4031,7 @@ public class Home extends Activity {
         row.addView(text(title, sp(15, 14), TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
         secBox.addView(row);
         if (fixed) return;
-        row.addView(text(secOpen ? "\u2212" : "+", sp(20, 19), MUTED, false));
+        row.addView(text(secOpen ? "\u2304" : "\u203A", sp(22, 21), secOpen ? ACCENT_LIGHT : MUTED, true));
         row.setBackground(rounded(0, dp(14)));
         focusable(row, dp(14));
         row.setOnClickListener(v -> {

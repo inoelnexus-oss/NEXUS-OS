@@ -111,7 +111,7 @@ public class DownloadsActivity extends Home {
             if (!NexusVipEntitlements.isVipUnlocked(this)) {
                 NexusVipEntitlements.showVipUpgradeDialog(
                     this,
-                    "El plan gratuito limita la descarga a máximo 2 hilos y 50 MB/s de conexión.\nCon Nexus VIP (7.00 USDT/mes) desbloqueas hasta 12 hilos simultáneos y velocidad ilimitada."
+                    "El plan gratuito limita la descarga a máximo 2 hilos y 50 MB/s de conexión.\nCon Nexus VIP (10.00 USDT/mes) desbloqueas hasta 12 hilos simultáneos y velocidad ilimitada."
                 );
                 return;
             }

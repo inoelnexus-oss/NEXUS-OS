@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -107,18 +109,19 @@ fun ExternalExtractorsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Extension,
-                                contentDescription = "Extractores externos JSON",
+                                contentDescription = "Páginas y fuentes",
                                 tint = NexusPalette.RoseDorama
                             )
                             Column {
                                 Text(
-                                    text = "Extractores Externos Actualizables",
-                                    style = MaterialTheme.typography.titleLarge
+                                    text = "Páginas y Fuentes",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Reglas JSON remotas sin recompilar el APK · ${state.extractors.size} activos",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = NexusPalette.CyberCyan
+                                    text = "Prende o apaga de dónde busca videos la app (${state.extractors.size} listas).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NexusPalette.TextMuted
                                 )
                             }
                         }
@@ -144,8 +147,8 @@ fun ExternalExtractorsScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
                             ) {
                                 Icon(Icons.Filled.AddLink, contentDescription = null)
-                                Spacer(Modifier.widthIn(min = 6.dp))
-                                Text("Añadir Repo JSON", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Añadir Lista", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = onResetDefaults,
@@ -153,48 +156,100 @@ fun ExternalExtractorsScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("reset_extractors_btn")
                             ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Restaurar catálogo base")
-                                Spacer(Modifier.widthIn(min = 4.dp))
-                                Text("Base")
+                                Icon(Icons.Filled.Refresh, contentDescription = "Volver a las originales")
+                                Spacer(Modifier.width(4.dp))
+                                Text("Originales")
                             }
                         }
+                    }
+                }
+            }
 
-                        // Quick live URL tester
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+            // Herramienta avanzada colapsada por defecto con ">"
+            item {
+                NexusCollapsibleCard(
+                    title = "Probar un enlace web",
+                    subtitle = "Comprueba si un link abre en el reproductor",
+                    icon = Icons.Filled.BugReport,
+                    accent = NexusPalette.CyberCyan
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = testUrlInput,
+                            onValueChange = { testUrlInput = it },
+                            label = { Text("Pega un enlace web") },
+                            placeholder = { Text("https://...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_extractor_url_input")
+                        )
+                        OutlinedButton(
+                            onClick = { onTestUrl(testUrlInput) },
+                            modifier = Modifier
+                                .heightIn(min = 52.dp)
+                                .testTag("run_test_extractor_btn")
                         ) {
-                            OutlinedTextField(
-                                value = testUrlInput,
-                                onValueChange = { testUrlInput = it },
-                                label = { Text("Probar URL con extractores") },
-                                placeholder = { Text("https://doramaslatinox.com/...") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("test_extractor_url_input")
-                            )
-                            OutlinedButton(
-                                onClick = { onTestUrl(testUrlInput) },
-                                modifier = Modifier
-                                    .heightIn(min = 52.dp)
-                                    .testTag("run_test_extractor_btn")
+                            Icon(Icons.Filled.BugReport, contentDescription = "Probar enlace")
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.testResultText.isNotEmpty(),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Text(
+                            text = state.testResultText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NexusPalette.EmeraldOk
+                        )
+                    }
+                }
+            }
+
+            if (state.repos.isNotEmpty()) {
+                item {
+                    NexusCollapsibleCard(
+                        title = "Listas agregadas",
+                        subtitle = "Toca para actualizar o revisar tus enlaces",
+                        icon = Icons.Filled.FolderOpen,
+                        badge = "${state.repos.size}",
+                        accent = NexusPalette.AmberWarn
+                    ) {
+                        state.repos.forEach { repo ->
+                            OutlinedCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.SurfaceDark),
+                                border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
                             ) {
-                                Icon(Icons.Filled.BugReport, contentDescription = "Probar extractor")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(repo.name.ifEmpty { repo.url }, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "${repo.extractorCount} páginas${if (repo.lastError.isNotEmpty()) " · Error: ${repo.lastError}" else ""}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (repo.lastError.isEmpty()) NexusPalette.EmeraldOk else NexusPalette.CoralRed
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSyncRepo(repo.url) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Sync, contentDescription = "Actualizar ${repo.name}")
+                                    }
+                                }
                             }
-                        }
-
-                        AnimatedVisibility(
-                            visible = state.testResultText.isNotEmpty(),
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            Text(
-                                text = state.testResultText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NexusPalette.EmeraldOk
-                            )
                         }
                     }
                 }
@@ -225,39 +280,6 @@ fun ExternalExtractorsScreen(
                 }
             }
 
-            if (state.repos.isNotEmpty()) {
-                items(state.repos, key = { "repo_${it.url}" }) { repo ->
-                    OutlinedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.SurfaceDark),
-                        border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(repo.name.ifEmpty { repo.url }, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = "${repo.extractorCount} reglas${if (repo.lastError.isNotEmpty()) " · Error: ${repo.lastError}" else ""}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (repo.lastError.isEmpty()) NexusPalette.EmeraldOk else NexusPalette.CoralRed
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { onSyncRepo(repo.url) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Filled.Sync, contentDescription = "Sincronizar ${repo.name}")
-                            }
-                        }
-                    }
-                }
-            }
-
             items(state.extractors, key = { it.id }) { ext ->
                 OutlinedCard(
                     modifier = Modifier
@@ -267,39 +289,51 @@ fun ExternalExtractorsScreen(
                     colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
                     border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = ext.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = ext.category.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.CyberCyan
+                                )
+                            }
+                            Switch(
+                                checked = ext.enabled,
+                                onCheckedChange = { onToggleExtractor(ext.id, it) },
+                                modifier = Modifier.testTag("extractor_switch_${ext.id}")
+                            )
+                        }
+
+                        NexusExpandableTextBox(
+                            title = "Ver páginas que incluye",
+                            accent = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.TextMuted
                         ) {
                             Text(
-                                text = ext.name,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${ext.category.uppercase()} · ${ext.domains.joinToString(", ")}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.CyberCyan
-                            )
-                            Text(
-                                text = "Fuente: ${ext.repoUrl}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "Sitios: ${ext.domains.joinToString(", ")}\nLista: ${ext.repoUrl}",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = NexusPalette.TextMuted
                             )
                         }
-                        Switch(
-                            checked = ext.enabled,
-                            onCheckedChange = { onToggleExtractor(ext.id, it) },
-                            modifier = Modifier.testTag("extractor_switch_${ext.id}")
-                        )
                     }
                 }
             }
@@ -311,17 +345,17 @@ fun ExternalExtractorsScreen(
     if (showAddRepo) {
         AlertDialog(
             onDismissRequest = { showAddRepo = false },
-            title = { Text("Sincronizar Repo JSON Externo") },
+            title = { Text("Agregar Lista de Páginas") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Pega la URL de un repositorio JSON de extractores compatible con NEXUS OS para actualizar sitios sin reinstalar la app.",
+                        text = "Pega aquí el enlace de una lista de páginas compatible con NEXUS OS.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
                         value = repoInput,
                         onValueChange = { repoInput = it },
-                        label = { Text("URL JSON (https://...)") },
+                        label = { Text("Enlace (https://...)") },
                         singleLine = true,
                         modifier = Modifier.testTag("repo_url_dialog_input")
                     )
@@ -335,7 +369,7 @@ fun ExternalExtractorsScreen(
                     },
                     modifier = Modifier.testTag("confirm_sync_repo_btn")
                 ) {
-                    Text("Sincronizar")
+                    Text("Agregar")
                 }
             },
             dismissButton = {

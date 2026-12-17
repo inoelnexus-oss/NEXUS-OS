@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,9 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -65,7 +65,7 @@ fun ModuleManagerScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 ElevatedCard(
@@ -82,41 +82,32 @@ fun ModuleManagerScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Memory,
-                                contentDescription = "Arquitectura modular",
+                                contentDescription = "Códecs extra de video",
                                 tint = NexusPalette.CyberCyan
                             )
                             Column {
                                 Text(
-                                    text = "Módulos Bajo Demanda",
-                                    style = MaterialTheme.typography.titleLarge
+                                    text = "Códecs Extra de Video",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "APK base ligero · Descarga solo tu arquitectura (${state.primaryAbi})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = NexusPalette.CyberCyan
+                                    text = "Descárgalos solo si algún video no abre o no suena.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NexusPalette.TextMuted
                                 )
                             }
                         }
 
-                        Text(
-                            text = "FFmpeg + FFprobe Media Toolkit modular ya no infla el APK. Instálalo o elimínalo aquí cuando lo necesites.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NexusPalette.TextMuted
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        NexusExpandableTextBox(
+                            title = "Detalles de espacio y celular",
+                            icon = Icons.Filled.Info,
+                            accent = NexusPalette.CyberCyan
                         ) {
-                            AssistChip(
-                                onClick = {},
-                                label = { Text("ABI: ${state.primaryAbi}", style = MaterialTheme.typography.labelMedium) },
-                                colors = AssistChipDefaults.assistChipColors(containerColor = NexusPalette.CardDark)
-                            )
-                            AssistChip(
-                                onClick = {},
-                                label = { Text("Uso en disco: ${state.installedDiskText}", style = MaterialTheme.typography.labelMedium) },
-                                colors = AssistChipDefaults.assistChipColors(containerColor = NexusPalette.CardDark)
+                            Text(
+                                text = "• Tipo de procesador: ${state.primaryAbi}\n• Espacio ocupado ahora: ${state.installedDiskText}\n• Así la app pesa menos y puedes borrar los códecs cuando quieras.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexusPalette.TextMuted
                             )
                         }
 
@@ -146,26 +137,21 @@ fun ModuleManagerScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Button(
+                            onClick = onInstallAll,
+                            enabled = !busy && !allInstalled,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("install_all_modules_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
                         ) {
-                            Button(
-                                onClick = onInstallAll,
-                                enabled = !busy && !allInstalled,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("install_all_modules_btn"),
-                                colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
-                            ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null)
-                                Spacer(Modifier.widthIn(min = 6.dp))
-                                Text(
-                                    text = if (allInstalled) "Todo Instalado ✓" else "Instalar FFmpeg Toolkit",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (allInstalled) "Todo Instalado ✓" else "Instalar Paquete Completo",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -195,10 +181,15 @@ fun ModuleManagerScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = mod.title,
-                                    style = MaterialTheme.typography.titleMedium
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${mod.version} · ${if (mod.installed) "Instalado (${OnDemandModules.formatBytes(mod.diskBytes)})" else "~${OnDemandModules.formatBytes(mod.estimatedBytes)}"}",
+                                    text = if (mod.installed) {
+                                        "Instalado (${OnDemandModules.formatBytes(mod.diskBytes)})"
+                                    } else {
+                                        "Tamaño aprox: ${OnDemandModules.formatBytes(mod.estimatedBytes)}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (mod.installed) NexusPalette.EmeraldOk else NexusPalette.TextMuted
                                 )
@@ -206,17 +197,22 @@ fun ModuleManagerScreen(
                             if (mod.installed) {
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Módulo instalado",
+                                    contentDescription = "Paquete instalado",
                                     tint = NexusPalette.EmeraldOk
                                 )
                             }
                         }
 
-                        Text(
-                            text = mod.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NexusPalette.TextMuted
-                        )
+                        NexusExpandableTextBox(
+                            title = "Ver qué hace este paquete",
+                            accent = if (mod.installed) NexusPalette.EmeraldOk else NexusPalette.CyberCyan
+                        ) {
+                            Text(
+                                text = "${mod.subtitle}\nVersión: ${mod.version}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexusPalette.TextMuted
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -234,8 +230,8 @@ fun ModuleManagerScreen(
                                 )
                             ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
-                                Spacer(Modifier.widthIn(min = 6.dp))
-                                Text(if (mod.installed) "Reinstalar / Actualizar" else "Descargar e Instalar")
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (mod.installed) "Actualizar" else "Descargar")
                             }
 
                             if (mod.installed) {
@@ -248,7 +244,7 @@ fun ModuleManagerScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = "Desinstalar ${mod.title}",
+                                        contentDescription = "Borrar ${mod.title}",
                                         tint = NexusPalette.CoralRed
                                     )
                                 }

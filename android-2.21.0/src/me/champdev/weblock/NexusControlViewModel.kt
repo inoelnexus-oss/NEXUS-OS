@@ -113,7 +113,12 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     nhostAuthUrl = cfg.authUrl,
                     nhostGraphqlUrl = cfg.graphqlUrl,
                     nhostFunctionsUrl = cfg.functionsUrl,
-                    vipState = loadedState ?: if (cfg.isConfigured) it.vipState else VipStatusState.Unconfigured,
+                    vipState = loadedState ?: when {
+                        !cfg.isConfigured -> VipStatusState.Unconfigured
+                        !NhostVipManager.hasSession(ctx) -> VipStatusState.SignedOut
+                        it.vipState is VipStatusState.Loaded -> it.vipState
+                        else -> VipStatusState.SignedOut
+                    },
                     adminUsers = adminList,
                     publicRooms = pubRooms,
                     myRooms = myRoomsList

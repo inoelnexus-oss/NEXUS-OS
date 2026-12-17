@@ -12,8 +12,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.graphics.SurfaceTexture;
+import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -37,10 +37,14 @@ public class IntroActivity extends Activity {
     private static volatile boolean playedThisLaunch = false;
 
     private ExoPlayer player;
-    private SurfaceView surface;
+    private TextureView textureView;
     private FrameLayout root;
     private volatile boolean exiting = false;
+    private volatile boolean replayMode = false;
     private float videoAspect = 9f / 16f;
+    private final Runnable autoNextTask = () -> {
+        if (!exiting) goNext(replayMode);
+    };
 
     static boolean isEnabled() {
         return App.prefs == null || App.prefs.getBoolean(PREF_INTRO_ENABLED, true);
@@ -57,6 +61,7 @@ public class IntroActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         boolean replay = getIntent().getBooleanExtra(EXTRA_REPLAY, false);
+        replayMode = replay;
 
         if (!replay && (!isEnabled() || playedThisLaunch)) {
             goNext(false);
@@ -85,9 +90,9 @@ public class IntroActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF040711);
 
-        surface = new SurfaceView(this);
+        textureView = new TextureView(this);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER);
-        root.addView(surface, slp);
+        root.addView(textureView, slp);
 
         TextView skip = new TextView(this);
         skip.setText("Saltar  ⏭");
@@ -120,24 +125,25 @@ public class IntroActivity extends Activity {
 
         skip.animate().alpha(1f).setStartDelay(300).setDuration(280).start();
 
-        surface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder holder) {
+        textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
                 startVideo(replay);
             }
-            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
                 fitSurface(videoAspect);
             }
-            @Override public void surfaceDestroyed(SurfaceHolder holder) { }
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+                return true;
+            }
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) { }
         });
 
-        App.main.postDelayed(() -> {
-            if (!exiting) goNext(replay);
-        }, 5200);
+        App.main.postDelayed(autoNextTask, 5200);
     }
 
     /** Full-screen edge-to-edge aspect-fill on portrait phones (zero black bars), aspect-fit on wide TVs. */
     private void fitSurface(float aspect) {
-        if (root == null || surface == null || aspect <= 0f) return;
+        if (root == null || textureView == null || aspect <= 0f) return;
         int rw = root.getWidth(), rh = root.getHeight();
         if (rw <= 0 || rh <= 0) {
             rw = getResources().getDisplayMetrics().widthPixels;
@@ -164,11 +170,13 @@ public class IntroActivity extends Activity {
                 h = Math.round(rw / aspect);
             }
         }
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) surface.getLayoutParams();
-        lp.width = w;
-        lp.height = h;
-        lp.gravity = Gravity.CENTER;
-        surface.setLayoutParams(lp);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) textureView.getLayoutParams();
+        if (lp != null && (lp.width != w || lp.height != h)) {
+            lp.width = w;
+            lp.height = h;
+            lp.gravity = Gravity.CENTER;
+            textureView.setLayoutParams(lp);
+        }
     }
 
     private void startVideo(boolean replay) {
@@ -182,7 +190,7 @@ public class IntroActivity extends Activity {
                     .build(),
                 false);
             player.setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
-            player.setVideoSurfaceView(surface);
+            player.setVideoTextureView(textureView);
             player.addListener(new Player.Listener() {
                 @Override public void onVideoSizeChanged(VideoSize videoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
@@ -209,6 +217,7 @@ public class IntroActivity extends Activity {
     private void goNext(boolean replay) {
         if (exiting) return;
         exiting = true;
+        App.main.removeCallbacks(autoNextTask);
         releasePlayer();
         AppAudioEngine.setPlaybackActive("intro", false);
         if (!replay) {
@@ -236,6 +245,7 @@ public class IntroActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        App.main.removeCallbacks(autoNextTask);
         releasePlayer();
         AppAudioEngine.setPlaybackActive("intro", false);
         super.onDestroy();

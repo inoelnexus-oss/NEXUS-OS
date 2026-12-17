@@ -27,7 +27,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -185,12 +185,12 @@ private fun NexusComposeShell(
 
     val tabs = remember {
         listOf(
-            NavTab(RouteOverview, "Centro", Icons.Filled.Dashboard, "nav_overview"),
-            NavTab(RouteModules, "Módulos", Icons.Filled.CloudDownload, "nav_modules"),
-            NavTab(RouteExtractors, "Extractores", Icons.Filled.Extension, "nav_extractors"),
+            NavTab(RouteOverview, "Inicio", Icons.Filled.Dashboard, "nav_overview"),
+            NavTab(RouteModules, "Códecs", Icons.Filled.CloudDownload, "nav_modules"),
+            NavTab(RouteExtractors, "Fuentes", Icons.Filled.Extension, "nav_extractors"),
             NavTab(RouteRooms, "Salas", Icons.Filled.Groups, "nav_rooms"),
             NavTab(RouteVip, "VIP", Icons.Filled.WorkspacePremium, "nav_vip"),
-            NavTab(RouteGuide, "Guía", Icons.Filled.MenuBook, "nav_guide")
+            NavTab(RouteGuide, "Guía", Icons.AutoMirrored.Filled.MenuBook, "nav_guide")
         )
     }
 
@@ -212,7 +212,7 @@ private fun NexusComposeShell(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (blockNavigation) "NEXUS OS · Iniciar Sesión" else "NEXUS OS · Material 3",
+                        text = if (blockNavigation) "Entrar a NEXUS OS" else "NEXUS OS",
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
