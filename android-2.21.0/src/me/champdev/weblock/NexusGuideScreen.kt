@@ -150,7 +150,19 @@ fun NexusGuideScreen() {
                 )
             ),
             GuideSection(
-                title = "Plan Nexus VIP · 7.00 USDT / mes (BEP-20)",
+                title = "Salas de Cine Sincronizadas (Watch Party + Chat)",
+                badge = "En Vivo",
+                accent = Color(0xFF818CF8),
+                icon = Icons.Filled.LiveTv,
+                summary = "Mira películas o series al mismo tiempo con amigos desde la pestaña Salas de la barra deslizable.",
+                bullets = listOf(
+                    "Salas Públicas y Privadas: crea una sala pública visible para todos o privada con enlace nexusos://sala/{codigo}.",
+                    "Sincronización del Anfitrión: Play, Pausa, Seek (±1s) y salto automático al siguiente episodio.",
+                    "Chat Efímero en Tiempo Real: solo texto y emojis (máx 500 caracteres, sin fotos), desaparece al salir."
+                )
+            ),
+            GuideSection(
+                title = "Plan Nexus VIP · 10.00 USDT / mes (BEP-20)",
                 badge = "VIP",
                 accent = Color(0xFFFBBF24),
                 icon = Icons.Filled.WorkspacePremium,

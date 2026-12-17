@@ -47,7 +47,53 @@ data class VipAccountInfo(
     val grantedByAdmin: String = "",
     val isGodMode: Boolean = false,
     val profileId: String = "",
-    val txHash: String = ""
+    val txHash: String = "",
+    val avatarUrl: String = "",
+    val preferredLanguage: String = "es"
+)
+
+@Keep
+data class WatchRoomEpisode(
+    val title: String = "",
+    val url: String = "",
+    val season: Int = 1,
+    val episode: Int = 1,
+    val subtitleUrl: String = ""
+)
+
+@Keep
+data class WatchRoom(
+    val id: String,
+    val hostUserId: String,
+    val title: String,
+    val description: String = "",
+    val videoUrl: String,
+    val episodeList: List<WatchRoomEpisode> = emptyList(),
+    val currentEpisodeIndex: Int = 0,
+    val isPlaying: Boolean = false,
+    val currentTimeSeconds: Double = 0.0,
+    val updatedAt: String = "",
+    val isPublic: Boolean = true,
+    val inviteCode: String = ""
+) {
+    fun activeVideoUrl(): String {
+        val ep = episodeList.getOrNull(currentEpisodeIndex)
+        return ep?.url?.takeIf { it.isNotBlank() } ?: videoUrl
+    }
+
+    fun activeEpisodeTitle(): String {
+        val ep = episodeList.getOrNull(currentEpisodeIndex)
+        return ep?.title?.takeIf { it.isNotBlank() } ?: title
+    }
+}
+
+@Keep
+data class LiveChatMessage(
+    val id: String,
+    val senderName: String,
+    val senderId: String,
+    val text: String,
+    val sentAtMs: Long = System.currentTimeMillis()
 )
 
 @Keep

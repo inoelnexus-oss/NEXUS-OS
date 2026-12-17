@@ -520,6 +520,18 @@ final class Profiles {
         }
     }
 
+    static synchronized void updatePhotoUrl(String id, String photoUrl) {
+        if (id == null) return;
+        List<Profile> all = list();
+        for (Profile p : all) {
+            if (p.id.equals(id)) {
+                p.photoPath = normalizePhotoUrl(photoUrl);
+                save(all);
+                return;
+            }
+        }
+    }
+
     static synchronized void updateSecurityAndBadge(String id, String patternHashOrNull, Boolean fingerprintOrNull, String vipBadgeIdOrNull) {
         List<Profile> all = list();
         for (Profile p : all) {
@@ -1686,7 +1698,7 @@ final class Profiles {
             if (checked && !NexusVipEntitlements.canUseBiometricOrPatternLock(a)) {
                 bioCheck.setChecked(false);
                 NexusVipEntitlements.showVipUpgradeDialog(a,
-                    "La protección parental con Huella y Patrón 3x3 en perfiles de adultos es exclusiva de Nexus VIP (7 USDT/mes).");
+                    "La protección parental con Huella y Patrón 3x3 en perfiles de adultos es exclusiva de Nexus VIP (10 USDT/mes).");
                 return;
             }
             if (checked && !AdultParentalLock.isBiometricAvailable(a)) {
@@ -1747,7 +1759,7 @@ final class Profiles {
         TextView badgeLbl = new TextView(a);
         badgeLbl.setText(vipUnlocked
             ? "👑 Insignia Exclusiva de Perfil VIP"
-            : "👑 Insignias Exclusivas VIP (Nexus VIP · 7 USDT/mes)");
+            : "👑 Insignias Exclusivas VIP (Nexus VIP · 10 USDT/mes)");
         badgeLbl.setTextColor(Home.AMBER);
         badgeLbl.setTextSize(12f);
         badgeLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -1775,7 +1787,7 @@ final class Profiles {
                 chip.setOnClickListener(v -> {
                     if (!NexusVipEntitlements.isVipUnlocked(a)) {
                         NexusVipEntitlements.showVipUpgradeDialog(a,
-                            "Las insignias exclusivas para perfiles y comentarios («" + bd.getEmoji() + " " + bd.getName() + "») requieren Nexus VIP (7 USDT/mes).");
+                            "Las insignias exclusivas para perfiles y comentarios («" + bd.getEmoji() + " " + bd.getName() + "») requieren Nexus VIP (10 USDT/mes).");
                         return;
                     }
                     pendingBadgeId[0] = sel ? "" : bd.getId();

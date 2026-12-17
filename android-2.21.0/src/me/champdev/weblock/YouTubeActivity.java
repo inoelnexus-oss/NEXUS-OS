@@ -1510,7 +1510,7 @@ public class YouTubeActivity extends Home {
                                 if (NexusVipEntitlements.isQualityRequiresVip(YouTubeActivity.this, opt.height, opt.label)) {
                                     NexusVipEntitlements.showVipUpgradeDialog(
                                         YouTubeActivity.this,
-                                        "Las descargas en 2K/4K (" + opt.label + ") están reservadas para Nexus VIP (7 USDT/mes). En el plan Free puedes descargar hasta HD 1080p."
+                                        "Las descargas en 2K/4K (" + opt.label + ") están reservadas para Nexus VIP (10 USDT/mes). En el plan Free puedes descargar hasta HD 1080p."
                                     );
                                     return;
                                 }

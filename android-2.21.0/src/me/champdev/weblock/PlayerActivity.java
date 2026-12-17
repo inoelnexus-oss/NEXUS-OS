@@ -124,7 +124,20 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     long hideAt;
     LinearLayout chipRow;
     final List<LinearLayout> chips = new ArrayList<>();
-    LinearLayout chipCast, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipYtInfo, chipDownload, chipFav, chipMore;
+    LinearLayout chipCast, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipYtInfo, chipRoomChat, chipDownload, chipFav, chipMore;
+    static final String EXTRA_ROOM_ID = "roomId";
+    static final String EXTRA_ROOM_JSON = "roomJson";
+    WatchRoom activeRoom;
+    boolean isRoomHost;
+    volatile boolean syncingFromRoom;
+    WatchRoomsManager.RoomSubscriptionHandle roomSubHandle;
+    SupabaseRealtimeChatClient.RoomChatSession roomChatSession;
+    LinearLayout roomChatOverlay;
+    TextView roomChatMessagesTv, roomChatStatusTv;
+    android.widget.EditText roomChatInput;
+    boolean manualAudioTrackChosen;
+    boolean manualSubTrackChosen;
+    boolean openSubsFallbackTriggered;
     Catalog.Title seriesInfo;   // the series playing, with its episodes (for Episodes and Next)
     View panel;                 // the Episodes list, over the video
     boolean shelfOpen;          // the panel is the strip of cards along the bottom (the controls stay on with it)
@@ -410,6 +423,15 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             .putExtra("headers", new JSONObject(headers).toString()).putStringArrayListExtra("subs", new ArrayList<>(subs)).putExtra("title", title);
     }
 
+    static android.content.Intent openRoom(android.content.Context c, WatchRoom room) {
+        String videoUrl = room.activeVideoUrl();
+        return new android.content.Intent(c, PlayerActivity.class)
+            .putExtra("url", videoUrl)
+            .putExtra("title", room.getTitle())
+            .putExtra(EXTRA_ROOM_ID, room.getId())
+            .putExtra(EXTRA_ROOM_JSON, WatchRoomsManager.toRoomJson(room));
+    }
+
     /** The IPTV channel's own address for its records; a Stalker channel plays from a link made for this one play. */
     String channel() {
         String c = getIntent().getStringExtra("channel");
@@ -421,8 +443,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         current = this;
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        String roomJson = getIntent().getStringExtra(EXTRA_ROOM_JSON);
+        if (roomJson != null && !roomJson.isEmpty()) {
+            activeRoom = WatchRoomsManager.parseRoomJsonString(roomJson);
+        }
         String url = getIntent().getStringExtra("url");
-        if (url == null) { finish(); return; }
+        if ((url == null || url.isEmpty()) && activeRoom != null) {
+            url = activeRoom.activeVideoUrl();
+            getIntent().putExtra("url", url);
+        }
+        if (url == null || url.isEmpty()) { finish(); return; }
         activeUrl = url;
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
@@ -434,6 +464,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         AppAudioEngine.setPlaybackActive("player", true);
         routeThroughWarp();
         startPlayer(url);
+        initWatchRoomIfNeeded();
     }
 
     List<Iptv.Channel> sibs = new ArrayList<>();   // a live channel's category and then the country's other ones, for Channels and the +/- keys
@@ -915,6 +946,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         chipServers = chip(R.drawable.ic_p_servers, () -> pickServer());
         chipSubs = chip(R.drawable.ic_p_subs, this::openSubsPicker);
         chipYtInfo = chip(R.drawable.ic_info, this::showYouTubeInfoAndCommentsSheet);
+        chipRoomChat = chip(R.drawable.ic_p_cast, this::toggleRoomChatOverlay);
         chipDownload = chip(R.drawable.ic_download, this::confirmDownload);
         chipFav = chip(R.drawable.ic_heart, this::toggleCurrentFavorite);
         chipMore = chip(R.drawable.ic_p_tune, this::more);
@@ -928,6 +960,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        buildRoomChatOverlay(root);
         tip = new TextView(this);
         tip.setTextColor(Color.WHITE);
         tip.setTextSize(14);
@@ -1286,6 +1319,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 if (kind == 3) {
                     if (act == MotionEvent.ACTION_UP && scrubTargetMs >= 0L && hasPlayer()) {
                         seekToMs(scrubTargetMs);
+                        syncRoomHostState(playWhenReadyNow(), scrubTargetMs, activeRoom != null ? activeRoom.getCurrentEpisodeIndex() : 0, null);
                         AppAudioEngine.playSwipe(v);
                     }
                     scrubTargetMs = -1L;
@@ -1490,6 +1524,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         float sp = speedNow();
         boolean isYtVideo = getIntent() != null && getIntent().hasExtra("ytId") && !String.valueOf(getIntent().getStringExtra("ytId")).isEmpty();
         if (chipYtInfo != null) show(chipYtInfo, isYtVideo, "Descripción y Comentarios YT");
+        if (chipRoomChat != null) show(chipRoomChat, activeRoom != null, "💬 Chat Sala");
         show(chipDownload, canDownload(), App.t(R.string.player_download));
         boolean canFav = canFavoriteCurrent();
         boolean favNow = canFav && isCurrentFavorite();
@@ -1603,6 +1638,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
     void startPlayer(String url) {
         activeUrl = url;
+        manualAudioTrackChosen = false;
+        manualSubTrackChosen = false;
+        openSubsFallbackTriggered = false;
         activeMime = getIntent().hasExtra("mime") ? String.valueOf(getIntent().getStringExtra("mime")) : "";
         activeYtAudioUrl = getIntent().hasExtra("ytAudioUrl") ? String.valueOf(getIntent().getStringExtra("ytAudioUrl")) : "";
         activeYtAudioLabel = getIntent().hasExtra("ytAudioLabel") ? String.valueOf(getIntent().getStringExtra("ytAudioLabel")) : "";
@@ -1685,6 +1723,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (carryMs > 0 && SystemClock.elapsedRealtime() - carryAt < 45000) at = carryMs;
         carryMs = 0;
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
+        if (activeRoom != null && activeRoom.getCurrentTimeSeconds() > 1.0 && at == null) {
+            at = Math.round(activeRoom.getCurrentTimeSeconds() * 1000.0);
+        }
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
 
@@ -1804,10 +1845,19 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         player.setVideoFrameMetadataListener(fpsMeter);
         player.setAudioSessionId(((AudioManager) getSystemService(AUDIO_SERVICE)).generateAudioSessionId());
         applyBoost(false);
-        String audio = App.prefs.getString("audioLang", "");
+        String savedTitleAudio = Subs.rememberedAudioForTitle(primarySubKey());
+        String prefUserLang = NhostVipManager.preferredLanguage(this);
+        String legacyAudio = App.prefs.getString("audioLang", "");
         String detectedLang = NexusVipEntitlements.detectedUserLanguageCode();
+        List<String> prefLangs = new ArrayList<>();
+        if (!savedTitleAudio.isEmpty()) prefLangs.add(savedTitleAudio);
+        if (!prefUserLang.isEmpty() && !prefLangs.contains(prefUserLang)) prefLangs.add(prefUserLang);
+        if (!legacyAudio.isEmpty() && !prefLangs.contains(legacyAudio)) prefLangs.add(legacyAudio);
+        if (!detectedLang.isEmpty() && !prefLangs.contains(detectedLang)) prefLangs.add(detectedLang);
+        String devLang = Locale.getDefault().getLanguage();
+        if (!devLang.isEmpty() && !prefLangs.contains(devLang)) prefLangs.add(devLang);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .setPreferredAudioLanguages(audio.isEmpty() ? new String[]{detectedLang, Locale.getDefault().getLanguage()} : new String[]{audio, detectedLang, Locale.getDefault().getLanguage()}).build());
+            .setPreferredAudioLanguages(prefLangs.toArray(new String[0])).build());
         player.addAnalyticsListener(stats);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -1819,6 +1869,11 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                         if (Math.abs(player.getCurrentPosition() - targetMs) > 1500L) {
                             player.seekTo(targetMs);
                         }
+                    }
+                    if (activeRoom != null && !isRoomHost && !activeRoom.isPlaying() && player.getPlayWhenReady()) {
+                        syncingFromRoom = true;
+                        player.pause();
+                        App.main.postDelayed(() -> syncingFromRoom = false, 250);
                     }
                 }
                 spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
@@ -1833,6 +1888,24 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                     resume.remove(base);
                     checkSmartDownloadProgress(true);
                     scrobble("stop");
+                    if (activeRoom != null && isRoomHost && activeRoom.getCurrentEpisodeIndex() + 1 < activeRoom.getEpisodeList().size()) {
+                        int nextIdx = activeRoom.getCurrentEpisodeIndex() + 1;
+                        WatchRoomEpisode nextEp = activeRoom.getEpisodeList().get(nextIdx);
+                        String nextUrl = nextEp.getUrl();
+                        if (!nextUrl.isEmpty()) {
+                            activeRoom = new WatchRoom(
+                                activeRoom.getId(), activeRoom.getHostUserId(),
+                                activeRoom.getTitle(), activeRoom.getDescription(),
+                                nextUrl, activeRoom.getEpisodeList(),
+                                nextIdx, true, 0.0,
+                                activeRoom.getUpdatedAt(), activeRoom.isPublic(), activeRoom.getInviteCode()
+                            );
+                            syncRoomHostState(true, 0L, nextIdx, nextUrl);
+                            say("⏭ " + nextEp.getTitle());
+                            startPlayer(nextUrl);
+                            return;
+                        }
+                    }
                     int[] n = episodeStep(1);
                     if (n != null && !inPip) playEpisode(n[0], n[1]);
                     else if (hasLocalStep(1) && !inPip) stepLocalPlaylist(1);
@@ -1845,6 +1918,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
                 if (WatchPartyManager.isActive() && !syncingFromParty && !isFinishing()) {
                     WatchPartyManager.broadcast(play ? "play" : "pause", posMs(), play, "");
+                }
+                if (activeRoom != null && isRoomHost && !syncingFromRoom && !isFinishing()) {
+                    syncRoomHostState(play, posMs(), activeRoom.getCurrentEpisodeIndex(), null);
                 }
             }
 
@@ -1867,7 +1943,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 refreshChips();
             }
 
-            @Override public void onTracksChanged(Tracks t) { refreshChips(); }
+            @Override public void onTracksChanged(Tracks t) {
+                applyLanguageTrackSelectionIfNeeded(t);
+                refreshChips();
+            }
 
             @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
 
@@ -2386,6 +2465,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             if (WatchPartyManager.isActive() && !syncingFromParty) {
                 WatchPartyManager.broadcast("seek", pending, isPlayingNow(), "");
             }
+            if (activeRoom != null && isRoomHost && !syncingFromRoom) {
+                syncRoomHostState(playWhenReadyNow(), pending, activeRoom.getCurrentEpisodeIndex(), null);
+            }
         }
         pending = -1;
         update();
@@ -2593,7 +2675,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             if (NexusVipEntitlements.isQualityRequiresVip(this, c.height, baseLbl)) {
                 NexusVipEntitlements.showVipUpgradeDialog(
                     this,
-                    "La reproducción en calidad superior a HD 1080p (" + (c.height > 0 ? c.height + "p" : baseLbl) + ") requiere Nexus VIP (7 USDT/mes)."
+                    "La reproducción en calidad superior a HD 1080p (" + (c.height > 0 ? c.height + "p" : baseLbl) + ") requiere Nexus VIP (10 USDT/mes)."
                 );
                 return;
             }
@@ -2712,7 +2794,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             if (NexusVipEntitlements.isQualityRequiresVip(this, selHeight, selLabel)) {
                 NexusVipEntitlements.showVipUpgradeDialog(
                     this,
-                    "La calidad " + (selHeight > 0 ? selHeight + "p" : "4K+") + " es exclusiva de Nexus VIP (7 USDT/mes). En plan gratis solo está disponible hasta HD 1080p."
+                    "La calidad " + (selHeight > 0 ? selHeight + "p" : "4K+") + " es exclusiva de Nexus VIP (10 USDT/mes). En plan gratis solo está disponible hasta HD 1080p."
                 );
                 return;
             }
@@ -2868,19 +2950,313 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             }
             if (i == positionAt) { subtitleStyle(); return; }
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
-            if (type == C.TRACK_TYPE_TEXT) for (String k : subKeys(false)) {
-                Subs.remember(k, null);
-                Subs.rememberTrack(k, picks.get(i) == null ? null : langs.get(i), plain.get(i), nums.get(i));
+            if (type == C.TRACK_TYPE_TEXT) {
+                manualSubTrackChosen = true;
+                for (String k : subKeys(false)) {
+                    Subs.remember(k, null);
+                    Subs.rememberTrack(k, picks.get(i) == null ? null : langs.get(i), plain.get(i), nums.get(i));
+                }
             }
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type);
             if (picks.get(i) == null) b.setTrackTypeDisabled(type, true); else b.setTrackTypeDisabled(type, false).addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
-            // A language picked for the audio becomes the one every next video starts in, when it has it
+            // A language picked for the audio becomes the one every next video starts in, when it has it (plus per-title remember)
             if (type == C.TRACK_TYPE_AUDIO && picks.get(i) != null) {
+                manualAudioTrackChosen = true;
                 String lang = picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)).language;
-                if (lang != null && !lang.isEmpty() && !lang.equals("und")) App.prefs.edit().putString("audioLang", lang).apply();
+                if (lang != null && !lang.isEmpty() && !lang.equals("und")) {
+                    App.prefs.edit().putString("audioLang", lang).apply();
+                    Subs.rememberAudioForTitle(primarySubKey(), lang);
+                }
             }
         });
+    }
+
+    String primarySubKey() {
+        List<String> keys = subKeys(false);
+        return keys.isEmpty() ? base : keys.get(0);
+    }
+
+    /**
+     * Selección automática de pistas ExoPlayer basada en `preferred_language` del usuario:
+     * 1) Si existe pista de audio coincidente (BCP-47 parcial, p.ej. es / es-ES / es-419), la selecciona.
+     * 2) Si NO hay audio coincidente, busca subtítulo incrustado en `preferred_language`.
+     * 3) Si tampoco hay subtítulo incrustado, apaga los subtítulos del flujo y consulta OpenSubtitles una vez.
+     */
+    void applyLanguageTrackSelectionIfNeeded(Tracks tracks) {
+        if (player == null || usingVlc || manualAudioTrackChosen || manualSubTrackChosen || tracks == null) return;
+        String savedAudio = Subs.rememberedAudioForTitle(primarySubKey());
+        String targetLang = !savedAudio.isEmpty() ? savedAudio : NhostVipManager.preferredLanguage(this);
+        if (targetLang == null || targetLang.trim().isEmpty()) return;
+
+        Tracks.Group matchedAudioGroup = null;
+        int matchedAudioIndex = -1;
+        boolean audioAlreadySelected = false;
+        int totalAudioTracks = 0;
+
+        for (Tracks.Group g : tracks.getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int t = 0; t < g.length; t++) {
+                if (!g.isTrackSupported(t)) continue;
+                totalAudioTracks++;
+                androidx.media3.common.Format f = g.getTrackFormat(t);
+                if (Subs.tagMatchesLanguage(f.language, targetLang) && matchedAudioGroup == null) {
+                    matchedAudioGroup = g;
+                    matchedAudioIndex = t;
+                    audioAlreadySelected = g.isTrackSelected(t);
+                }
+            }
+        }
+
+        if (matchedAudioGroup != null && matchedAudioIndex >= 0) {
+            if (!audioAlreadySelected) {
+                player.setTrackSelectionParameters(
+                    player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .addOverride(new TrackSelectionOverride(matchedAudioGroup.getMediaTrackGroup(), matchedAudioIndex))
+                        .build()
+                );
+            }
+            return;
+        }
+
+        if (totalAudioTracks == 0) return;
+
+        // No hay pista de audio en idioma preferido -> buscar subtítulo incrustado coincidente
+        Tracks.Group matchedSubGroup = null;
+        int matchedSubIndex = -1;
+        boolean subAlreadySelected = false;
+        for (Tracks.Group g : tracks.getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int t = 0; t < g.length; t++) {
+                if (!g.isTrackSupported(t)) continue;
+                androidx.media3.common.Format f = g.getTrackFormat(t);
+                if (Subs.tagMatchesLanguage(f.language, targetLang)) {
+                    matchedSubGroup = g;
+                    matchedSubIndex = t;
+                    subAlreadySelected = g.isTrackSelected(t);
+                    break;
+                }
+            }
+            if (matchedSubGroup != null) break;
+        }
+
+        if (matchedSubGroup != null && matchedSubIndex >= 0) {
+            if (!subAlreadySelected || player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                player.setTrackSelectionParameters(
+                    player.getTrackSelectionParameters().buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .addOverride(new TrackSelectionOverride(matchedSubGroup.getMediaTrackGroup(), matchedSubIndex))
+                        .build()
+                );
+            }
+            return;
+        }
+
+        // Tampoco hay subtítulo incrustado en el idioma preferido -> apagar incrustados y fallback OpenSubtitles
+        if (!openSubsFallbackTriggered && activeRawSub == null) {
+            openSubsFallbackTriggered = true;
+            player.setTrackSelectionParameters(
+                player.getTrackSelectionParameters().buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            );
+            if (canSearchSubs()) {
+                String osLang = Subs.osCode(targetLang);
+                findSubs(osLang, found -> {
+                    if (!found.isEmpty() && !manualSubTrackChosen) {
+                        addSubtitle(found.get(0));
+                    }
+                }, false);
+            }
+        }
+    }
+
+    // ---- Salas Watch Party Sync + Chat Efímero (Supabase Broadcast) ----
+
+    void initWatchRoomIfNeeded() {
+        if (activeRoom == null) return;
+        String myUid = NhostVipManager.currentUserId(this);
+        isRoomHost = !myUid.isEmpty() && myUid.equals(activeRoom.getHostUserId());
+        refreshChips();
+
+        if (!isRoomHost) {
+            roomSubHandle = WatchRoomsManager.subscribeToRoom(this, activeRoom.getId(), new WatchRoomsManager.RoomSubscriptionListener() {
+                @Override public void onRoomUpdated(WatchRoom room) {
+                    runOnUiThread(() -> applyRemoteRoomState(room));
+                }
+                @Override public void onRoomDeleted(String roomId) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing()) {
+                            say("La sala fue cerrada por el anfitrión.");
+                            finish();
+                        }
+                    });
+                }
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> { if (!isFinishing()) say(message); });
+                }
+            });
+        }
+
+        String displayName = NhostVipManager.currentUserDisplayName(this);
+        roomChatSession = SupabaseRealtimeChatClient.openSession(
+            activeRoom.getId(),
+            myUid,
+            displayName,
+            new SupabaseRealtimeChatClient.Listener() {
+                @Override public void onConnected() {
+                    runOnUiThread(() -> {
+                        if (roomChatStatusTv != null) roomChatStatusTv.setText("🟢 Chat en vivo (efímero)");
+                    });
+                }
+                @Override public void onMessagesUpdated(List<LiveChatMessage> messages) {
+                    runOnUiThread(() -> renderRoomChatMessages(messages));
+                }
+                @Override public void onError(String reason) {
+                    runOnUiThread(() -> {
+                        if (roomChatStatusTv != null) roomChatStatusTv.setText("🟠 " + reason);
+                    });
+                }
+                @Override public void onDisconnected() {
+                    runOnUiThread(() -> {
+                        if (roomChatStatusTv != null) roomChatStatusTv.setText("⚪ Desconectado");
+                    });
+                }
+            },
+            null
+        );
+    }
+
+    void syncRoomHostState(boolean playing, long posMsValue, int episodeIdx, String newVideoUrl) {
+        if (activeRoom == null || !isRoomHost) return;
+        final String roomId = activeRoom.getId();
+        final double sec = Math.max(0.0, posMsValue / 1000.0);
+        App.io.execute(() -> {
+            WatchRoom updated = WatchRoomsManager.updateRoomPlaybackBlocking(this, roomId, playing, sec, episodeIdx, newVideoUrl);
+            if (updated != null) activeRoom = updated;
+        });
+    }
+
+    void applyRemoteRoomState(WatchRoom remote) {
+        if (isFinishing() || !hasPlayer() || remote == null || isRoomHost) return;
+        activeRoom = remote;
+        String remoteUrl = remote.activeVideoUrl();
+        if (!remoteUrl.isEmpty() && !remoteUrl.equals(activeUrl)) {
+            syncingFromRoom = true;
+            activeUrl = remoteUrl;
+            base = Sniffer.path(remoteUrl);
+            say("📺 " + remote.activeEpisodeTitle());
+            startPlayer(remoteUrl);
+            App.main.postDelayed(() -> syncingFromRoom = false, 500);
+            return;
+        }
+        syncingFromRoom = true;
+        long targetMs = Math.max(0L, Math.round(remote.getCurrentTimeSeconds() * 1000.0));
+        if (Math.abs(targetMs - posMs()) > 1000L) {
+            seekToMs(targetMs);
+        }
+        if (remote.isPlaying() && !playWhenReadyNow()) {
+            playNow();
+        } else if (!remote.isPlaying() && playWhenReadyNow()) {
+            pauseNow();
+        }
+        App.main.postDelayed(() -> syncingFromRoom = false, 350);
+    }
+
+    void buildRoomChatOverlay(FrameLayout root) {
+        LinearLayout panelBox = new LinearLayout(this);
+        panelBox.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(0xE60B1220);
+        bg.setStroke(dp(1), 0x6638BDF8);
+        panelBox.setBackground(bg);
+        panelBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        panelBox.setVisibility(View.GONE);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        roomChatStatusTv = new TextView(this);
+        roomChatStatusTv.setText("💬 Chat en vivo de la Sala");
+        roomChatStatusTv.setTextColor(0xFF38BDF8);
+        roomChatStatusTv.setTextSize(13);
+        roomChatStatusTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        header.addView(roomChatStatusTv, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView closeTv = new TextView(this);
+        closeTv.setText("✕");
+        closeTv.setTextColor(Color.WHITE);
+        closeTv.setTextSize(16);
+        closeTv.setPadding(dp(10), dp(4), dp(6), dp(4));
+        closeTv.setOnClickListener(v -> panelBox.setVisibility(View.GONE));
+        header.addView(closeTv);
+        panelBox.addView(header);
+
+        android.widget.ScrollView msgScroll = new android.widget.ScrollView(this);
+        roomChatMessagesTv = new TextView(this);
+        roomChatMessagesTv.setText("Los mensajes son temporales (solo texto y emojis).\n");
+        roomChatMessagesTv.setTextColor(0xFFE2E8F0);
+        roomChatMessagesTv.setTextSize(13);
+        roomChatMessagesTv.setPadding(0, dp(6), 0, dp(6));
+        msgScroll.addView(roomChatMessagesTv);
+        panelBox.addView(msgScroll, new LinearLayout.LayoutParams(-1, dp(160)));
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        roomChatInput = new android.widget.EditText(this);
+        roomChatInput.setHint("Texto o emojis (máx 500)...");
+        roomChatInput.setHintTextColor(0xFF94A3B8);
+        roomChatInput.setTextColor(Color.WHITE);
+        roomChatInput.setTextSize(13);
+        roomChatInput.setSingleLine(true);
+        inputRow.addView(roomChatInput, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView sendBtn = new TextView(this);
+        sendBtn.setText("Enviar");
+        sendBtn.setTextColor(0xFF061326);
+        sendBtn.setTextSize(13);
+        sendBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        sendBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        sendBtn.setBackground(Home.rounded(0xFF38BDF8, dp(10)));
+        sendBtn.setOnClickListener(v -> {
+            if (roomChatSession == null) return;
+            String raw = roomChatInput.getText().toString();
+            SupabaseRealtimeChatClient.ValidationResult res = roomChatSession.sendMessage(raw);
+            if (res instanceof SupabaseRealtimeChatClient.ValidationResult.Valid) {
+                roomChatInput.setText("");
+            } else if (res instanceof SupabaseRealtimeChatClient.ValidationResult.Invalid) {
+                Toast.makeText(this, ((SupabaseRealtimeChatClient.ValidationResult.Invalid) res).getReason(), Toast.LENGTH_SHORT).show();
+            }
+        });
+        inputRow.addView(sendBtn);
+        panelBox.addView(inputRow);
+
+        roomChatOverlay = panelBox;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(310), -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        lp.setMargins(dp(12), dp(48), dp(14), dp(84));
+        root.addView(panelBox, lp);
+    }
+
+    void toggleRoomChatOverlay() {
+        if (roomChatOverlay == null) return;
+        roomChatOverlay.setVisibility(roomChatOverlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+    }
+
+    void renderRoomChatMessages(List<LiveChatMessage> messages) {
+        if (roomChatMessagesTv == null) return;
+        if (messages.isEmpty()) {
+            roomChatMessagesTv.setText("Sala conectada. Escribe el primer mensaje (solo texto/emojis).");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int start = Math.max(0, messages.size() - 40);
+        for (int i = start; i < messages.size(); i++) {
+            LiveChatMessage m = messages.get(i);
+            sb.append(m.getSenderName()).append(": ").append(m.getText()).append('\n');
+        }
+        roomChatMessagesTv.setText(sb.toString().trim());
     }
 
     // ---- seasons and episodes ----
@@ -4447,6 +4823,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             }
         }
         if (current == this) current = null;
+        if (roomSubHandle != null) { roomSubHandle.close(); roomSubHandle = null; }
+        if (roomChatSession != null) { roomChatSession.close(); roomChatSession = null; }
         WatchPartyManager.removeListener(partyListener);
         scrobble("stop");
         if (isIptvIntent()) Iptv.saveHealth();

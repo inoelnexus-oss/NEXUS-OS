@@ -275,6 +275,41 @@ final class Subs {
         } catch (org.json.JSONException ignored) { }
     }
 
+    /** Matches track BCP-47 language tags cleanly (e.g. "es" matches "es", "es-ES", "es-419", "spa"). */
+    static boolean tagMatchesLanguage(String trackLang, String preferredLang) {
+        if (preferredLang == null || preferredLang.trim().isEmpty()) return false;
+        if (trackLang == null || trackLang.trim().isEmpty()) return false;
+        String t = trackLang.trim().toLowerCase(Locale.ROOT);
+        String p = preferredLang.trim().toLowerCase(Locale.ROOT);
+        if ("und".equals(t)) return false;
+        if (t.equals(p)) return true;
+        String pBase = p.split("[-_]", 2)[0];
+        String tBase = t.split("[-_]", 2)[0];
+        if (tBase.equals(pBase)) return true;
+        return langMatches(t, p);
+    }
+
+    /** Per-title audio language override remembered from manual user selection. */
+    static String rememberedAudioForTitle(String key) {
+        if (key == null || key.trim().isEmpty()) return "";
+        try {
+            return new JSONObject(App.prefs.getString("audioPicks", "{}")).optString(key, "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static void rememberAudioForTitle(String key, String lang) {
+        if (key == null || key.trim().isEmpty() || lang == null || lang.trim().isEmpty()) return;
+        try {
+            JSONObject all = new JSONObject(App.prefs.getString("audioPicks", "{}"));
+            all.remove(key);
+            all.put(key, lang.trim());
+            while (all.length() > 300) all.remove(all.keys().next());
+            App.prefs.edit().putString("audioPicks", all.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
     /** Subtitle timing for the video playing now, in ms (not saved): positive shows them later, negative earlier. Read on the player's thread. */
     static volatile long delayMs;
 

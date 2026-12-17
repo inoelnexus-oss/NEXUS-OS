@@ -95,7 +95,7 @@ public class DownloadsActivity extends Home {
         TextView tSub = text(
             vipUnlocked
                 ? "Plan Nexus VIP activo · 3 a 12 hilos paralelos y conexión sin límite de velocidad"
-                : "Plan Free: máx 2 hilos y 50 MB/s · Nexus VIP desbloquea 12 hilos y velocidad ilimitada (7 USDT/mes)",
+                : "Plan Free: máx 2 hilos y 50 MB/s · Nexus VIP desbloquea 12 hilos y velocidad ilimitada (10 USDT/mes)",
             sp(11, 10.5f), MUTED, false
         );
         tSub.setPadding(0, dp(2), 0, 0);

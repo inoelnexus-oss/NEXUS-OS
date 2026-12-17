@@ -7,7 +7,7 @@
 **7 meses de desarrollo en las sombras para redefinir el entretenimiento en Android y Android TV.**
 
 [![Estado](https://img.shields.io/badge/Estado-Versi%C3%B3n%20Beta-red?style=for-the-badge)](https://github.com)
-[![VIP](https://img.shields.io/badge/VIP-7%20USDT-gold?style=for-the-badge)](https://github.com)
+[![VIP](https://img.shields.io/badge/VIP-10%20USDT-gold?style=for-the-badge)](https://github.com)
 [![Plataforma](https://img.shields.io/badge/Plataforma-Android%20%7C%20Android%20TV-00E5FF?style=for-the-badge&logo=android&logoColor=white)](https://github.com)
 [![Calidad](https://img.shields.io/badge/Calidad-4K%20VIP%20%7C%20HD%20Free-blue?style=for-the-badge)](https://github.com)
 [![YouTube](https://img.shields.io/badge/YouTube-@InoelNexus-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@InoelNexus)
@@ -30,17 +30,17 @@ La interfaz se adapta dinámicamente tanto a **pantallas táctiles (smartphones 
 
 ---
 
-## 💎 Cuenta Nexus OS y Sistema VIP — 7 USDT
+## 💎 Cuenta Nexus OS y Sistema VIP — 10 USDT BEP-20
 
-El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita de **Nexus OS**. El pase **VIP de Nexus OS** sigue siendo **opcional** y desbloquea todo el potencial sin restricciones por solo **7 USDT**:
+El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita de **Nexus OS**. El pase **VIP de Nexus OS** sigue siendo **opcional** y desbloquea todo el potencial sin restricciones por **10 USDT (BNB Smart Chain · BEP-20)**:
 
-| Característica | Versión Gratuita | Nexus OS VIP (7 USDT) |
+| Característica | Versión Gratuita | Nexus OS VIP (10 USDT BEP-20) |
 | :--- | :--- | :--- |
 | **Hilos de descarga simultáneos** | 2 hilos | **12 hilos** en paralelo |
-| **Calidad de reproducción** | HD | **4K** |
-| **Velocidad de descarga** | Limitada a **50 MB** de conexión | **Ilimitada** (máxima velocidad disponible) |
+| **Calidad de reproducción** | HD 1080p | **4K / UHD+** |
+| **Velocidad de descarga** | Limitada a **50 MB/s** de conexión | **Ilimitada** (máxima velocidad disponible) |
 | **Temas y personalización** | Estándar | **Temas premium + personalización visual de la interfaz** |
-| **Etiquetas y elementos** | Básicos | **Etiquetas y elementos premium ✅️** |
+| **Etiquetas y elementos** | Básicos | **Etiquetas e insignias VIP + Patrón/Huella ✅️** |
 
 ---
 
@@ -119,6 +119,45 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 | **P2P & Nube** | `libtorrent4j` (Streaming secuencial) + Real-Debrid / AllDebrid / TorBox |
 | **Sincronización & Cast** | Trakt, AniList, MyAnimeList, Simkl, PunchPlay, Chromecast, DLNA, Watch Party |
 | **Perfiles y Seguridad** | Multi-perfil con PIN, Modo Infantil estricto, Sección +18 aislada, Bóveda cifrada |
+
+---
+
+## ⚙️ Despliegue Backend (Nhost + Supabase Realtime)
+
+### 1. Base de Datos y Permisos Hasura (Nhost PostgreSQL)
+Ejecuta en orden dentro del SQL Editor de tu proyecto Nhost (`ttygwjniacijmdcrfgig`):
+1. `nhost-vip/sql/001_init_public_profile.sql`: crea `public_profile` y el trigger de usuario.
+2. `nhost-vip/sql/002_watch_rooms_and_profile_fields.sql`: añade `avatar_url` (`text`), `preferred_language` (`text DEFAULT 'es'`) en `public_profile`, y crea `watch_rooms` + `watch_room_members` con permisos para rol `user`.
+
+**Permisos clave en Hasura:**
+- `public_profile` (rol `user`): `SELECT` limitado a su fila (`user_id = X-Hasura-User-Id`); `UPDATE` limitado únicamente a `avatar_url` y `preferred_language` (el cliente **nunca** puede modificar `esVIP` ni `tx_hash`).
+- `watch_rooms` & `watch_room_members` (rol `user`): `SELECT`, `INSERT`, `UPDATE`, `DELETE`.
+
+### 2. Nhost Functions (Despliegue automático desde `./functions/`)
+Conecta el repositorio `https://github.com/inoelnexus-oss/NEXUS-OS` en **Nhost → Deployments**. Las funciones de `./functions/` (`verify-payment.ts`, `admin-manage-vip.ts`, `simulate-payment.ts`) se despliegan automáticamente.  
+Configura los secretos en **Nhost → Settings → Environment Variables**:
+- `NHOST_ADMIN_SECRET` (o `HASURA_GRAPHQL_ADMIN_SECRET`)
+- `TRUST_WALLET_ADDRESS`: `0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca`
+- `ADMIN_EMAILS`: `inoelnexus@gmail.com,yeusatorres78@gmail.com,inoelnexus2@gmail.com`
+
+### 3. Chat en Vivo Efímero (Supabase Realtime Broadcast)
+- Canal por sala: `realtime:chat_room_<room_id>`
+- Solo texto plano y emojis (≤ 500 caracteres). Sin almacenamiento en base de datos ni archivos multimedia.
+
+---
+
+## 🧪 Guía Rápida de Verificación en 2 Dispositivos
+
+1. **Compra VIP (10 USDT BEP-20):**
+   - Inicia sesión en ambos dispositivos dentro de **Nexus OS**.
+   - En Dispositivo A, entra a **Centro M3 → VIP**, copia o escanea la dirección Trust Wallet (`0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca`), envía **10 USDT** por **BNB Smart Chain (BEP-20)** y pega el `TxHash` para desbloquear `esVIP = true` automáticamente.
+2. **Modo Dios (∞):**
+   - Inicia sesión en Dispositivo B con `inoelnexus@gmail.com` (o `yeusatorres78@gmail.com` / `inoelnexus2@gmail.com`) para abrir el **Panel Admin** y activar/revocar `esVIP` por ID o correo.
+3. **Salas Watch Party + Chat Efímero:**
+   - En Dispositivo A, abre **Barra Deslizable → Salas** (o **Centro M3 → Salas**), crea una sala pública o privada con video/episodios y comparte el enlace `nexusos://sala/<codigo>`.
+   - Abre el enlace en Dispositivo B: reproducirá la misma URL y sincronizará Play/Pause/Seek (>1s de diferencia) y cambio de episodios en tiempo real, permitiendo chatear en vivo desde el botón **💬 Chat Sala** sin guardar mensajes.
+4. **Idioma Preferido del Reproductor:**
+   - Configura tu idioma (`es`, `en`, `pt`, etc.) y enlace HTTP de avatar en **VIP → Perfil e Idioma Preferido** y reproduce un video multi-pista para comprobar la selección automática de audio o subtítulo / fallback OpenSubtitles.
 
 ---
 

@@ -40,7 +40,7 @@ function startMockInfrastructure() {
   const users = new Map([
     ['jwt-regular', { id: '11111111-1111-4111-8111-111111111111', email: 'jugador@nexusos.app', displayName: 'Jugador' }],
     ['jwt-attacker', { id: '22222222-2222-4222-8222-222222222222', email: 'atacante@nexusos.app', displayName: 'Atacante' }],
-    ['jwt-god', { id: '33333333-3333-4333-8333-333333333333', email: 'yeusatorres78@gmail.com', displayName: 'Modo Dios' }],
+    ['jwt-god', { id: '33333333-3333-4333-8333-333333333333', email: 'inoelnexus@gmail.com', displayName: 'Modo Dios' }],
   ]);
 
   const profiles = new Map([
@@ -187,7 +187,7 @@ function makeEnv(baseUrl, overrides = {}) {
   };
 }
 
-test('verify-payment activa VIP con 7 USDT BEP-20 hacia Trust Wallet y bloquea anti-replay', async () => {
+test('verify-payment activa VIP con 10 USDT BEP-20 hacia Trust Wallet y bloquea anti-replay', async () => {
   const infra = await startMockInfrastructure();
   try {
     const validTx = `0x${'a1'.repeat(32)}`;
@@ -200,7 +200,7 @@ test('verify-payment activa VIP con 7 USDT BEP-20 hacia Trust Wallet y bloquea a
         {
           address: USDT_BEP20_CONTRACT,
           topics: [TRANSFER_TOPIC, paddedFrom, paddedTo],
-          data: `0x${VIP_PRICE_USDT_WEI.toString(16).padStart(64, '0')}`, // 7 USDT exactos (18 decimales)
+          data: `0x${VIP_PRICE_USDT_WEI.toString(16).padStart(64, '0')}`, // 10 USDT exactos (18 decimales)
         },
       ],
     });
@@ -220,7 +220,7 @@ test('verify-payment activa VIP con 7 USDT BEP-20 hacia Trust Wallet y bloquea a
     assert.equal(res1.body.success, true);
     assert.equal(res1.body.esVIP, true);
     assert.equal(res1.body.recipientWallet, DEFAULT_TRUST_WALLET_ADDRESS);
-    assert.equal(res1.body.amountUsdt, '7');
+    assert.equal(res1.body.amountUsdt, '10');
     assert.equal(infra.profiles.get('11111111-1111-4111-8111-111111111111').esVIP, true);
     assert.equal(infra.profiles.get('11111111-1111-4111-8111-111111111111').tx_hash, validTx);
 
@@ -243,20 +243,20 @@ test('verify-payment activa VIP con 7 USDT BEP-20 hacia Trust Wallet y bloquea a
   }
 });
 
-test('verify-payment rechaza montos menores a 7 USDT y transacciones fallidas', async () => {
+test('verify-payment rechaza montos menores a 10 USDT y transacciones fallidas', async () => {
   const infra = await startMockInfrastructure();
   try {
     const lowAmountTx = `0x${'b2'.repeat(32)}`;
     const paddedTo = `0x000000000000000000000000${DEFAULT_TRUST_WALLET_ADDRESS.slice(2).toLowerCase()}`;
     const paddedFrom = '0x0000000000000000000000008888888888888888888888888888888888888888';
-    const sixUsdt = 6000000000000000000n;
+    const nineUsdt = 9000000000000000000n;
     infra.txReceipts.set(lowAmountTx, {
       status: '0x1',
       logs: [
         {
           address: USDT_BEP20_CONTRACT,
           topics: [TRANSFER_TOPIC, paddedFrom, paddedTo],
-          data: `0x${sixUsdt.toString(16).padStart(64, '0')}`,
+          data: `0x${nineUsdt.toString(16).padStart(64, '0')}`,
         },
       ],
     });
@@ -273,7 +273,7 @@ test('verify-payment rechaza montos menores a 7 USDT y transacciones fallidas', 
     );
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.success, false);
-    assert.match(res.body.message, /menor a los 7 USDT/i);
+    assert.match(res.body.message, /menor a los 10 USDT/i);
     assert.equal(infra.profiles.get('11111111-1111-4111-8111-111111111111').esVIP, false);
   } finally {
     await infra.close();
@@ -342,7 +342,7 @@ test('admin-manage-vip (Modo Dios) lista perfiles y activa/revoca VIP sin pago, 
   }
 });
 
-test('simulate-payment ejecuta verificacion completa de 7 USDT hacia Trust Wallet y falla en produccion', async () => {
+test('simulate-payment ejecuta verificacion completa de 10 USDT hacia Trust Wallet y falla en produccion', async () => {
   const infra = await startMockInfrastructure();
   try {
     const envTest = makeEnv(infra.baseUrl, { NODE_ENV: 'test' });
@@ -358,6 +358,7 @@ test('simulate-payment ejecuta verificacion completa de 7 USDT hacia Trust Walle
     assert.equal(simRes.statusCode, 200);
     assert.equal(simRes.body.success, true);
     assert.equal(simRes.body.simulated, true);
+    assert.equal(simRes.body.simulatedAmountUsdt, '10');
     assert.equal(simRes.body.esVIP, true);
     assert.equal(simRes.body.simulatedRecipient, DEFAULT_TRUST_WALLET_ADDRESS);
     assert.equal(infra.profiles.get('11111111-1111-4111-8111-111111111111').esVIP, true);

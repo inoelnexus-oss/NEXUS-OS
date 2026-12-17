@@ -318,7 +318,7 @@ final class AddonPlayHelper {
                             if (is4kLocked) {
                                 NexusVipEntitlements.showVipUpgradeDialog(
                                     a,
-                                    "Descargar contenido en 4K / UHD requiere Nexus VIP (7 USDT/mes). En plan gratis el máximo es HD 1080p."
+                                    "Descargar contenido en 4K / UHD requiere Nexus VIP (10 USDT/mes). En plan gratis el máximo es HD 1080p."
                                 );
                                 return;
                             }
@@ -330,7 +330,7 @@ final class AddonPlayHelper {
                                 if (is4kLocked) {
                                     NexusVipEntitlements.showVipUpgradeDialog(
                                         a,
-                                        "Los streams y torrents en 4K / UHD / 1440p+ son exclusivos de Nexus VIP (7 USDT/mes). En plan Free puedes reproducir hasta HD 1080p."
+                                        "Los streams y torrents en 4K / UHD / 1440p+ son exclusivos de Nexus VIP (10 USDT/mes). En plan Free puedes reproducir hasta HD 1080p."
                                     );
                                     return;
                                 }
@@ -361,7 +361,7 @@ final class AddonPlayHelper {
                                 if (is4kLocked) {
                                     NexusVipEntitlements.showVipUpgradeDialog(
                                         a,
-                                        "Este torrent en " + tt.quality + " requiere Nexus VIP (7 USDT/mes). Los usuarios gratis pueden usar torrents hasta HD 1080p."
+                                        "Este torrent en " + tt.quality + " requiere Nexus VIP (10 USDT/mes). Los usuarios gratis pueden usar torrents hasta HD 1080p."
                                     );
                                     return;
                                 }
@@ -421,7 +421,7 @@ final class AddonPlayHelper {
                                 if (is4kLocked) {
                                     NexusVipEntitlements.showVipUpgradeDialog(
                                         a,
-                                        "Los torrents en calidad 4K/UHD requieren Nexus VIP (7 USDT/mes)."
+                                        "Los torrents en calidad 4K/UHD requieren Nexus VIP (10 USDT/mes)."
                                     );
                                     return;
                                 }
@@ -931,7 +931,7 @@ final class AddonPlayHelper {
         if (s != null && NexusVipEntitlements.isQualityRequiresVip(a, 0, (s.displayTitle() == null ? "" : s.displayTitle()) + " " + (s.name == null ? "" : s.name))) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 a,
-                "El contenido en 4K / UHD / >1080p es exclusivo de Nexus VIP (7 USDT/mes). En plan gratis solo está disponible hasta HD (1080p)."
+                "El contenido en 4K / UHD / >1080p es exclusivo de Nexus VIP (10 USDT/mes). En plan gratis solo está disponible hasta HD (1080p)."
             );
             return;
         }
@@ -1078,7 +1078,7 @@ final class AddonPlayHelper {
         if (NexusVipEntitlements.isQualityRequiresVip(a, 0, title)) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 a,
-                "Los torrents en 4K / UHD / >1080p están desbloqueados solo en Nexus VIP (7 USDT/mes). Sin suscripción el límite es HD (1080p)."
+                "Los torrents en 4K / UHD / >1080p están desbloqueados solo en Nexus VIP (10 USDT/mes). Sin suscripción el límite es HD (1080p)."
             );
             return;
         }
@@ -1198,7 +1198,7 @@ final class AddonPlayHelper {
         if (NexusVipEntitlements.isQualityRequiresVip(a, 0, name)) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 a,
-                "Descargar torrents en 4K / UHD / >1080p requiere Nexus VIP (7 USDT/mes)."
+                "Descargar torrents en 4K / UHD / >1080p requiere Nexus VIP (10 USDT/mes)."
             );
             return null;
         }
@@ -1226,7 +1226,7 @@ final class AddonPlayHelper {
         if (NexusVipEntitlements.isQualityRequiresVip(a, 0, name)) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 a,
-                "Reproducir torrents en 4K / UHD / >1080p requiere Nexus VIP (7 USDT/mes)."
+                "Reproducir torrents en 4K / UHD / >1080p requiere Nexus VIP (10 USDT/mes)."
             );
             return null;
         }
@@ -2366,7 +2366,7 @@ final class AddonPlayHelper {
                             if (NexusVipEntitlements.isQualityRequiresVip(a, chosen.height, chosen.label)) {
                                 NexusVipEntitlements.showVipUpgradeDialog(
                                     a,
-                                    "Descargar en calidad " + chosen.label + " requiere Nexus VIP (7 USDT/mes). En plan Free puedes elegir hasta HD 1080p."
+                                    "Descargar en calidad " + chosen.label + " requiere Nexus VIP (10 USDT/mes). En plan Free puedes elegir hasta HD 1080p."
                                 );
                                 return;
                             }
@@ -2392,7 +2392,7 @@ final class AddonPlayHelper {
         if (NexusVipEntitlements.isQualityRequiresVip(a, plan.height, baseTitle)) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 a,
-                "La descarga en calidad superior a HD 1080p requiere Nexus VIP (7 USDT/mes)."
+                "La descarga en calidad superior a HD 1080p requiere Nexus VIP (10 USDT/mes)."
             );
             return;
         }

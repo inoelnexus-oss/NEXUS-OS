@@ -20,7 +20,7 @@ import java.util.Locale
 import java.util.regex.Pattern
 
 /**
- * Gestor central de beneficios del plan "Nexus VIP" (7.00 USDT / mes):
+ * Gestor central de beneficios del plan "Nexus VIP" (10.00 USDT / mes):
  * - Hilos simultáneos de descarga: Free = máx 2 · VIP = hasta 12 hilos al mismo tiempo.
  * - Calidad 4K+: Free = máx HD (1080p) · VIP = 4K (2160p) y superior (incluye torrents y add-ons).
  * - Bloqueo parental avanzado para adultos: PIN + Patrón + Huella biométrica.
@@ -31,7 +31,7 @@ import java.util.regex.Pattern
 object NexusVipEntitlements {
 
     const val PLAN_NAME = "Nexus VIP"
-    const val PLAN_PRICE_USDT = 7.00
+    const val PLAN_PRICE_USDT = 10.00
     const val OFFICIAL_USDT_BEP20_WALLET = "0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca"
 
     const val FREE_MAX_DOWNLOAD_THREADS = 2
@@ -272,10 +272,18 @@ object NexusVipEntitlements {
     @JvmOverloads
     @JvmStatic
     fun detectedUserLanguageCode(context: Context? = null): String {
-        val localeLang = try {
-            Locale.getDefault().language?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        } catch (_: Throwable) {
+        val ctx = context ?: runCatching { App.app }.getOrNull()
+        val savedPreferred = if (ctx != null) {
+            runCatching { NhostVipManager.preferredLanguageRaw(ctx) }.getOrDefault("")
+        } else {
             ""
+        }
+        val localeLang = savedPreferred.ifBlank {
+            try {
+                Locale.getDefault().language?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
         }
         val base = when {
             localeLang.startsWith("es") -> "es"
@@ -290,7 +298,6 @@ object NexusVipEntitlements {
             else -> "es"
         }
         val subPref = try {
-            val ctx = context ?: App.app
             if (ctx != null) Subs.preferred().trim().lowercase(Locale.ROOT) else ""
         } catch (_: Throwable) {
             ""
@@ -681,7 +688,7 @@ object NexusVipEntitlements {
         AlertDialog.Builder(activity)
             .setTitle("Función VIP · $PLAN_NAME")
             .setView(box)
-            .setPositiveButton("Ver Plan VIP (7 USDT/mes)") { _, _ ->
+            .setPositiveButton("Ver Plan VIP (10 USDT/mes)") { _, _ ->
                 activity.startActivity(NexusComposeActivity.open(activity, NexusComposeActivity.TAB_VIP))
             }
             .setNegativeButton("Seguir gratis", null)
@@ -706,7 +713,7 @@ object NexusVipEntitlements {
             text = if (vip) {
                 "👑 Modo Supporter VIP activo · Toca un tema o personaliza colores, bordes y radios en vivo."
             } else {
-                "🔒 Los temas futuristas y la personalización visual forman parte de $PLAN_NAME (7.00 USDT/mes)."
+                "🔒 Los temas futuristas y la personalización visual forman parte de $PLAN_NAME (10.00 USDT/mes)."
             }
             setTextColor(if (vip) Home.GREEN else Home.AMBER)
             textSize = 12.5f
@@ -857,7 +864,7 @@ object NexusVipEntitlements {
         val builder = AlertDialog.Builder(activity)
             .setTitle("🎨 Temas VIP & Personalización")
             .setView(scroll)
-            .setPositiveButton(if (vip) "Aplicar estilo libre" else "Obtener VIP (7 USDT)") { _, _ ->
+            .setPositiveButton(if (vip) "Aplicar estilo libre" else "Obtener VIP (10 USDT)") { _, _ ->
                 if (!vip) {
                     showVipUpgradeDialog(activity, "La personalización visual libre es exclusiva de $PLAN_NAME.")
                     return@setPositiveButton

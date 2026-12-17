@@ -3719,11 +3719,11 @@ public class NexusFeaturesTest {
         assertEquals(60, payload.subs.size());
     }
 
-    // 61. Nexus VIP (7.00 USDT/mes): Download concurrency (Free=2, VIP=3..12) + 4K quality gate
+    // 61. Nexus VIP (10.00 USDT/mes): Download concurrency (Free=2, VIP=3..12) + 4K quality gate
     @Test
     public void nexusVip_downloadThreads12And4kQualityGate_enforcedCorrectly() {
         assertEquals("Nexus VIP", NexusVipEntitlements.PLAN_NAME);
-        assertEquals(7.00, NexusVipEntitlements.PLAN_PRICE_USDT, 0.001);
+        assertEquals(10.00, NexusVipEntitlements.PLAN_PRICE_USDT, 0.001);
         assertEquals(12, NexusVipEntitlements.VIP_MAX_DOWNLOAD_THREADS);
 
         // Free user strictly capped at 2 simultaneous threads & 1080p HD

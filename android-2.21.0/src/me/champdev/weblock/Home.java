@@ -169,6 +169,7 @@ public class Home extends Activity {
         // Skip heavy background IPTV channel health sweeps when continuous monitor detects 50-100 KB/s link
         if (!NetSpeedGuard.isUltraSlow()) Warp.whenSettled(() -> App.io.execute(Iptv::sweep));
 
+        captureRoomInviteIntent(getIntent());
         if (tabs() && !launchHandled) {
             if (enforceMandatoryNexusAuthIfNeeded()) {
                 pendingInitialPostAuth = true;
@@ -179,13 +180,50 @@ public class Home extends Activity {
                 if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
                 else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
                 else page.postDelayed(this::maybeShowSupportPrompt, 2500);
+                processPendingRoomInviteIfAny();
             }
         }
     }
 
     private static String verifiedPinProfileId = "";
     private static boolean pendingInitialPostAuth = false;
+    private static String pendingSalaInviteCode = "";
     private long lastAuthGateLaunchMs = 0L;
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureRoomInviteIntent(intent);
+        if (!enforceMandatoryNexusAuthIfNeeded()) {
+            processPendingRoomInviteIfAny();
+        }
+    }
+
+    private void captureRoomInviteIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        String code = WatchRoomsManager.parseInviteCodeFromUriOrText(intent.getDataString());
+        if (!code.isEmpty()) {
+            pendingSalaInviteCode = code;
+        }
+    }
+
+    private void processPendingRoomInviteIfAny() {
+        final String inviteCode = pendingSalaInviteCode;
+        if (inviteCode == null || inviteCode.isEmpty() || !NhostVipManager.hasSession(this)) return;
+        pendingSalaInviteCode = "";
+        toast("Conectando a Sala " + inviteCode + "…");
+        App.io.execute(() -> {
+            WatchRoom room = WatchRoomsManager.joinRoomByInviteCodeBlocking(this, inviteCode);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (room != null && !room.activeVideoUrl().isEmpty()) {
+                    AnimUtil.startWithTransition(this, PlayerActivity.openRoom(this, room));
+                } else {
+                    toast("No se encontró la sala " + inviteCode + " o no tiene video activo.");
+                }
+            });
+        });
+    }
 
     boolean enforceMandatoryNexusAuthIfNeeded() {
         if (!tabs() || NhostVipManager.hasSession(this)) return false;
@@ -218,6 +256,7 @@ public class Home extends Activity {
             if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
             else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
         }
+        if (tabs()) processPendingRoomInviteIfAny();
         NexusVipEntitlements.applyThemeToHomeConstants(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -643,6 +682,11 @@ public class Home extends Activity {
 
         bar.addView(multiBarItem(R.drawable.ic_p_cast, "Party", 0xFF818CF8, v ->
             WatchPartyManager.showLobbyDialog(this, "", "", 0)));
+
+        bar.addView(multiBarItem(R.drawable.ic_p_cast, "Salas", 0xFF38BDF8, v -> {
+            AppAudioEngine.playTap(v);
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_ROOMS));
+        }));
 
         bar.addView(multiBarItem(R.drawable.ic_live, "Guía TV", 0xFF22D3EE, v ->
             EpgManager.showGuideDialog(this, null, DvrRecorder::scheduleProgram)));
@@ -3422,7 +3466,7 @@ public class Home extends Activity {
         boolean vipActive = NexusVipEntitlements.isVipUnlocked(this);
         boolean nexusSignedIn = NhostVipManager.hasSession(this);
         secBox.addView(settingRow(R.drawable.ic_sparkle,
-            "👑 Cuenta Nexus OS y Plan VIP (7 USDT BEP-20/mes)",
+            "👑 Cuenta Nexus OS y Plan VIP (10 USDT BEP-20/mes)",
             nexusSignedIn
                 ? "Cuenta Nexus OS activa · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP"
                 : "Inicia sesión en Nexus OS · 12 hilos, velocidad ilimitada, 4K+, Patrón/Huella y Temas VIP",

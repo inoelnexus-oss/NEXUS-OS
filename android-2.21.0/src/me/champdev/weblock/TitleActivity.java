@@ -589,7 +589,7 @@ public class TitleActivity extends Home {
                     if (locked4k) {
                         NexusVipEntitlements.showVipUpgradeDialog(
                             this,
-                            "Los torrents en " + tt.quality + " requieren Nexus VIP (7 USDT/mes). En plan Free puedes usar fuentes hasta HD 1080p."
+                            "Los torrents en " + tt.quality + " requieren Nexus VIP (10 USDT/mes). En plan Free puedes usar fuentes hasta HD 1080p."
                         );
                         return;
                     }
@@ -599,12 +599,12 @@ public class TitleActivity extends Home {
                     });
                 });
                 bgDlLink.setVisibility(View.VISIBLE);
-                bgDlLink.setText(locked4k ? "👑 Desbloquear 4K+ (7 USDT/mes)" : "⬇  " + App.t(R.string.torrent_cta_download));
+                bgDlLink.setText(locked4k ? "👑 Desbloquear 4K+ (10 USDT/mes)" : "⬇  " + App.t(R.string.torrent_cta_download));
                 bgDlLink.setOnClickListener(v -> {
                     if (locked4k) {
                         NexusVipEntitlements.showVipUpgradeDialog(
                             this,
-                            "La descarga de torrents 4K / UHD requiere Nexus VIP (7 USDT/mes)."
+                            "La descarga de torrents 4K / UHD requiere Nexus VIP (10 USDT/mes)."
                         );
                         return;
                     }

@@ -31,6 +31,7 @@ object NhostVipManager {
     const val DEFAULT_REGION = "eu-central-1"
     const val DEFAULT_AUTH_URL = "https://ttygwjniacijmdcrfgig.auth.eu-central-1.nhost.run/v1"
     const val DEFAULT_GRAPHQL_URL = "https://ttygwjniacijmdcrfgig.graphql.eu-central-1.nhost.run/v1"
+    const val DEFAULT_GRAPHQL_WS_URL = "wss://ttygwjniacijmdcrfgig.graphql.eu-central-1.nhost.run/v1/graphql"
     const val DEFAULT_FUNCTIONS_URL = "https://ttygwjniacijmdcrfgig.functions.eu-central-1.nhost.run/v1"
 
     private const val PREFS_NHOST = "nexus_nhost_vip_prefs"
@@ -42,6 +43,11 @@ object NhostVipManager {
     private const val KEY_ACCESS_TOKEN = "nhost_access_token"
     private const val KEY_REFRESH_TOKEN = "nhost_refresh_token"
     private const val KEY_LAUNCH_COUNTER = "nhost_login_prompt_launches"
+    private const val KEY_USER_ID = "nhost_user_id"
+    private const val KEY_USER_NAME = "nhost_user_name"
+    private const val KEY_USER_EMAIL = "nhost_user_email"
+    private const val KEY_PREFERRED_LANGUAGE = "nhost_preferred_language"
+    private const val KEY_AVATAR_URL = "nhost_avatar_url"
 
     private const val KEY_VIP_CACHED = "es_vip_cached"
     private const val KEY_GOD_MODE_CACHED = "god_mode_cached"
@@ -115,6 +121,50 @@ object NhostVipManager {
         return !hasSession(appCtx) && (count % 3 == 0)
     }
 
+    @JvmStatic
+    fun currentUserId(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_USER_ID, "").orEmpty()
+    }
+
+    @JvmStatic
+    fun currentUserDisplayName(context: Context): String {
+        val cached = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_USER_NAME, "").orEmpty()
+        if (cached.isNotBlank()) return cached
+        return runCatching { Profiles.current()?.name.orEmpty() }.getOrDefault("").ifBlank { "Usuario Nexus" }
+    }
+
+    @JvmStatic
+    fun preferredLanguageRaw(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_PREFERRED_LANGUAGE, "").orEmpty().trim()
+    }
+
+    @JvmStatic
+    fun preferredLanguage(context: Context): String {
+        val saved = preferredLanguageRaw(context)
+        return saved.ifBlank { "es" }
+    }
+
+    @JvmStatic
+    fun avatarUrl(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_AVATAR_URL, "").orEmpty().trim()
+    }
+
+    @JvmStatic
+    fun graphqlWsUrl(context: Context): String {
+        val gql = getConfig(context).graphqlUrl
+        if (gql == DEFAULT_GRAPHQL_URL) return DEFAULT_GRAPHQL_WS_URL
+        val wsBase = when {
+            gql.startsWith("https://") -> "wss://" + gql.removePrefix("https://")
+            gql.startsWith("http://") -> "ws://" + gql.removePrefix("http://")
+            else -> gql
+        }.trimEnd('/')
+        return if (wsBase.endsWith("/graphql")) wsBase else "$wsBase/graphql"
+    }
+
     private fun saveTokens(context: Context, accessToken: String, refreshToken: String) {
         context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
             .edit()
@@ -130,6 +180,9 @@ object NhostVipManager {
             .edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_USER_ID)
+            .remove(KEY_USER_NAME)
+            .remove(KEY_USER_EMAIL)
             .apply()
         saveCachedState(context, esVip = false, isGodMode = false, lastTx = "")
     }
@@ -224,26 +277,58 @@ object NhostVipManager {
         // Lectura estricta por GraphQL de public_profile (rol user solo SELECT en su propia fila)
         var esVip = false
         var profileId = ""
-        val gqlBody = JSONObject()
+        var remoteAvatarUrl = ""
+        var remotePreferredLang = ""
+        val fullQuery = JSONObject()
             .put(
                 "query",
-                "query ReadMyVipProfile { public_profile(limit: 1) { id user_id esVIP } }"
+                "query ReadMyVipProfile { public_profile(limit: 1) { id user_id esVIP avatar_url preferred_language } }"
             )
             .toString()
-        val gqlResp = httpJson(
+        var gqlResp = httpJson(
             url = cfg.graphqlUrl,
             method = "POST",
             token = token,
-            bodyJson = gqlBody
+            bodyJson = fullQuery
         )
-        if (gqlResp.isSuccess) {
-            val gqlRoot = JSONObject(gqlResp.body)
-            val rows = gqlRoot.optJSONObject("data")?.optJSONArray("public_profile")
-            if (rows != null && rows.length() > 0) {
-                val row = rows.optJSONObject(0)
-                if (row != null) {
-                    profileId = row.optString("id", "")
-                    esVip = row.optBoolean("esVIP", false)
+        var gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
+        if (!gqlResp.isSuccess || gqlRoot.optJSONArray("errors") != null) {
+            // Fallback en caso de despliegue previo sin columnas avatar_url / preferred_language
+            val basicQuery = JSONObject()
+                .put("query", "query ReadMyVipProfile { public_profile(limit: 1) { id user_id esVIP } }")
+                .toString()
+            gqlResp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = basicQuery)
+            gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
+        }
+        val rows = gqlRoot.optJSONObject("data")?.optJSONArray("public_profile")
+        if (rows != null && rows.length() > 0) {
+            val row = rows.optJSONObject(0)
+            if (row != null) {
+                profileId = row.optString("id", "")
+                esVip = row.optBoolean("esVIP", false)
+                remoteAvatarUrl = if (row.isNull("avatar_url")) "" else Profiles.normalizePhotoUrl(row.optString("avatar_url", ""))
+                remotePreferredLang = if (row.isNull("preferred_language")) "" else row.optString("preferred_language", "").trim()
+            }
+        }
+
+        val effAvatar = remoteAvatarUrl.ifBlank { avatarUrl(context) }
+        val effLang = remotePreferredLang.ifBlank { preferredLanguage(context) }
+        context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_USER_ID, userId)
+            .putString(KEY_USER_NAME, displayName)
+            .putString(KEY_USER_EMAIL, email)
+            .putString(KEY_AVATAR_URL, effAvatar)
+            .apply {
+                if (remotePreferredLang.isNotBlank()) putString(KEY_PREFERRED_LANGUAGE, remotePreferredLang)
+            }
+            .apply()
+
+        if (effAvatar.isNotBlank()) {
+            runCatching {
+                val cur = Profiles.current()
+                if (cur.photoPath != effAvatar) {
+                    Profiles.updatePhotoUrl(cur.id, effAvatar)
                 }
             }
         }
@@ -263,9 +348,96 @@ object NhostVipManager {
                 profileId = profileId,
                 profileCode = profileCode,
                 isGodMode = backendAdminAuthorized,
-                vipPlan = NexusVipEntitlements.PLAN_NAME
+                vipPlan = NexusVipEntitlements.PLAN_NAME,
+                avatarUrl = effAvatar,
+                preferredLanguage = effLang
             )
         )
+    }
+
+    fun updateProfilePreferences(
+        context: Context,
+        preferredLanguage: String,
+        avatarUrl: String
+    ): Result<VipAccountInfo> = runCatching {
+        val cfg = getConfig(context)
+        val token = accessToken(context)
+        if (token.isBlank()) throw IllegalStateException("Inicia sesión para actualizar tu perfil.")
+
+        val cleanLang = preferredLanguage.trim().lowercase(java.util.Locale.ROOT).take(10).ifEmpty { "es" }
+        val cleanAvatar = if (avatarUrl.trim().isEmpty()) {
+            ""
+        } else {
+            val normalized = Profiles.normalizePhotoUrl(avatarUrl)
+            if (normalized.isEmpty()) {
+                throw IllegalArgumentException("El enlace de foto debe empezar con http:// o https://")
+            }
+            normalized
+        }
+
+        val uid = currentUserId(context)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_PREFERRED_LANGUAGE, cleanLang)
+            .putString(KEY_AVATAR_URL, cleanAvatar)
+            .apply()
+
+        runCatching {
+            val cur = Profiles.current()
+            Profiles.updatePhotoUrl(cur.id, cleanAvatar)
+        }
+
+        if (uid.isNotBlank()) {
+            val vars = JSONObject()
+                .put("userId", uid)
+                .put("preferredLanguage", cleanLang)
+                .put("avatarUrl", if (cleanAvatar.isEmpty()) JSONObject.NULL else cleanAvatar)
+            val mutation = """
+                mutation UpdateMyProfilePrefs(${'$'}userId: uuid!, ${'$'}avatarUrl: String, ${'$'}preferredLanguage: String!) {
+                  update_public_profile(
+                    where: { user_id: { _eq: ${'$'}userId } }
+                    _set: { avatar_url: ${'$'}avatarUrl, preferred_language: ${'$'}preferredLanguage }
+                  ) {
+                    affected_rows
+                    returning {
+                      id
+                      user_id
+                      esVIP
+                      avatar_url
+                      preferred_language
+                    }
+                  }
+                }
+            """.trimIndent()
+            val payload = JSONObject()
+                .put("query", mutation)
+                .put("variables", vars)
+                .toString()
+            val resp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = payload)
+            if (!resp.isSuccess) {
+                throw IOException(extractErrorMessage(resp.body, "No se pudo guardar en Nexus OS (${resp.code})."))
+            }
+            val root = JSONObject(resp.body.ifBlank { "{}" })
+            val errs = root.optJSONArray("errors")
+            if (errs != null && errs.length() > 0) {
+                val msg = errs.optJSONObject(0)?.optString("message", "Error actualizando perfil")
+                    ?: "Error actualizando perfil"
+                throw IOException(msg)
+            }
+        }
+
+        when (val st = readVipStatus(context).getOrNull()) {
+            is VipStatusState.Loaded -> st.account.copy(avatarUrl = cleanAvatar, preferredLanguage = cleanLang)
+            else -> VipAccountInfo(
+                userId = uid,
+                name = currentUserDisplayName(context),
+                email = prefs.getString(KEY_USER_EMAIL, "").orEmpty(),
+                esVip = isVipCached(context),
+                isGodMode = isGodModeCached(context),
+                avatarUrl = cleanAvatar,
+                preferredLanguage = cleanLang
+            )
+        }
     }
 
     private fun checkAdminAuthorizationWithBackend(cfg: NhostServerConfig, token: String): Boolean {

@@ -31,7 +31,7 @@ import kotlin.math.hypot
 /**
  * Protección parental avanzada para perfiles de adultos y Zona Adultos (+18):
  * - PIN numérico (disponible siempre).
- * - Patrón táctil 3x3 + Huella biométrica (exclusivo de Nexus VIP · 7 USDT/mes).
+ * - Patrón táctil 3x3 + Huella biométrica (exclusivo de Nexus VIP · 10 USDT/mes).
  */
 object AdultParentalLock {
 
@@ -303,7 +303,7 @@ object AdultParentalLock {
         if (!NexusVipEntitlements.canUseBiometricOrPatternLock(activity)) {
             NexusVipEntitlements.showVipUpgradeDialog(
                 activity,
-                "El bloqueo parental con Patrón 3x3 y Huella dactilar para perfiles adultos es exclusivo de Nexus VIP (7 USDT/mes)."
+                "El bloqueo parental con Patrón 3x3 y Huella dactilar para perfiles adultos es exclusivo de Nexus VIP (10 USDT/mes)."
             )
             return
         }
@@ -420,7 +420,7 @@ object AdultParentalLock {
                     isChecked = false
                     NexusVipEntitlements.showVipUpgradeDialog(
                         activity,
-                        "La protección parental con Huella biométrica está disponible con Nexus VIP (7 USDT/mes)."
+                        "La protección parental con Huella biométrica está disponible con Nexus VIP (10 USDT/mes)."
                     )
                 } else if (checked && !isBiometricAvailable(activity)) {
                     isChecked = false

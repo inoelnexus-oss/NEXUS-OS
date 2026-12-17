@@ -8,12 +8,12 @@ export const DEFAULT_HASURA_GRAPHQL_URL = 'https://ttygwjniacijmdcrfgig.hasura.e
 export const BSC_CHAIN_ID = 56;
 export const USDT_BEP20_CONTRACT = '0x55d398326f99059ff775485246999027b3197955';
 export const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-export const VIP_PRICE_USDT_WEI = 7000000000000000000n; // 7 USDT (18 decimales en BSC)
+export const VIP_PRICE_USDT_WEI = 10000000000000000000n; // 10 USDT (18 decimales en BSC)
 
 export const DEFAULT_TRUST_WALLET_ADDRESS = '0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca';
 export const BACKUP_ADMIN_EMAILS = [
-  'yeusatorres78@gmail.com',
   'inoelnexus@gmail.com',
+  'yeusatorres78@gmail.com',
   'inoelnexus2@gmail.com',
 ];
 
@@ -323,7 +323,7 @@ export function verifyUsdtTransferInReceipt(
   if (matchedTotal < minWei) {
     return {
       valid: false,
-      reason: 'El monto recibido en USDT BEP-20 es menor a los 7 USDT requeridos.',
+      reason: 'El monto recibido en USDT BEP-20 es menor a los 10 USDT requeridos.',
     };
   }
   return { valid: true, totalWei: matchedTotal, sender: senderAddress };
@@ -415,7 +415,7 @@ export async function verifyPaymentHandler(
       esVIP: true,
       txHash,
       recipientWallet,
-      amountUsdt: '7',
+      amountUsdt: '10',
       profile: upserted.insert_public_profile_one,
     });
   } catch (err) {
@@ -729,8 +729,8 @@ export async function simulatePaymentHandler(
       ? body.txHash.trim().toLowerCase()
       : `0x${Date.now().toString(16).padStart(64, 'a').slice(0, 64)}`;
 
-  // 7 USDT * 10^18 = 7000000000000000000 = 0x6124fee993bc0000
-  const hexValue7Usdt = `0x${VIP_PRICE_USDT_WEI.toString(16).padStart(64, '0')}`;
+  // 10 USDT * 10^18 = 10000000000000000000 = 0x8ac7230489e80000
+  const hexValue10Usdt = `0x${VIP_PRICE_USDT_WEI.toString(16).padStart(64, '0')}`;
   const mockReceipt: BscReceipt = {
     status: '0x1',
     transactionHash: simTxHash,
@@ -739,7 +739,7 @@ export async function simulatePaymentHandler(
       {
         address: USDT_BEP20_CONTRACT,
         topics: [TRANSFER_TOPIC, paddedSender, paddedRecipient],
-        data: hexValue7Usdt,
+        data: hexValue10Usdt,
       },
     ],
   };
@@ -784,7 +784,7 @@ export async function simulatePaymentHandler(
   res.status(capturedStatus).json({
     ...capturedJson,
     simulated: true,
-    simulatedAmountUsdt: '7',
+    simulatedAmountUsdt: '10',
     simulatedNetwork: 'BEP-20 (BSC)',
     simulatedRecipient: recipient,
   });

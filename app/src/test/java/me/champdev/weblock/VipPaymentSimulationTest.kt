@@ -43,6 +43,8 @@ class VipPaymentSimulationTest {
     fun nhostDirectUsdtBep20Flow_verifiesPayment_readsGraphqlEsVip_andRunsGodMode() = runBlocking {
         val targetEsVip = AtomicBoolean(false)
         val recordedTxHash = java.util.concurrent.atomic.AtomicReference("")
+        val targetAvatarUrl = java.util.concurrent.atomic.AtomicReference("https://cdn.nexusos.app/default.png")
+        val targetPreferredLang = java.util.concurrent.atomic.AtomicReference("es")
         val currentEmail = java.util.concurrent.atomic.AtomicReference("usuario@nexusos.app")
         val targetProfileId = "11111111-1111-4111-8111-111111111111"
         val targetUserId = "22222222-2222-4222-8222-222222222222"
@@ -138,13 +140,42 @@ class VipPaymentSimulationTest {
                                         .toString()
                                 }
                                 reqLine.contains("/graphql ") -> {
-                                    val row = JSONObject()
-                                        .put("id", targetProfileId)
-                                        .put("user_id", targetUserId)
-                                        .put("esVIP", targetEsVip.get())
-                                    JSONObject()
-                                        .put("data", JSONObject().put("public_profile", JSONArray().put(row)))
-                                        .toString()
+                                    if (bodyText.contains("UpdateMyProfilePrefs") || bodyText.contains("update_public_profile")) {
+                                        val reqObj = JSONObject(bodyText)
+                                        val vars = reqObj.optJSONObject("variables") ?: JSONObject()
+                                        val av = vars.optString("avatarUrl", "")
+                                        val lang = vars.optString("preferredLanguage", "es")
+                                        targetAvatarUrl.set(av)
+                                        targetPreferredLang.set(lang)
+                                        val row = JSONObject()
+                                            .put("id", targetProfileId)
+                                            .put("user_id", targetUserId)
+                                            .put("esVIP", targetEsVip.get())
+                                            .put("avatar_url", if (av.isEmpty()) JSONObject.NULL else av)
+                                            .put("preferred_language", lang)
+                                        JSONObject()
+                                            .put(
+                                                "data",
+                                                JSONObject().put(
+                                                    "update_public_profile",
+                                                    JSONObject()
+                                                        .put("affected_rows", 1)
+                                                        .put("returning", JSONArray().put(row))
+                                                )
+                                            )
+                                            .toString()
+                                    } else {
+                                        val av = targetAvatarUrl.get()
+                                        val row = JSONObject()
+                                            .put("id", targetProfileId)
+                                            .put("user_id", targetUserId)
+                                            .put("esVIP", targetEsVip.get())
+                                            .put("avatar_url", if (av.isEmpty()) JSONObject.NULL else av)
+                                            .put("preferred_language", targetPreferredLang.get())
+                                        JSONObject()
+                                            .put("data", JSONObject().put("public_profile", JSONArray().put(row)))
+                                            .toString()
+                                    }
                                 }
                                 reqLine.contains("/functions/verify-payment") -> {
                                     val reqJson = JSONObject(bodyText.ifBlank { "{}" })
@@ -282,7 +313,18 @@ class VipPaymentSimulationTest {
                 // Regular user cannot call Modo Dios
                 assertTrue(NhostVipManager.adminListProfiles(ctx).isFailure)
 
-                // 2. Verify direct 7 USDT BEP-20 TxHash via Nhost function -> activates VIP & GraphQL returns esVIP = true
+                // 1.5 Update profile language & HTTP avatar URL (zero disk write)
+                assertEquals(10.0, NexusVipEntitlements.PLAN_PRICE_USDT, 0.001)
+                val updatedAcc = NhostVipManager.updateProfilePreferences(
+                    ctx,
+                    preferredLanguage = "en",
+                    avatarUrl = "https://cdn.nexusos.app/avatar.png"
+                ).getOrThrow()
+                assertEquals("en", updatedAcc.preferredLanguage)
+                assertEquals("https://cdn.nexusos.app/avatar.png", updatedAcc.avatarUrl)
+                assertEquals("en", NexusVipEntitlements.detectedUserLanguageCode(ctx))
+
+                // 2. Verify direct 10 USDT BEP-20 TxHash via Nhost function -> activates VIP & GraphQL returns esVIP = true
                 val verifyRes = NhostVipManager.verifyPayment(ctx, sampleTxHash).getOrThrow()
                 assertTrue(verifyRes.success)
                 assertEquals("VIP activado", verifyRes.message)
@@ -345,5 +387,74 @@ class VipPaymentSimulationTest {
 
             ss.close()
         }
+    }
+
+    @Test
+    fun ephemeralSupabaseChat_acceptsPlainTextAndEmojis_rejectsMediaFilesAndOverLimit() {
+        val ok = SupabaseRealtimeChatClient.validatePlainTextMessage("Hola sala! 🍿🔥🎬 Qué peliculón")
+        assertTrue(ok is SupabaseRealtimeChatClient.ValidationResult.Valid)
+        assertEquals("realtime:chat_room_abc-123", SupabaseRealtimeChatClient.channelTopicForRoom("abc-123"))
+        assertTrue(
+            SupabaseRealtimeChatClient.buildRealtimeWebSocketUrl()
+                .startsWith("wss://cadcfhafzdgzrzrfuiaj.supabase.co/realtime/v1/websocket?apikey=")
+        )
+
+        val empty = SupabaseRealtimeChatClient.validatePlainTextMessage("   ")
+        assertTrue(empty is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+
+        val tooLong = SupabaseRealtimeChatClient.validatePlainTextMessage("a".repeat(501))
+        assertTrue(tooLong is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+
+        val imgUrl = SupabaseRealtimeChatClient.validatePlainTextMessage("https://cdn.site.com/pic.jpg")
+        assertTrue(imgUrl is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+
+        val base64 = SupabaseRealtimeChatClient.validatePlainTextMessage("data:image/png;base64,AAAA")
+        assertTrue(base64 is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+
+        val fileUri = SupabaseRealtimeChatClient.validatePlainTextMessage("content://media/external/images/1")
+        assertTrue(fileUri is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+
+        val gifSite = SupabaseRealtimeChatClient.validatePlainTextMessage("https://giphy.com/gifs/abc")
+        assertTrue(gifSite is SupabaseRealtimeChatClient.ValidationResult.Invalid)
+    }
+
+    @Test
+    fun watchRooms_parsesInviteDeepLinks_andResolvesEpisodeUrls() {
+        assertEquals("AB12CD34", WatchRoomsManager.parseInviteCodeFromUriOrText("nexusos://sala/ab12cd34"))
+        assertEquals("XYZ98765", WatchRoomsManager.parseInviteCodeFromUriOrText("https://nexusos.app/sala/xyz98765"))
+        assertEquals("ROOM77", WatchRoomsManager.parseInviteCodeFromUriOrText("nexusos://sala?code=room77"))
+        assertEquals("K9M2P4", WatchRoomsManager.parseInviteCodeFromUriOrText("k9m2p4"))
+
+        val (deep, web) = WatchRoomsManager.buildShareLinks("ab12cd34")
+        assertEquals("nexusos://sala/AB12CD34", deep)
+        assertEquals("https://nexusos.app/sala/AB12CD34", web)
+
+        val room = WatchRoom(
+            id = "room-1",
+            hostUserId = "host-1",
+            videoUrl = "https://cdn.example/ep1.mp4",
+            episodeList = listOf(
+                WatchRoomEpisode("Ep 1", "https://cdn.example/ep1.mp4", 1, 1),
+                WatchRoomEpisode("Ep 2", "https://cdn.example/ep2.mp4", 1, 2)
+            ),
+            currentEpisodeIndex = 1,
+            isPlaying = true,
+            currentTimeSeconds = 42.5,
+            title = "Anime Night",
+            isPublic = false,
+            inviteCode = "AB12CD34"
+        )
+        assertEquals("https://cdn.example/ep2.mp4", room.activeVideoUrl())
+        assertEquals("Ep 2", room.activeEpisodeTitle())
+    }
+
+    @Test
+    fun languageTagMatching_matchesBcp47RegionalVariantsAndIsoCodes() {
+        assertTrue(Subs.tagMatchesLanguage("es-419", "es"))
+        assertTrue(Subs.tagMatchesLanguage("es-ES", "es"))
+        assertTrue(Subs.tagMatchesLanguage("spa", "es"))
+        assertTrue(Subs.tagMatchesLanguage("en-US", "en"))
+        assertFalse(Subs.tagMatchesLanguage("ja", "es"))
+        assertFalse(Subs.tagMatchesLanguage("und", "es"))
     }
 }
