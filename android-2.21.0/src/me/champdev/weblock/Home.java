@@ -640,21 +640,6 @@ public class Home extends Activity {
             });
         bar.addView(multiWarpItem);
 
-        bar.addView(multiBarItem(R.drawable.ic_youtube, App.t(R.string.swipe_bar_tab_youtube), 0xFFFF2D55, v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(new Intent(this, YouTubeActivity.class));
-        }));
-
-        bar.addView(multiBarItem(R.drawable.ic_youtube, App.t(R.string.swipe_bar_tab_yt_shorts), 0xFFFF4081, v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(YouTubeActivity.openTab(this, "shorts"));
-        }));
-
-        bar.addView(multiBarItem(R.drawable.ic_info, App.t(R.string.swipe_bar_tab_yt_posts), 0xFFFB7185, v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(YouTubeActivity.openTab(this, "posts"));
-        }));
-
         bar.addView(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, DoramasActivity.class));
@@ -1448,10 +1433,6 @@ public class Home extends Activity {
         ImageView addonsRail = iconButton(R.drawable.ic_extension, App.t(R.string.addons_title), v -> openAddons());
         ((LinearLayout.LayoutParams) addonsRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
         r.addView(addonsRail);
-        ImageView youtubeRail = iconButton(R.drawable.ic_youtube, App.t(R.string.swipe_bar_tab_youtube), v -> startActivity(new Intent(this, YouTubeActivity.class)));
-        youtubeRail.setColorFilter(0xFFFF2D55);
-        ((LinearLayout.LayoutParams) youtubeRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
-        r.addView(youtubeRail);
         ImageView doramasRail = iconButton(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), v -> startActivity(new Intent(this, DoramasActivity.class)));
         doramasRail.setColorFilter(0xFFF472B6);
         ((LinearLayout.LayoutParams) doramasRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
