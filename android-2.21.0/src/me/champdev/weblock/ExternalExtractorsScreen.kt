@@ -131,7 +131,14 @@ fun ExternalExtractorsScreen(
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically()
                         ) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                InoelMascotBanner(
+                                    drawableRes = R.drawable.mascot_inoel_loading,
+                                    message = "Actualizando páginas y fuentes…",
+                                    accent = NexusPalette.CyberCyan
+                                )
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
                         }
 
                         Row(

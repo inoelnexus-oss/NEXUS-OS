@@ -459,12 +459,10 @@ public class Home extends Activity {
             return;
         }
         refreshing = true;
-        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
-        spin.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
-        lp.setMargins(0, dp(8), 0, dp(8));
-        col.addView(spin, 0, lp);
+        LinearLayout refreshCard = inoelMascotCard(this, R.drawable.mascot_inoel_loading, App.t(R.string.home_loading), ACCENT, true, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(4), 0, dp(8));
+        col.addView(refreshCard, 0, lp);
         App.io.execute(() -> {
             if (t == TAB_IPTV) Iptv.refresh(); else Sources.refresh(Sources.SITES);
             runOnUiThread(() -> { refreshing = false; if (tab == t) build(); });
@@ -890,8 +888,13 @@ public class Home extends Activity {
         boolean logged = YouTubeEngine.isLoggedIn();
         AlertDialog.Builder b = new AlertDialog.Builder(this)
             .setCancelable(false)
-            .setTitle(App.t(R.string.inoel_gate_title))
-            .setMessage(App.t(R.string.inoel_gate_msg))
+            .setTitle(App.t(R.string.inoel_gate_title));
+        LinearLayout gateWrap = new LinearLayout(this);
+        gateWrap.setOrientation(LinearLayout.VERTICAL);
+        gateWrap.setPadding(dp(16), dp(8), dp(16), dp(4));
+        LinearLayout gateCard = inoelMascotCard(this, R.drawable.mascot_inoel_error, App.t(R.string.inoel_gate_msg), 0xFFF43F5E, false, false);
+        gateWrap.addView(gateCard, new LinearLayout.LayoutParams(-1, -2));
+        b.setView(gateWrap)
             .setPositiveButton(logged ? App.t(R.string.inoel_gate_btn_sub) : App.t(R.string.inoel_gate_btn), (d, w) -> {
                 inoelSubGateDialog = null;
                 if (YouTubeEngine.isLoggedIn()) {
@@ -1529,18 +1532,26 @@ public class Home extends Activity {
         return t;
     }
 
-    /** A poster-sized tile with a spinner and "Loading...": it sits where the next titles will go. Not focusable, so the remote walks past it. */
+    /** A poster-sized tile with Inoel Nexus, a spinner and "Loading...": it sits where the next titles will go. Not focusable, so the remote walks past it. */
     View loadingTile(Grid grid) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(rounded(CARD, dp(10)));
+        tile.setPadding(dp(8), dp(8), dp(8), dp(8));
+        tile.setBackground(roundedCard(CARD, BORDER, dp(10)));
         tile.setLayoutParams(cardParams(grid.cell, grid.cell * 3 / 2));
+        ImageView mascot = new ImageView(this);
+        mascot.setImageResource(R.drawable.mascot_inoel_loading);
+        mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mascot.setContentDescription("Inoel Nexus");
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        mlp.bottomMargin = dp(6);
+        tile.addView(mascot, mlp);
         android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
         spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        tile.addView(spin, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView label = text(App.t(R.string.home_loading), sp(14, 12), MUTED, false);
-        label.setPadding(0, dp(10), 0, 0);
+        tile.addView(spin, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView label = text(App.t(R.string.home_loading), sp(13, 11.5f), MUTED, false);
+        label.setPadding(0, dp(6), 0, 0);
         label.setGravity(Gravity.CENTER);
         tile.addView(label);
         return tile;
@@ -1624,13 +1635,14 @@ public class Home extends Activity {
                     col.removeView(h);
                     col.removeView((View) row.getParent());
                 } else {
-                    TextView retry = chip(v -> {
+                    LinearLayout retry = inoelMascotCard(this, R.drawable.mascot_inoel_error, App.t(R.string.home_catalog_retry), ACCENT_LIGHT, false, true);
+                    retry.setLayoutParams(new LinearLayout.LayoutParams(dp(260), -2));
+                    focusable(retry, dp(14));
+                    retry.setOnClickListener(v -> {
                         row.removeAllViews();
                         skeleton(row, posterW());
                         loadRow[0].run();
                     });
-                    retry.setText(App.t(R.string.home_catalog_retry));
-                    retry.setBackground(roundedCard(CARD_HI, BORDER, dp(14)));
                     row.addView(retry);
                 }
             });
@@ -1813,13 +1825,14 @@ public class Home extends Activity {
                         if (out != null && !out.isEmpty()) {
                             fillPinnedPosters(row, pc, out);
                         } else {
-                            TextView retry = chip(v -> {
+                            LinearLayout retry = inoelMascotCard(Home.this, R.drawable.mascot_inoel_error, App.t(R.string.home_catalog_retry), ACCENT_LIGHT, false, true);
+                            retry.setLayoutParams(new LinearLayout.LayoutParams(dp(260), -2));
+                            focusable(retry, dp(14));
+                            retry.setOnClickListener(v -> {
                                 row.removeAllViews();
                                 skeleton(row, posterW());
                                 run();
                             });
-                            retry.setText(App.t(R.string.home_catalog_retry));
-                            retry.setBackground(roundedCard(CARD_HI, BORDER, dp(14)));
                             row.addView(retry);
                         }
                     });
@@ -1942,9 +1955,18 @@ public class Home extends Activity {
                     return;
                 }
                 if (list == null || list.isEmpty()) {
-                    TextView retry = text(App.t(list == null ? R.string.home_catalog_retry : R.string.home_nothing_here), sp(15, 13), TEXT, true);
-                    retry.setPadding(dp(14), dp(12), dp(14), dp(12));
-                    retry.setBackground(rounded(CARD, dp(14)));
+                    LinearLayout retry = inoelMascotCard(
+                        this,
+                        R.drawable.mascot_inoel_error,
+                        App.t(list == null ? R.string.home_catalog_retry : R.string.home_nothing_here),
+                        ACCENT_LIGHT,
+                        false,
+                        false
+                    );
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = dp(6);
+                    rlp.bottomMargin = dp(6);
+                    retry.setLayoutParams(rlp);
                     focusable(retry, dp(14));
                     retry.setOnClickListener(v -> { holder.removeView(retry); loadPage(type, genre, skip, holder, grid, id); });
                     holder.addView(retry);
@@ -2058,6 +2080,18 @@ public class Home extends Activity {
         col.addView(h);
         if (all.isEmpty() && Iptv.mine().isEmpty()) sourcesNote(Sources.PLAYLIST);
         if (all.isEmpty()) {
+            LinearLayout iptvCard = inoelMascotCard(
+                this,
+                Iptv.loading ? R.drawable.mascot_inoel_loading : R.drawable.mascot_inoel_happy,
+                App.t(Iptv.loading ? R.string.home_loading_channels : R.string.home_no_channels),
+                ACCENT_LIGHT,
+                Iptv.loading,
+                false
+            );
+            LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(-1, -2);
+            iclp.topMargin = dp(8);
+            iptvCard.setLayoutParams(iclp);
+            col.addView(iptvCard);
             if (!Iptv.loading) Warp.whenSettled(() -> App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
                 runOnUiThread(() -> { if (ok && tab == TAB_IPTV) build(); });
@@ -2219,7 +2253,12 @@ public class Home extends Activity {
         if ("favorites".equals(mangaCategory) && mangaSearchQuery.isEmpty()) {
             col.addView(heading(App.t(R.string.home_fav_mangas)));
             if (favMangas.isEmpty()) {
-                col.addView(note(App.t(R.string.home_fav_mangas_empty)));
+                LinearLayout emptyFav = inoelMascotCard(this, R.drawable.mascot_inoel_happy, App.t(R.string.home_fav_mangas_empty), ACCENT_LIGHT, false, true);
+                LinearLayout.LayoutParams eflp = new LinearLayout.LayoutParams(-1, -2);
+                eflp.topMargin = dp(4);
+                eflp.bottomMargin = dp(8);
+                emptyFav.setLayoutParams(eflp);
+                col.addView(emptyFav);
             } else {
                 LinearLayout favHolder = new LinearLayout(this);
                 favHolder.setOrientation(LinearLayout.VERTICAL);
@@ -2236,7 +2275,12 @@ public class Home extends Activity {
         if ("offline".equals(mangaCategory) || (!offlineAll.isEmpty() && mangaSearchQuery.isEmpty() && "popular".equals(mangaCategory))) {
             col.addView(heading(App.t(R.string.manga_offline_title, offlineAll.size())));
             if (offlineAll.isEmpty()) {
-                col.addView(note(App.t(R.string.manga_offline_empty)));
+                LinearLayout emptyOff = inoelMascotCard(this, R.drawable.mascot_inoel_cool, App.t(R.string.manga_offline_empty), ACCENT_LIGHT, false, true);
+                LinearLayout.LayoutParams eolp = new LinearLayout.LayoutParams(-1, -2);
+                eolp.topMargin = dp(4);
+                eolp.bottomMargin = dp(8);
+                emptyOff.setLayoutParams(eolp);
+                col.addView(emptyOff);
                 if ("offline".equals(mangaCategory)) return;
             } else {
                 LinearLayout offRow = row();
@@ -4569,6 +4613,57 @@ public class Home extends Activity {
         GradientDrawable g = rounded(color, radius);
         if (strokeColor != 0) g.setStroke(Math.max(1, App.app != null ? dp(App.app, 1) : 2), strokeColor);
         return g;
+    }
+
+    /** Clean, non-overlapping status banner featuring Inoel Nexus alongside loading, empty, or error states. */
+    static LinearLayout inoelMascotCard(Context ctx, int drawableRes, String msg, int accentColor, boolean withSpinner, boolean compact) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(ctx, 48));
+        card.setPadding(dp(ctx, 12), dp(ctx, compact ? 8 : 10), dp(ctx, 12), dp(ctx, compact ? 8 : 10));
+        int stroke = (accentColor & 0x00FFFFFF) | 0x44000000;
+        card.setBackground(roundedCard(CARD, stroke, dp(ctx, 14)));
+
+        int boxSize = dp(ctx, compact ? 40 : 48);
+        ImageView mascot = new ImageView(ctx);
+        mascot.setImageResource(drawableRes);
+        mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mascot.setContentDescription("Inoel Nexus");
+        mascot.setPadding(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3));
+        mascot.setBackground(rounded((accentColor & 0x00FFFFFF) | 0x1E000000, dp(ctx, 12)));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(boxSize, boxSize);
+        mlp.rightMargin = dp(ctx, 10);
+        card.addView(mascot, mlp);
+
+        if (withSpinner) {
+            android.widget.ProgressBar pb = new android.widget.ProgressBar(ctx);
+            pb.setIndeterminateTintList(ColorStateList.valueOf(accentColor));
+            LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18));
+            pblp.rightMargin = dp(ctx, 8);
+            card.addView(pb, pblp);
+        }
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView tag = new TextView(ctx);
+        tag.setText("Inoel Nexus");
+        tag.setTextSize(10.5f);
+        tag.setTextColor(accentColor);
+        tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textCol.addView(tag);
+
+        TextView body = new TextView(ctx);
+        body.setText(msg);
+        body.setTextSize(compact ? 12.5f : 13.5f);
+        body.setTextColor(TEXT);
+        body.setMaxLines(3);
+        body.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(body);
+
+        card.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1));
+        return card;
     }
 
     TextView text(String s, float sp, int color, boolean bold) {

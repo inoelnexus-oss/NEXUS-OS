@@ -315,16 +315,19 @@ public class DoramasActivity extends Home {
                 }
             }
             if (resultsWrap.getChildCount() == 0) {
-                LinearLayout spinRow = new LinearLayout(this);
-                spinRow.setGravity(Gravity.CENTER_VERTICAL);
-                spinRow.setPadding(0, dp(16), 0, dp(16));
-                ProgressBar pb = new ProgressBar(this);
-                pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFF472B6));
-                spinRow.addView(pb, new LinearLayout.LayoutParams(dp(24), dp(24)));
-                TextView lt = text(isSearch ? "Buscando en MyDramaList…" : App.t(R.string.home_loading), 13.5f, MUTED, false);
-                lt.setPadding(dp(10), 0, 0, 0);
-                spinRow.addView(lt);
-                resultsWrap.addView(spinRow);
+                LinearLayout spinCard = Home.inoelMascotCard(
+                    this,
+                    R.drawable.mascot_inoel_loading,
+                    isSearch ? "Buscando en MyDramaList…" : App.t(R.string.home_loading),
+                    0xFFF472B6,
+                    true,
+                    false
+                );
+                LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(-1, -2);
+                sclp.topMargin = dp(8);
+                sclp.bottomMargin = dp(8);
+                spinCard.setLayoutParams(sclp);
+                resultsWrap.addView(spinCard);
             }
         }
 
@@ -337,13 +340,23 @@ public class DoramasActivity extends Home {
                 if (skip == 0) {
                     resultsWrap.removeAllViews();
                     if (fetched == null || fetched.isEmpty()) {
-                        TextView empty = text(isSearch
-                            ? "Sin resultados en MyDramaList para \"" + q + "\". Prueba otro nombre o abre un proveedor web arriba."
-                            : App.t(R.string.home_catalog_retry), 13.5f, MUTED, false);
-                        empty.setPadding(dp(12), dp(14), dp(12), dp(14));
-                        empty.setBackground(roundedCard(CARD, BORDER, dp(12)));
-                        empty.setOnClickListener(v -> loadCatalogOrSearch(0, null, null));
-                        resultsWrap.addView(empty);
+                        LinearLayout emptyCard = Home.inoelMascotCard(
+                            this,
+                            R.drawable.mascot_inoel_error,
+                            isSearch
+                                ? "Sin resultados en MyDramaList para \"" + q + "\". Prueba otro nombre o abre un proveedor web arriba."
+                                : App.t(R.string.home_catalog_retry),
+                            0xFFF472B6,
+                            false,
+                            false
+                        );
+                        LinearLayout.LayoutParams eclp = new LinearLayout.LayoutParams(-1, -2);
+                        eclp.topMargin = dp(8);
+                        eclp.bottomMargin = dp(8);
+                        emptyCard.setLayoutParams(eclp);
+                        focusable(emptyCard, dp(14));
+                        emptyCard.setOnClickListener(v -> loadCatalogOrSearch(0, null, null));
+                        resultsWrap.addView(emptyCard);
                         return;
                     }
                     renderTitleGrid(fetched, isSearch ? ("🔍 MyDramaList · " + q) : cat, fetched, skip);

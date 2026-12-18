@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -125,18 +128,33 @@ fun NexusDashboardScreen(
         ) {
             item {
                 StaggeredMotionItem(delayMs = 0) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Centro Nexus",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = NexusPalette.TextPrimary
+                    val isVipHeader = NexusVipEntitlements.isVipUnlocked(context)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(
+                                id = if (isVipHeader) R.drawable.mascot_inoel_success else R.drawable.mascot_inoel_happy
+                            ),
+                            contentDescription = "Inoel Nexus",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(56.dp)
                         )
-                        Text(
-                            text = "Accesos rápidos, velocidad y conexión segura.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NexusPalette.TextMuted
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Centro Nexus",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NexusPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Inoel Nexus · Accesos rápidos, velocidad y red segura.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexusPalette.TextMuted
+                            )
+                        }
                     }
                 }
             }

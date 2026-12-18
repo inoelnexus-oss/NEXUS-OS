@@ -56,7 +56,7 @@ final class SubFetch {
 
         Charset cs = pick(b, encodingHint, lang);
         String t = new String(b, cs);
-        if (t.startsWith("﻿")) t = t.substring(1);
+        if (t.startsWith("\ufeff")) t = t.substring(1);
         t = t.replace("\r\n", "\n").replace('\r', '\n');
         int end = t.length();
         while (end > 0 && Character.isWhitespace(t.charAt(end - 1))) end--;

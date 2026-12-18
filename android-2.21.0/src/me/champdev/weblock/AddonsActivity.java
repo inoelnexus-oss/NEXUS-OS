@@ -465,16 +465,30 @@ public class AddonsActivity extends Home {
         }
 
         if (isLoading && cached == null) {
-            ProgressBar pb = new ProgressBar(this);
-            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-            col.addView(pb, new LinearLayout.LayoutParams(-2, -2));
-            col.addView(note("Cargando repositorios de " + platformLabel(platform) + "…"));
+            LinearLayout loadCard = Home.inoelMascotCard(this, R.drawable.mascot_inoel_loading, "Cargando repositorios de " + platformLabel(platform) + "…", ACCENT, true, false);
+            LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(-1, -2);
+            lclp.topMargin = dp(6);
+            lclp.bottomMargin = dp(8);
+            loadCard.setLayoutParams(lclp);
+            col.addView(loadCard);
             return;
         }
 
         if (cached == null || cached.isEmpty()) {
             String err = platformErrors.get(platform);
-            col.addView(note("No se obtuvieron elementos" + (err != null && !err.isEmpty() ? " (" + err + ")" : ". Revisa tus repos o activa WARP.")));
+            LinearLayout errCard = Home.inoelMascotCard(
+                this,
+                R.drawable.mascot_inoel_error,
+                "No se obtuvieron elementos" + (err != null && !err.isEmpty() ? " (" + err + ")" : ". Revisa tus repos o activa WARP."),
+                ACCENT_LIGHT,
+                false,
+                false
+            );
+            LinearLayout.LayoutParams eclp = new LinearLayout.LayoutParams(-1, -2);
+            eclp.topMargin = dp(6);
+            eclp.bottomMargin = dp(8);
+            errCard.setLayoutParams(eclp);
+            col.addView(errCard);
             col.addView(smallPill("Reintentar", ACCENT, v -> { platformCache.remove(platform); platformErrors.remove(platform); build(); }));
             return;
         }
@@ -494,7 +508,13 @@ public class AddonsActivity extends Home {
             if (++shown > 120) break;
             col.addView(platformItemCard(item));
         }
-        if (shown == 0) col.addView(note("Ningún plugin coincide con el filtro \"" + marketFilter + "\"."));
+        if (shown == 0) {
+            LinearLayout emptyFilter = Home.inoelMascotCard(this, R.drawable.mascot_inoel_happy, "Ningún plugin coincide con el filtro \"" + marketFilter + "\".", ACCENT_LIGHT, false, true);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+            flp.topMargin = dp(6);
+            emptyFilter.setLayoutParams(flp);
+            col.addView(emptyFilter);
+        }
     }
 
     private View platformItemCard(AddonRepos.PlatformItem item) {

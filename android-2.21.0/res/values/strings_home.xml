@@ -247,7 +247,7 @@
     <string name="bug_whatsapp_hint">Describe the bug or screen that failed…</string>
     <string name="bug_whatsapp_send">Send via WhatsApp</string>
     <string name="support_prompt_title">⚡ Support Nexus OS!</string>
-    <string name="support_prompt_msg">NEXUS OS is 100% free with zero ads.\n\nIf you enjoy the app, subscribe to Inoel Nexus on YouTube or support development with USDT (BEP20).</string>
+    <string name="support_prompt_msg" formatted="false">NEXUS OS is 100% free with zero ads.\n\nIf you enjoy the app, subscribe to Inoel Nexus on YouTube or support development with USDT (BEP20).</string>
     <string name="home_tab_mangas">Mangas</string>
     <string name="nearby_share_title">Nearby Share (Wi-Fi / Bluetooth)</string>
     <string name="nearby_share_help">Send &amp; receive videos, images, APKs or any file between nearby phones at high speed</string>

@@ -1742,8 +1742,12 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         App.main.post(tick);
         if (!receiverRegistered) {
             receiverRegistered = true;
-            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE), 4 /* RECEIVER_NOT_EXPORTED */);
-            else registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE));
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                pipToggle,
+                new android.content.IntentFilter(PIP_TOGGLE),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            );
         }
     }
 

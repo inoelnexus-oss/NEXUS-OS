@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,8 +66,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -193,24 +196,30 @@ fun RoomsScreen(
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = "Cargando salas…",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
+                            InoelMascotBanner(
+                                drawableRes = R.drawable.mascot_inoel_loading,
+                                message = "Inoel Nexus está cargando las salas…",
+                                accent = MaterialTheme.colorScheme.primary
+                            )
                         }
 
-                        if (state.roomsMessage.isNotBlank()) {
-                            Text(
-                                text = state.roomsMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (state.roomsMessage.isNotBlank() && !state.roomsBusy) {
+                            val isErr = state.roomsMessage.contains("error", ignoreCase = true)
+                                || state.roomsMessage.contains("no se", ignoreCase = true)
+                                || state.roomsMessage.contains("inválid", ignoreCase = true)
+                            if (isErr) {
+                                InoelMascotBanner(
+                                    drawableRes = R.drawable.mascot_inoel_error,
+                                    message = state.roomsMessage,
+                                    accent = MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                Text(
+                                    text = state.roomsMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         NexusExpandableTextBox(
@@ -263,19 +272,31 @@ fun RoomsScreen(
                         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = if (selectedTab == 0) "Todavía no hay salas públicas" else "Todavía no tienes salas",
-                                style = MaterialTheme.typography.titleMedium
+                            Image(
+                                painter = painterResource(id = R.drawable.mascot_inoel_happy),
+                                contentDescription = "Inoel Nexus",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(58.dp)
                             )
-                            Text(
-                                text = "Toca el botón «+ Crear Sala» abajo para iniciar una y ver con amigos.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (selectedTab == 0) "Todavía no hay salas públicas" else "Todavía no tienes salas",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Toca «+ Crear Sala» abajo para ver con tus amigos.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

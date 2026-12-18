@@ -382,37 +382,55 @@ private fun AuthHeroHeader(
     busy: Boolean,
     statusMessage: String
 ) {
+    val isErr = statusMessage.contains("error", ignoreCase = true)
+        || statusMessage.contains("fall", ignoreCase = true)
+        || statusMessage.contains("incorrect", ignoreCase = true)
+        || statusMessage.contains("inválid", ignoreCase = true)
+        || statusMessage.contains("no se", ignoreCase = true)
+    val mascotRes = when {
+        busy -> R.drawable.mascot_inoel_loading
+        isErr -> R.drawable.mascot_inoel_error
+        else -> R.drawable.mascot_inoel_welcome
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(84.dp)
+                .size(102.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
                         )
                     )
                 )
-                .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), CircleShape),
+                .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.nexus_os_icon),
-                contentDescription = "Logo NEXUS OS",
-                contentScale = ContentScale.Crop,
+                painter = painterResource(id = mascotRes),
+                contentDescription = "Inoel Nexus",
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
+                    .size(86.dp)
+                    .padding(top = 4.dp)
             )
         }
+
+        Text(
+            text = "NEXUS OS · Inoel Nexus",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
 
         Text(
             text = "Bienvenido a NEXUS OS",
@@ -449,7 +467,7 @@ private fun AuthHeroHeader(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Conectando…",
+                        text = "Inoel Nexus está conectando…",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -465,7 +483,10 @@ private fun AuthHeroHeader(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(
+                    1.dp,
+                    if (isErr) MaterialTheme.colorScheme.error.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline
+                )
             ) {
                 Text(
                     text = statusMessage,
@@ -510,6 +531,15 @@ private fun VipHeroStatusCard(
         animationSpec = tween(260),
         label = "vipStatusAccent"
     )
+    val isErr = message.contains("error", ignoreCase = true)
+        || message.contains("fall", ignoreCase = true)
+        || message.contains("inválid", ignoreCase = true)
+    val heroMascotRes = when {
+        busy -> R.drawable.mascot_inoel_loading
+        isErr -> R.drawable.mascot_inoel_error
+        isVip || isGodMode -> R.drawable.mascot_inoel_success
+        else -> R.drawable.mascot_inoel_cool
+    }
 
     ElevatedCard(
         modifier = Modifier
@@ -525,50 +555,65 @@ private fun VipHeroStatusCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = statusAccentColor.copy(alpha = 0.16f),
-                    modifier = Modifier.size(48.dp)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when {
-                                isGodMode -> Icons.Filled.AllInclusive
-                                isVip -> Icons.Filled.Verified
-                                else -> Icons.Filled.WorkspacePremium
+                    Surface(
+                        shape = CircleShape,
+                        color = statusAccentColor.copy(alpha = 0.16f),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when {
+                                    isGodMode -> Icons.Filled.AllInclusive
+                                    isVip -> Icons.Filled.Verified
+                                    else -> Icons.Filled.WorkspacePremium
+                                },
+                                contentDescription = "Estado Nexus VIP",
+                                tint = statusAccentColor,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .scale(heroIconScale)
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = when {
+                                isGodMode -> "∞ Nivel Dios Activo"
+                                isVip -> "Nexus VIP Activo"
+                                else -> "Nexus VIP · 10 USDT / mes"
                             },
-                            contentDescription = "Estado Nexus VIP",
-                            tint = statusAccentColor,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .scale(heroIconScale)
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = statusAccentColor
+                        )
+                        Text(
+                            text = when {
+                                isGodMode -> "Todo desbloqueado para siempre"
+                                isVip -> "Tienes velocidad ilimitada y calidad 4K"
+                                else -> "Opcional · Tu cuenta gratis sigue funcionando normal"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = when {
-                            isGodMode -> "∞ Nivel Dios Activo"
-                            isVip -> "Nexus VIP Activo"
-                            else -> "Nexus VIP · 10 USDT / mes"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = statusAccentColor
-                    )
-                    Text(
-                        text = when {
-                            isGodMode -> "Todo desbloqueado para siempre"
-                            isVip -> "Tienes velocidad ilimitada y calidad 4K"
-                            else -> "Opcional · Tu cuenta gratis sigue funcionando normal"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Image(
+                    painter = painterResource(id = heroMascotRes),
+                    contentDescription = "Inoel Nexus",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .padding(start = 6.dp)
+                )
             }
 
             if (!isVip) {

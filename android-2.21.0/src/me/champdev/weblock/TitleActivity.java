@@ -387,12 +387,23 @@ public class TitleActivity extends Home {
             }
             LinearLayout loadingRow = new LinearLayout(this);
             loadingRow.setGravity(Gravity.CENTER_VERTICAL);
-            loadingRow.setPadding(0, dp(6), 0, dp(14));
+            loadingRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+            loadingRow.setBackground(roundedCard(CARD, BORDER, dp(12)));
+            LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(-1, -2);
+            lrlp.bottomMargin = dp(10);
+            loadingRow.setLayoutParams(lrlp);
+            ImageView mascot = new ImageView(this);
+            mascot.setImageResource(R.drawable.mascot_inoel_loading);
+            mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            mascot.setContentDescription("Inoel Nexus");
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            mlp.rightMargin = dp(8);
+            loadingRow.addView(mascot, mlp);
             android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
             spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
-            loadingRow.addView(spin, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            loadingRow.addView(spin, new LinearLayout.LayoutParams(dp(20), dp(20)));
             TextView wait = text(App.t(R.string.torrent_searching), 13, MUTED, false);
-            wait.setPadding(dp(10), 0, dp(8), 0);
+            wait.setPadding(dp(8), 0, dp(8), 0);
             loadingRow.addView(wait, new LinearLayout.LayoutParams(0, -2, 1));
             TextView cancelTorBtn = AddonPlayHelper.pillBtn(this, "✕ Cancelar", 0xFFDC2626, v -> {
                 torSearchGen[0]++;
@@ -471,8 +482,15 @@ public class TitleActivity extends Home {
         if (list == null || list.isEmpty()) {
             LinearLayout emptyBox = new LinearLayout(this);
             emptyBox.setGravity(Gravity.CENTER_VERTICAL);
-            emptyBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+            emptyBox.setPadding(dp(12), dp(10), dp(12), dp(10));
             emptyBox.setBackground(roundedCard(CARD, BORDER, dp(14)));
+            ImageView errMascot = new ImageView(this);
+            errMascot.setImageResource(R.drawable.mascot_inoel_error);
+            errMascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            errMascot.setContentDescription("Inoel Nexus");
+            LinearLayout.LayoutParams emlp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            emlp.rightMargin = dp(8);
+            emptyBox.addView(errMascot, emlp);
             emptyBox.addView(text(App.t(R.string.torrent_none_found), 13, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
             TextView retry = AddonPlayHelper.pillBtn(this, App.t(R.string.torrent_retry), ACCENT, v -> {
                 torrentsKey = "";

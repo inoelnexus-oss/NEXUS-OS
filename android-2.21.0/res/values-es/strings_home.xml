@@ -247,7 +247,7 @@
     <string name="bug_whatsapp_hint">Describe el error o qué pantalla falló (ej. addon, capítulo, descarga)…</string>
     <string name="bug_whatsapp_send">Enviar a WhatsApp</string>
     <string name="support_prompt_title">⚡ ¡Apoya Nexus OS!</string>
-    <string name="support_prompt_msg">NEXUS OS es 100% gratis y sin anuncios.\n\nSi te gusta la app, suscríbete al canal oficial de Inoel Nexus o apoya el proyecto donando USDT (red BEP20).</string>
+    <string name="support_prompt_msg" formatted="false">NEXUS OS es 100% gratis y sin anuncios.\n\nSi te gusta la app, suscríbete al canal oficial de Inoel Nexus o apoya el proyecto donando USDT (red BEP20).</string>
     <string name="home_tab_mangas">Mangas</string>
     <string name="nearby_share_title">Enviar / Recibir Cercanos (Wi-Fi / BT)</string>
     <string name="nearby_share_help">Envía y recibe videos, imágenes, APKs o cualquier archivo entre teléfonos cercanos a alta velocidad</string>

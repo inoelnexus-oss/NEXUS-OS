@@ -269,17 +269,24 @@ public class SearchActivity extends Home {
         if (isAnyLoading) {
             LinearLayout activeBar = new LinearLayout(this);
             activeBar.setGravity(Gravity.CENTER_VERTICAL);
-            activeBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+            activeBar.setPadding(dp(10), dp(8), dp(10), dp(8));
             activeBar.setBackground(roundedCard(CARD_HI, 0x4438BDF8, dp(12)));
             LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(-1, -2);
             ablp.topMargin = dp(8);
             ablp.bottomMargin = dp(4);
             activeBar.setLayoutParams(ablp);
+            ImageView mascot = new ImageView(this);
+            mascot.setImageResource(R.drawable.mascot_inoel_loading);
+            mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            mascot.setContentDescription("Inoel Nexus");
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            mlp.rightMargin = dp(8);
+            activeBar.addView(mascot, mlp);
             android.widget.ProgressBar sp = new android.widget.ProgressBar(this);
             sp.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
-            activeBar.addView(sp, new LinearLayout.LayoutParams(dp(20), dp(20)));
-            TextView stMsg = text("🌐 Idioma " + userLang + " · Buscando torrents, catálogo, mangas, JS, IPTV y YouTube…", 12f, TEXT, true);
-            stMsg.setPadding(dp(10), 0, dp(8), 0);
+            activeBar.addView(sp, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            TextView stMsg = text("🌐 Idioma " + userLang + " · Buscando torrents, catálogo, mangas y canales…", 12f, TEXT, true);
+            stMsg.setPadding(dp(8), 0, dp(8), 0);
             activeBar.addView(stMsg, new LinearLayout.LayoutParams(0, -2, 1));
             TextView cancelBtn = AddonPlayHelper.pillBtn(this, "✕ Cancelar", 0xFFDC2626, v -> cancelActiveSearch());
             cancelBtn.setTag("cancel_auto_search");
@@ -321,6 +328,15 @@ public class SearchActivity extends Home {
             results.addView(heading(App.t(R.string.search_movies_series)));
             LinearLayout failRow = new LinearLayout(this);
             failRow.setGravity(Gravity.CENTER_VERTICAL);
+            failRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+            failRow.setBackground(roundedCard(CARD, BORDER, dp(14)));
+            ImageView errMascot = new ImageView(this);
+            errMascot.setImageResource(R.drawable.mascot_inoel_error);
+            errMascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            errMascot.setContentDescription("Inoel Nexus");
+            LinearLayout.LayoutParams emlp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            emlp.rightMargin = dp(8);
+            failRow.addView(errMascot, emlp);
             failRow.addView(note(App.t(R.string.search_catalog_failed)), new LinearLayout.LayoutParams(0, -2, 1));
             TextView retryBtn = AddonPlayHelper.pillBtn(this, "↻ " + App.t(R.string.torrent_retry), ACCENT, v -> {
                 titlesFor = "";
@@ -387,9 +403,11 @@ public class SearchActivity extends Home {
         if (seen.isEmpty() && found.isEmpty() && chans.isEmpty() && addonHits.isEmpty()
             && !haveTitles && !pendingTitles && !failed
             && !haveStreams && !haveTorrents && !pendingExtra && !haveMangas) {
-            TextView none = text(App.t(R.string.search_nothing, q), sp(16, 14), MUTED, false);
-            none.setPadding(dp(4), dp(16), 0, 0);
-            results.addView(none);
+            LinearLayout noneCard = Home.inoelMascotCard(this, R.drawable.mascot_inoel_error, App.t(R.string.search_nothing, q), ACCENT_LIGHT, false, false);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+            nlp.topMargin = dp(12);
+            noneCard.setLayoutParams(nlp);
+            results.addView(noneCard);
             return;
         }
 
@@ -1087,16 +1105,12 @@ public class SearchActivity extends Home {
     }
 
     LinearLayout searching(String msg) {
-        LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setPadding(dp(4), dp(8), 0, dp(8));
-        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
-        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        line.addView(spin, new LinearLayout.LayoutParams(dp(28), dp(28)));
-        TextView t = text(msg, sp(15, 13), MUTED, false);
-        t.setPadding(dp(12), 0, 0, 0);
-        line.addView(t);
-        return line;
+        LinearLayout card = Home.inoelMascotCard(this, R.drawable.mascot_inoel_loading, msg, ACCENT, true, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        return card;
     }
 
     static boolean matches(String text, String[] words) {

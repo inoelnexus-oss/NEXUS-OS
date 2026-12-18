@@ -121,7 +121,12 @@ fun ModuleManagerScreen(
                                 animationSpec = spring(stiffness = Spring.StiffnessLow),
                                 label = "module_dl_progress"
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                InoelMascotBanner(
+                                    drawableRes = R.drawable.mascot_inoel_loading,
+                                    message = "Instalando códecs (${state.moduleProgress}%) · ${state.moduleProgressText}",
+                                    accent = NexusPalette.CyberCyan
+                                )
                                 LinearProgressIndicator(
                                     progress = { smoothProgress },
                                     modifier = Modifier
@@ -129,12 +134,15 @@ fun ModuleManagerScreen(
                                         .testTag("module_download_progress"),
                                     color = NexusPalette.CyberCyan
                                 )
-                                Text(
-                                    text = "${state.moduleProgress}% · ${state.moduleProgressText}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = NexusPalette.AmberWarn
-                                )
                             }
+                        }
+
+                        if (!busy && allInstalled) {
+                            InoelMascotBanner(
+                                drawableRes = R.drawable.mascot_inoel_success,
+                                message = "¡Todos los códecs están listos para ver sin fallos!",
+                                accent = NexusPalette.EmeraldOk
+                            )
                         }
 
                         Button(

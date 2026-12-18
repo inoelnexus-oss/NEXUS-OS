@@ -56,9 +56,17 @@ public class DownloadsActivity extends Home {
         TextView title = text(App.t(R.string.dl_title) + (list.isEmpty() ? "" : "  ·  " + list.size()), sp(26, 22), TEXT, true);
         title.setPadding(0, 0, 0, dp(8));
         col.addView(title);
-        TextView hint = text(App.t(list.isEmpty() ? R.string.dl_empty : App.tv ? R.string.dl_hint_tv : R.string.dl_hint_touch), 13, MUTED, false);
-        hint.setPadding(0, 0, 0, dp(10));
-        col.addView(hint);
+        if (list.isEmpty()) {
+            LinearLayout emptyCard = Home.inoelMascotCard(this, R.drawable.mascot_inoel_cool, App.t(R.string.dl_empty), ACCENT_LIGHT, false, true);
+            LinearLayout.LayoutParams eclp = new LinearLayout.LayoutParams(-1, -2);
+            eclp.bottomMargin = dp(10);
+            emptyCard.setLayoutParams(eclp);
+            col.addView(emptyCard);
+        } else {
+            TextView hint = text(App.t(App.tv ? R.string.dl_hint_tv : R.string.dl_hint_touch), 13, MUTED, false);
+            hint.setPadding(0, 0, 0, dp(10));
+            col.addView(hint);
+        }
         TextView nearbyBtn = text("📡 " + App.t(R.string.nearby_share_title) + "  ·  " + App.t(R.string.nearby_share_help), sp(13, 12), 0xFFFFFFFF, true);
         nearbyBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
         nearbyBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
@@ -191,13 +199,20 @@ public class DownloadsActivity extends Home {
         stats.setGravity(Gravity.CENTER_VERTICAL);
         stats.setPadding(0, dp(4), 0, 0);
         if (failed) {
+            ImageView errMascot = new ImageView(this);
+            errMascot.setImageResource(R.drawable.mascot_inoel_error);
+            errMascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            errMascot.setContentDescription("Inoel Nexus");
+            LinearLayout.LayoutParams emlp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            emlp.rightMargin = dp(6);
+            stats.addView(errMascot, emlp);
             String progTxt = it.doneBytes() > 0
                 ? it.percent() + "% (" + Formatter.formatFileSize(this, it.doneBytes()) + ") · "
                 : "";
             TextView why = text(progTxt + App.t(R.string.dl_failed, it.error), sp(11, 10), ACCENT, false);
             why.setSingleLine();
             why.setEllipsize(TextUtils.TruncateAt.END);
-            stats.addView(why);
+            stats.addView(why, new LinearLayout.LayoutParams(0, -2, 1));
         } else {
             row.done = text("", sp(11, 10), MUTED, false);
             stats.addView(row.done);

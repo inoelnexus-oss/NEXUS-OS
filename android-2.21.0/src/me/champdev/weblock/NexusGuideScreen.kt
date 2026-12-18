@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -221,15 +224,15 @@ fun NexusGuideScreen() {
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                contentDescription = "Guía de Nexus OS",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
+                            Image(
+                                painter = painterResource(id = R.drawable.mascot_inoel_happy),
+                                contentDescription = "Inoel Nexus",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(62.dp)
                             )
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Guía Fácil de NEXUS OS",
                                     style = MaterialTheme.typography.titleLarge,
@@ -237,9 +240,9 @@ fun NexusGuideScreen() {
                                 )
                                 Text(
                                     text = when {
-                                        isGod -> "Tu cuenta: ∞ Nivel Dios · Todo desbloqueado"
-                                        isVip -> "Tu cuenta: 👑 VIP activo (12 descargas · Sin límite)"
-                                        else -> "Tu cuenta: Plan Gratis (2 descargas · 50 MB/s) · $detectedLang"
+                                        isGod -> "Inoel Nexus · ∞ Nivel Dios · Todo desbloqueado"
+                                        isVip -> "Inoel Nexus · 👑 VIP activo (12 descargas · Sin límite)"
+                                        else -> "Inoel Nexus · Plan Gratis (2 descargas · 50 MB/s) · $detectedLang"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isVip) NexusPalette.EmeraldOk else MaterialTheme.colorScheme.primary
