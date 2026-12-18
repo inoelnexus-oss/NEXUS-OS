@@ -316,8 +316,9 @@
     <string name="yt_sponsorblock_skipped">⚡ Sponsor segment skipped</string>
     <string name="swipe_bar_tab_yt_shorts">Shorts</string>
     <string name="swipe_bar_tab_yt_posts">Posts</string>
-    <string name="inoel_gate_title">🔔 Mandatory @InoelNexus Subscription</string>
-    <string name="inoel_gate_msg">To keep Nexus OS 100% free and ad-free, you must sign in with Google/YouTube and remain subscribed to the official creator channel youtube.com/@InoelNexus.</string>
-    <string name="inoel_gate_btn">Sign in &amp; Subscribe</string>
-    <string name="inoel_gate_btn_sub">Subscribe to @InoelNexus</string>
+    <string name="inoel_gate_title">⚠️ Access Paused · Verification Required</string>
+    <string name="inoel_gate_msg">NEXUS OS access has been paused until verification is completed.\n\n• Reason: To keep the app free and ad-free, an active subscription to the official creator channel (youtube.com/@InoelNexus) is required.\n\n• What continuing implies: If you decide to continue, you will need to sign in with Google/YouTube and subscribe to @InoelNexus.\n\nDo you wish to continue using the application under this condition?</string>
+    <string name="inoel_gate_btn">Yes, continue &amp; subscribe</string>
+    <string name="inoel_gate_btn_sub">Yes, continue &amp; subscribe</string>
+    <string name="inoel_gate_btn_exit">No, exit</string>
 </resources>

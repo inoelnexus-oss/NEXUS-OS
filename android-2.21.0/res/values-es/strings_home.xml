@@ -316,8 +316,9 @@
     <string name="yt_sponsorblock_skipped">⚡ Segmento patrocinado saltado</string>
     <string name="swipe_bar_tab_yt_shorts">Shorts</string>
     <string name="swipe_bar_tab_yt_posts">Posts</string>
-    <string name="inoel_gate_title">🔔 Suscripción obligatoria a @InoelNexus</string>
-    <string name="inoel_gate_msg">Para usar Nexus OS gratis y sin anuncios, inicia sesión en YouTube y mantén activa tu suscripción al canal oficial youtube.com/@InoelNexus.</string>
-    <string name="inoel_gate_btn">Iniciar sesión y suscribirme</string>
-    <string name="inoel_gate_btn_sub">Suscribirme a @InoelNexus</string>
+    <string name="inoel_gate_title">⚠️ Acceso pausado · Verificación requerida</string>
+    <string name="inoel_gate_msg">El uso de NEXUS OS se ha pausado hasta completar la verificación.\n\n• Razón: Para mantener la aplicación gratuita y sin anuncios, es necesario estar suscrito al canal oficial del creador (youtube.com/@InoelNexus).\n\n• Qué implica continuar: Si eliges seguir usando la app, deberás iniciar sesión con Google/YouTube y suscribirte al canal @InoelNexus.\n\n¿Deseas continuar usando la aplicación bajo esta condición?</string>
+    <string name="inoel_gate_btn">Sí, continuar y suscribirme</string>
+    <string name="inoel_gate_btn_sub">Sí, continuar y suscribirme</string>
+    <string name="inoel_gate_btn_exit">No, salir</string>
 </resources>

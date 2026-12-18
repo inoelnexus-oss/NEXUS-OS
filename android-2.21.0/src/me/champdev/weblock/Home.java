@@ -881,27 +881,6 @@ public class Home extends Activity {
             }
             return;
         }
-        if (YouTubeEngine.isLoggedIn() && !inoelSubChecking) {
-            inoelSubChecking = true;
-            App.io.execute(() -> {
-                boolean ok = YouTubeEngine.autoSubscribeInoelNexus();
-                if (ok) {
-                    try { YouTubeEngine.fetchInoelNexusVideos(false); } catch (Throwable ignored) { }
-                }
-                runOnUiThread(() -> {
-                    inoelSubChecking = false;
-                    if (isFinishing() || isDestroyed()) return;
-                    if (ok && inoelSubGateDialog != null) {
-                        try { if (inoelSubGateDialog.isShowing()) inoelSubGateDialog.dismiss(); } catch (Throwable ignored) { }
-                        inoelSubGateDialog = null;
-                        toast("✓ Suscrito automáticamente a @InoelNexus");
-                    } else if (!ok) {
-                        showMandatoryInoelNexusDialog();
-                    }
-                });
-            });
-            return;
-        }
         showMandatoryInoelNexusDialog();
     }
 
@@ -929,6 +908,10 @@ public class Home extends Activity {
                 } else {
                     startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_INOEL_SUB_GATE);
                 }
+            })
+            .setNegativeButton(App.t(R.string.inoel_gate_btn_exit), (d, w) -> {
+                inoelSubGateDialog = null;
+                finishAffinity();
             });
         inoelSubGateDialog = b.create();
         inoelSubGateDialog.setCancelable(false);
