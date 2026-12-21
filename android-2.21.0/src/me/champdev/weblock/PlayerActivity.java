@@ -160,6 +160,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     TextView epLine;                     // "Season 1 · Episode 3" under the title
     TextView torrentStatusTv;            // Live P2P progress indicator when watching + downloading a torrent
     boolean videoCounted;
+    boolean tasteStartRecorded;
+    boolean tasteCompleteRecorded;
     LinearLayout gesture;                // brightness / volume swipe indicator
     ImageView gestureIcon;
     View gestureFill;                    // the filled part of the indicator's vertical bar
@@ -875,6 +877,34 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         torrentStatusTv.setVisibility(View.GONE);
         titles.addView(torrentStatusTv);
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView likeBtn = new TextView(this);
+        likeBtn.setText("👍");
+        likeBtn.setTextSize(17);
+        likeBtn.setTextColor(Color.WHITE);
+        likeBtn.setGravity(Gravity.CENTER);
+        likeBtn.setContentDescription("Me gusta");
+        likeBtn.setBackground(Home.rounded(0x33FFFFFF, dp(24)));
+        likeBtn.setOnClickListener(v -> {
+            recordTasteEvent(LocalTasteEngine.EVENT_LIKE);
+            say("👍 Guardado en tu Perfil de Gustos");
+        });
+        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        lbp.rightMargin = dp(4);
+        top.addView(likeBtn, lbp);
+        TextView dislikeBtn = new TextView(this);
+        dislikeBtn.setText("👎");
+        dislikeBtn.setTextSize(17);
+        dislikeBtn.setTextColor(Color.WHITE);
+        dislikeBtn.setGravity(Gravity.CENTER);
+        dislikeBtn.setContentDescription("No me gusta");
+        dislikeBtn.setBackground(Home.rounded(0x33FFFFFF, dp(24)));
+        dislikeBtn.setOnClickListener(v -> {
+            recordTasteEvent(LocalTasteEngine.EVENT_DISLIKE);
+            say("👎 Mostraremos menos títulos similares");
+        });
+        LinearLayout.LayoutParams dbp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        dbp.rightMargin = dp(4);
+        top.addView(dislikeBtn, dbp);
         if (!App.tv) {   // a TV has More, Home
             ImageView house = circle(R.drawable.ic_p_home, 40, () -> Home.goHome(this));
             top.addView(house);
@@ -1860,8 +1890,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (!detectedLang.isEmpty() && !prefLangs.contains(detectedLang)) prefLangs.add(detectedLang);
         String devLang = Locale.getDefault().getLanguage();
         if (!devLang.isEmpty() && !prefLangs.contains(devLang)) prefLangs.add(devLang);
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .setPreferredAudioLanguages(prefLangs.toArray(new String[0])).build());
+        String[] prefLangArr = prefLangs.toArray(new String[0]);
+        androidx.media3.common.TrackSelectionParameters.Builder tsp = player.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .setPreferredAudioLanguages(prefLangArr)
+            .setPreferredTextLanguages(prefLangArr);
+        if (!prefUserLang.isEmpty()) {
+            tsp.setPreferredAudioLanguage(prefUserLang)
+               .setPreferredTextLanguage(prefUserLang);
+        }
+        player.setTrackSelectionParameters(tsp.build());
         player.addAnalyticsListener(stats);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -1884,6 +1922,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 if (s == Player.STATE_READY && isIptvIntent()) Iptv.played(channel());
                 if (s == Player.STATE_READY && !videoCounted && player.getPlayWhenReady()) { videoCounted = true; App.recordVideoStarted(); }
                 if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
+                if (s == Player.STATE_READY && !tasteStartRecorded && player.getPlayWhenReady()) {
+                    tasteStartRecorded = true;
+                    recordTasteEvent(LocalTasteEngine.EVENT_VIEW_START);
+                }
                 if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(); }
                 if (s == Player.STATE_ENDED) {
                     if (isPrematureStreamEnd()) {
@@ -1892,6 +1934,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                     resume.remove(base);
                     checkSmartDownloadProgress(true);
                     scrobble("stop");
+                    if (!tasteCompleteRecorded) {
+                        tasteCompleteRecorded = true;
+                        recordTasteEvent(LocalTasteEngine.EVENT_VIEW_COMPLETE);
+                    }
                     if (activeRoom != null && isRoomHost && activeRoom.getCurrentEpisodeIndex() + 1 < activeRoom.getEpisodeList().size()) {
                         int nextIdx = activeRoom.getCurrentEpisodeIndex() + 1;
                         WatchRoomEpisode nextEp = activeRoom.getEpisodeList().get(nextIdx);
@@ -4830,6 +4876,13 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (roomSubHandle != null) { roomSubHandle.close(); roomSubHandle = null; }
         if (roomChatSession != null) { roomChatSession.close(); roomChatSession = null; }
         WatchPartyManager.removeListener(partyListener);
+        if (tasteStartRecorded && !tasteCompleteRecorded && !isChangingConfigurations()) {
+            long dur = durMs();
+            long pos = posMs();
+            if (dur > 0 && pos > 5000L && pos < (long) (dur * 0.30)) {
+                recordTasteEvent(LocalTasteEngine.EVENT_SKIP);
+            }
+        }
         scrobble("stop");
         if (isIptvIntent()) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
@@ -4840,5 +4893,31 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         releaseVlcOnly();
         if (previousProxy != null) ProxySelector.setDefault(previousProxy);
         super.onDestroy();
+    }
+
+    private String tasteItemId() {
+        Intent in = getIntent();
+        if (in == null) return "";
+        String imdb = in.getStringExtra("imdb");
+        if (imdb != null && !imdb.trim().isEmpty() && !"null".equals(imdb)) return imdb.trim();
+        String id = in.getStringExtra("id");
+        if (id != null && !id.trim().isEmpty() && !"null".equals(id)) return id.trim();
+        String rawTitle = in.hasExtra("pageTitle") ? in.getStringExtra("pageTitle") : in.getStringExtra("title");
+        return rawTitle == null ? "" : History.same(History.cleanTitle(rawTitle, String.valueOf(in.getStringExtra("site"))));
+    }
+
+    private void recordTasteEvent(String eventType) {
+        String itemId = tasteItemId();
+        if (itemId.isEmpty()) return;
+        Intent in = getIntent();
+        String rawTitle = in.hasExtra("pageTitle") ? in.getStringExtra("pageTitle") : in.getStringExtra("title");
+        String displayTitle = rawTitle == null ? "" : History.cleanTitle(rawTitle, String.valueOf(in.getStringExtra("site")));
+        String genres = in.getStringExtra("genres");
+        if (genres == null) genres = "";
+        boolean isSeries = in.getBooleanExtra("series", false);
+        boolean isAnime = in.getBooleanExtra("anime", false) || itemId.startsWith("kitsu:");
+        String tags = (isAnime ? "animación," : "") + (isSeries ? "serie" : "película");
+        String mediaType = isSeries ? "series" : "movie";
+        LocalTasteEngine.recordInteractionAsync(this, itemId, eventType, displayTitle, genres, tags, mediaType);
     }
 }

@@ -46,7 +46,9 @@ data class NexusControlUiState(
     val myRooms: List<WatchRoom> = emptyList(),
     val roomsBusy: Boolean = false,
     val roomsMessage: String = "",
-    val activeJoinedRoom: WatchRoom? = null
+    val activeJoinedRoom: WatchRoom? = null,
+    val tasteGenres: List<LocalTasteEngine.TasteLabel> = emptyList(),
+    val tasteTags: List<LocalTasteEngine.TasteLabel> = emptyList()
 )
 
 class NexusControlViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,6 +96,11 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 emptyList()
             }
+            if (loadedState is VipStatusState.Loaded) {
+                runCatching { LocalTasteEngine.syncFromNhost(ctx) }
+            }
+            val topGenres = runCatching { LocalTasteEngine.topGenreProfile(ctx, 6) }.getOrDefault(emptyList())
+            val topTags = runCatching { LocalTasteEngine.topTagProfile(ctx, 6) }.getOrDefault(emptyList())
             _uiState.update {
                 it.copy(
                     warpEnabled = Warp.isEnabled(),
@@ -121,7 +128,9 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     },
                     adminUsers = adminList,
                     publicRooms = pubRooms,
-                    myRooms = myRoomsList
+                    myRooms = myRoomsList,
+                    tasteGenres = topGenres,
+                    tasteTags = topTags
                 )
             }
         }
@@ -346,12 +355,17 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     } else {
                         "✓ Sesión iniciada en Nexus OS"
                     }
+                    runCatching { LocalTasteEngine.syncFromNhost(ctx) }
+                    val topGenres = runCatching { LocalTasteEngine.topGenreProfile(ctx, 6) }.getOrDefault(emptyList())
+                    val topTags = runCatching { LocalTasteEngine.topTagProfile(ctx, 6) }.getOrDefault(emptyList())
                     _uiState.update {
                         it.copy(
                             vipBusy = false,
                             vipState = state,
                             vipMessage = okMsg,
-                            adminUsers = adminRows
+                            adminUsers = adminRows,
+                            tasteGenres = topGenres,
+                            tasteTags = topTags
                         )
                     }
                     postMessage(okMsg)
@@ -429,7 +443,9 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     myRooms = emptyList(),
                     activeJoinedRoom = null,
                     adminMessage = "",
-                    vipMessage = "Sesión de Nexus OS cerrada."
+                    vipMessage = "Sesión de Nexus OS cerrada.",
+                    tasteGenres = emptyList(),
+                    tasteTags = emptyList()
                 )
             }
             postMessage("Sesión cerrada")

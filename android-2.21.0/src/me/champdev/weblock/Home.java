@@ -257,6 +257,7 @@ public class Home extends Activity {
             else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
         }
         if (tabs()) processPendingRoomInviteIfAny();
+        if (tabs() && NhostVipManager.hasSession(this)) LocalTasteEngine.syncFromNhostAsync(this, false);
         NexusVipEntitlements.applyThemeToHomeConstants(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -1005,6 +1006,7 @@ public class Home extends Activity {
         // If user explicitly picked a country, pin it first; otherwise and always showcase international content across all countries
         String region = App.region();
         loadHero();
+        personalizedRow("Para ti", "Basado en tus gustos", false);
         if (Catalog.languages(region).length > 0) {
             String country = new java.util.Locale("", region).getDisplayCountry();
             titleRow(movies, country, "movie", "local=" + region, 1);
@@ -1018,7 +1020,40 @@ public class Home extends Activity {
         col.post(() -> { if (id == built && tab == 0) lowerHome(movies, shows, anime, region); });
     }
 
+    void personalizedRow(String head, String sub, boolean exploreOffset) {
+        final int id = built;
+        View h = heading(head, sub);
+        LinearLayout row = row();
+        col.addView(h, col.indexOfChild((View) row.getParent()));
+        skeleton(row, posterW());
+        App.io.execute(() -> {
+            List<Catalog.Title> pool = new ArrayList<>();
+            List<Catalog.Title> m = Catalog.cachedStale("movie", "");
+            if (m == null || m.isEmpty()) m = Catalog.list("movie", "");
+            if (m != null) pool.addAll(m);
+            List<Catalog.Title> s = Catalog.cachedStale("series", "");
+            if (s == null || s.isEmpty()) s = Catalog.list("series", "");
+            if (s != null) pool.addAll(s);
+            List<Catalog.Title> filtered = new ArrayList<>();
+            for (Catalog.Title t : pool) {
+                if (Profiles.isTitleAllowedForCurrent(t)) filtered.add(t);
+            }
+            List<Catalog.Title> ranked = LocalTasteEngine.rankCatalogForHome(this, filtered, 14, exploreOffset);
+            runOnUiThread(() -> {
+                if (id != built) return;
+                row.removeAllViews();
+                if (ranked == null || ranked.isEmpty()) {
+                    col.removeView(h);
+                    col.removeView((View) row.getParent());
+                    return;
+                }
+                for (Catalog.Title t : ranked) row.addView(posterCard(t, posterW()));
+            });
+        });
+    }
+
     void lowerHome(String movies, String shows, String anime, String region) {
+        personalizedRow("Recomendados", "Similitud local + popularidad", true);
         // Each kind: what just came out, what everyone watches, and world mix
         String fresh = App.t(R.string.home_new), popular = App.t(R.string.home_popular);
         titleRow(movies, fresh, "movie", "genre=" + Catalog.NEW, 1);

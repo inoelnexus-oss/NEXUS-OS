@@ -222,6 +222,30 @@ public class TitleActivity extends Home {
         commentsChip.setBackground(roundedCard(CARD_HI, ACCENT_LIGHT, dp(22)));
         focusable(commentsChip, dp(22));
         buttons.addView(commentsChip);
+        String curReaction = LocalTasteEngine.getUserReactionSync(this, t.id);
+        boolean isLiked = LocalTasteEngine.EVENT_LIKE.equals(curReaction);
+        boolean isDisliked = LocalTasteEngine.EVENT_DISLIKE.equals(curReaction);
+        String tasteTagsCsv = (t.anime ? "animación," : "") + (t.dorama ? "dorama," : "") + (t.series() ? "serie" : "película");
+        TextView likeChip = chip(v -> {
+            LocalTasteEngine.recordInteractionAsync(this, t.id, LocalTasteEngine.EVENT_LIKE, t.name, t.genres, tasteTagsCsv, t.type);
+            toast("👍 Guardado en tu Perfil de Gustos");
+            rebuild();
+        });
+        likeChip.setText(isLiked ? "👍 Te gusta" : "👍 Me gusta");
+        likeChip.setTextColor(isLiked ? 0xFFFFFFFF : TEXT);
+        likeChip.setBackground(roundedCard(isLiked ? 0x4410B981 : CARD_HI, isLiked ? 0xFF10B981 : BORDER, dp(22)));
+        focusable(likeChip, dp(22));
+        buttons.addView(likeChip);
+        TextView dislikeChip = chip(v -> {
+            LocalTasteEngine.recordInteractionAsync(this, t.id, LocalTasteEngine.EVENT_DISLIKE, t.name, t.genres, tasteTagsCsv, t.type);
+            toast("👎 Mostraremos menos títulos similares");
+            rebuild();
+        });
+        dislikeChip.setText(isDisliked ? "👎 No te gusta" : "👎 No me gusta");
+        dislikeChip.setTextColor(isDisliked ? 0xFFFFFFFF : TEXT);
+        dislikeChip.setBackground(roundedCard(isDisliked ? 0x44EF4444 : CARD_HI, isDisliked ? 0xFFEF4444 : BORDER, dp(22)));
+        focusable(dislikeChip, dp(22));
+        buttons.addView(dislikeChip);
         android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipToPadding(false);

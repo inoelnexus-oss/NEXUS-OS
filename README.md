@@ -128,10 +128,13 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 Ejecuta en orden dentro del SQL Editor de tu proyecto Nhost (`ttygwjniacijmdcrfgig`):
 1. `nhost-vip/sql/001_init_public_profile.sql`: crea `public_profile` y el trigger de usuario.
 2. `nhost-vip/sql/002_watch_rooms_and_profile_fields.sql`: añade `avatar_url` (`text`), `preferred_language` (`text DEFAULT 'es'`) en `public_profile`, y crea `watch_rooms` + `watch_room_members` con permisos para rol `user`.
+3. `nhost-vip/sql/003_user_interactions_and_taste_profile.sql`: referencia para `user_interactions`, `user_taste_profile` y el trigger `on_interaction_insert` consumidos por el motor local `LocalTasteEngine`.
 
 **Permisos clave en Hasura:**
 - `public_profile` (rol `user`): `SELECT` limitado a su fila (`user_id = X-Hasura-User-Id`); `UPDATE` limitado únicamente a `avatar_url` y `preferred_language` (el cliente **nunca** puede modificar `esVIP` ni `tx_hash`).
 - `watch_rooms` & `watch_room_members` (rol `user`): `SELECT`, `INSERT`, `UPDATE`, `DELETE`.
+- `user_interactions` (rol `user`): `INSERT` y `SELECT` solo de filas propias (`user_id = X-Hasura-User-Id`).
+- `user_taste_profile` (rol `user`): solo `SELECT` de su propia fila.
 
 ### 2. Nhost Functions (Despliegue automático desde `./functions/`)
 Conecta el repositorio `https://github.com/inoelnexus-oss/NEXUS-OS` en **Nhost → Deployments**. Las funciones de `./functions/` (`verify-payment.ts`, `admin-manage-vip.ts`, `simulate-payment.ts`) se despliegan automáticamente.  
@@ -158,6 +161,8 @@ Configura los secretos en **Nhost → Settings → Environment Variables**:
    - Abre el enlace en Dispositivo B: reproducirá la misma URL y sincronizará Play/Pause/Seek (>1s de diferencia) y cambio de episodios en tiempo real, permitiendo chatear en vivo desde el botón **💬 Chat Sala** sin guardar mensajes.
 4. **Idioma Preferido del Reproductor:**
    - Configura tu idioma (`es`, `en`, `pt`, etc.) y enlace HTTP de avatar en **VIP → Perfil e Idioma Preferido** y reproduce un video multi-pista para comprobar la selección automática de audio o subtítulo / fallback OpenSubtitles.
+5. **Recomendaciones Locales (`LocalTasteEngine`, sin IA):**
+   - Pulsa **👍 Me gusta** o **👎 No me gusta** en una ficha o dentro del reproductor: se guarda en Room (`nexus_local_taste.db`), se envía a `user_interactions` en Nhost, recalcula la matriz de similitud coseno local y actualiza **Para ti**, **Recomendados** y la tarjeta **Perfil de Gustos** en el perfil.
 
 ---
 
