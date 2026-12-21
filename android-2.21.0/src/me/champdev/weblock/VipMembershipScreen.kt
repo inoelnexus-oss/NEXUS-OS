@@ -199,7 +199,7 @@ fun VipMembershipScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "• YouTube sin anuncios, TV en vivo y salas con amigos.",
+                            text = "• TV en vivo, descargas rápidas y salas con amigos.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )

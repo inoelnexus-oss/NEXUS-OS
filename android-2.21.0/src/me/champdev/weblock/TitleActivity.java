@@ -44,11 +44,11 @@ public class TitleActivity extends Home {
         }
         if (t.series() && Catalog.seasons(t) > 0 && season > Catalog.seasons(t)) season = 1;
         super.onCreate(state);
-        final String preSnap = t.overview.length() + ":" + t.episodes.size() + ":" + t.background + ":" + t.anime + ":" + t.cast;
+        final String preSnap = t.overview.hashCode() + ":" + t.genres.hashCode() + ":" + t.episodes.size() + ":" + t.background + ":" + t.anime + ":" + t.cast;
         App.io.execute(() -> {
             Catalog.fill(t);
             OfflineCache.saveTitleMeta(t);
-            final String postSnap = t.overview.length() + ":" + t.episodes.size() + ":" + t.background + ":" + t.anime + ":" + t.cast;
+            final String postSnap = t.overview.hashCode() + ":" + t.genres.hashCode() + ":" + t.episodes.size() + ":" + t.background + ":" + t.anime + ":" + t.cast;
             if (preSnap.equals(postSnap)) return;
             // An animated title from the movie / TV catalog (or search, My list) that the anime databases know: show anime sites
             runOnUiThread(() -> {

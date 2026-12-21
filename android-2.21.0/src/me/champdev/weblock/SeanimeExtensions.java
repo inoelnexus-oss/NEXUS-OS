@@ -625,9 +625,9 @@ final class SeanimeExtensions {
                 },
                 {
                     "nexus-youtube-adfree",
-                    "YouTube Sin Anuncios (Piped / Invidious)",
+                    "YouTube (Piped / Invidious)",
                     "onlinestream-provider",
-                    "Busca y reproduce videos, música y canales de YouTube sin anuncios vía Piped e Invidious con subtítulos VTT",
+                    "Busca y reproduce videos, música y canales de YouTube vía Piped e Invidious con subtítulos VTT",
                     "class Provider {\n"
                     + "  getSettings() { return { episodeServers: ['Piped HD', 'Invidious HD'], supportsDub: false }; }\n"
                     + "  async search(opts) {\n"
@@ -659,7 +659,7 @@ final class SeanimeExtensions {
                     + "  }\n"
                     + "  async findEpisodes(id) {\n"
                     + "    var vid = String(id || '').replace(/^yt:/, '');\n"
-                    + "    return [{ id: vid, title: 'Reproducir Video Sin Anuncios', url: 'https://www.youtube.com/watch?v=' + vid, number: 1 }];\n"
+                    + "    return [{ id: vid, title: 'Reproducir Video', url: 'https://www.youtube.com/watch?v=' + vid, number: 1 }];\n"
                     + "  }\n"
                     + "  async findEpisodeServer(ep, server) {\n"
                     + "    var vid = String((ep && ep.id) || ep || '').replace(/^yt:/, '');\n"

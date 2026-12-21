@@ -531,32 +531,53 @@ public class Home extends Activity {
 
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout multiBar1 = buildMultifunctionBar();
-        LinearLayout multiBar2 = buildMultifunctionBar2();
-        LinearLayout multiBar3 = buildMultifunctionBar3();
+        final int ITEMS_PER_BAR = 5;
+        List<View> allMultiItems = buildAllMultifunctionItems();
+        List<LinearLayout> multiBars = new ArrayList<>();
+        for (int i = 0; i < allMultiItems.size(); i += ITEMS_PER_BAR) {
+            LinearLayout pageBar = new LinearLayout(this);
+            pageBar.setGravity(Gravity.CENTER_VERTICAL);
+            pageBar.setBackgroundColor(NAV);
+            pageBar.setPadding(dp(4), 0, dp(4), 0);
+            int end = Math.min(i + ITEMS_PER_BAR, allMultiItems.size());
+            for (int j = i; j < end; j++) {
+                pageBar.addView(allMultiItems.get(j));
+            }
+            // Keep spacing even if the last page has fewer than 5 items
+            for (int padIdx = end - i; padIdx < ITEMS_PER_BAR; padIdx++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
+                spLp.setMargins(dp(3), dp(2), dp(3), dp(3));
+                pageBar.addView(spacer, spLp);
+            }
+            multiBars.add(pageBar);
+        }
 
+        final int totalPages = 1 + multiBars.size();
         track.addView(tabBar, new LinearLayout.LayoutParams(dp(360), -2));
-        track.addView(multiBar1, new LinearLayout.LayoutParams(dp(360), -2));
-        track.addView(multiBar2, new LinearLayout.LayoutParams(dp(360), -2));
-        track.addView(multiBar3, new LinearLayout.LayoutParams(dp(360), -2));
+        for (LinearLayout mb : multiBars) {
+            track.addView(mb, new LinearLayout.LayoutParams(dp(360), -2));
+        }
         pager.addView(track, new FrameLayout.LayoutParams(-2, -2));
 
         final int[] curPage = {0};
         final float[] downX = {0f};
         Runnable updateIndicator = () -> {
+            StringBuilder dots = new StringBuilder();
+            for (int p = 0; p < totalPages; p++) {
+                if (p > 0) dots.append(' ');
+                dots.append(p == curPage[0] ? '●' : '○');
+            }
+            String label;
             if (curPage[0] == 0) {
-                swipeHint.setText("● ○ ○ ○  Desliza → Nexus Player · VPN · WARP · YouTube · Shorts · Posts");
+                label = dots + "  Desliza para ver más funciones ›";
                 swipeHint.setTextColor(MUTED);
-            } else if (curPage[0] == 1) {
-                swipeHint.setText("‹ ○ ● ○ ○ Nexus Player · YouTube · Shorts · Publicaciones · desliza → Party");
-                swipeHint.setTextColor(ACCENT_LIGHT);
-            } else if (curPage[0] == 2) {
-                swipeHint.setText("‹ ○ ○ ● ○ Centro Pro · desliza → Inteligente, Chrome, Misiones");
-                swipeHint.setTextColor(ACCENT_LIGHT);
             } else {
-                swipeHint.setText("‹ ○ ○ ○ ● Funciones Inteligentes · Chrome→NEXUS · Misiones" + (Profiles.isKidActive() ? "" : " · +18"));
+                label = "‹ " + dots + "  Funciones (" + curPage[0] + "/" + multiBars.size() + ")"
+                    + (curPage[0] < multiBars.size() ? " ›" : "");
                 swipeHint.setTextColor(ACCENT_LIGHT);
             }
+            swipeHint.setText(label);
         };
         updateIndicator.run();
 
@@ -564,19 +585,23 @@ public class Home extends Activity {
             int w = pager.getWidth();
             if (w <= 0) return;
             AppAudioEngine.playTap(v);
-            curPage[0] = (curPage[0] + 1) % 4;
+            curPage[0] = (curPage[0] + 1) % totalPages;
             pager.smoothScrollTo(curPage[0] * w, 0);
             updateIndicator.run();
         });
 
         pager.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l;
-            if (w > 0 && (tabBar.getLayoutParams().width != w || multiBar1.getLayoutParams().width != w
-                    || multiBar2.getLayoutParams().width != w || multiBar3.getLayoutParams().width != w)) {
+            if (w <= 0) return;
+            boolean changed = tabBar.getLayoutParams().width != w;
+            if (!changed) {
+                for (LinearLayout mb : multiBars) {
+                    if (mb.getLayoutParams().width != w) { changed = true; break; }
+                }
+            }
+            if (changed) {
                 tabBar.getLayoutParams().width = w;
-                multiBar1.getLayoutParams().width = w;
-                multiBar2.getLayoutParams().width = w;
-                multiBar3.getLayoutParams().width = w;
+                for (LinearLayout mb : multiBars) mb.getLayoutParams().width = w;
                 track.requestLayout();
                 pager.post(() -> pager.scrollTo(curPage[0] * w, 0));
             }
@@ -592,10 +617,10 @@ public class Home extends Activity {
                     int sx = pager.getScrollX();
                     float dx = downX[0] - ev.getRawX();
                     int next = Math.round(sx / (float) w);
-                    if (dx > dp(36)) next = Math.min(3, curPage[0] + 1);
+                    if (dx > dp(36)) next = Math.min(totalPages - 1, curPage[0] + 1);
                     else if (dx < -dp(36)) next = Math.max(0, curPage[0] - 1);
                     if (next != curPage[0]) AppAudioEngine.playSwipe(pager);
-                    curPage[0] = Math.max(0, Math.min(3, next));
+                    curPage[0] = Math.max(0, Math.min(totalPages - 1, next));
                     updateIndicator.run();
                     final int snapPage = curPage[0];
                     pager.post(() -> pager.smoothScrollTo(snapPage * w, 0));
@@ -609,18 +634,16 @@ public class Home extends Activity {
         bottomNavSlot.addView(wrapper, new FrameLayout.LayoutParams(-1, -2));
     }
 
-    LinearLayout buildMultifunctionBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(NAV);
+    List<View> buildAllMultifunctionItems() {
+        List<View> items = new ArrayList<>();
 
-        bar.addView(multiBarItem(R.drawable.ic_movie, "Nexus Player", 0xFF38BDF8, v -> {
+        items.add(multiBarItem(R.drawable.ic_movie, "Nexus Player", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, NexusPlayerActivity.class));
         }));
 
         boolean dnsOn = DnsShieldManager.isVpnActive();
-        bar.addView(multiBarItem(R.drawable.ic_shield_check, dnsOn ? "VPN ON" : "VPN DNS", dnsOn ? GREEN : ACCENT_LIGHT, v -> {
+        items.add(multiBarItem(R.drawable.ic_shield_check, dnsOn ? "VPN ON" : "VPN DNS", dnsOn ? GREEN : ACCENT_LIGHT, v -> {
             AppAudioEngine.playTap(v);
             DnsShieldManager.showDialog(this, () -> {
                 updateChips();
@@ -637,95 +660,79 @@ public class Home extends Activity {
                 AppAudioEngine.playTap(v);
                 toggleWarp();
             });
-        bar.addView(multiWarpItem);
+        items.add(multiWarpItem);
 
-        bar.addView(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
+        items.add(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, DoramasActivity.class));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_language, App.t(R.string.swipe_bar_tab_google), 0xFF38BDF8, v -> {
+        items.add(multiBarItem(R.drawable.ic_language, App.t(R.string.swipe_bar_tab_google), 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             startActivity(WebActivity.open(this, "Google", "https://www.google.com/", "https://www.google.com/")
                 .putExtra("showUrlBar", true)
                 .putExtra("searchEngine", "google"));
         }));
 
-        return bar;
-    }
-
-    LinearLayout buildMultifunctionBar2() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(NAV);
-
-        bar.addView(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
+        items.add(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, NearbyShareActivity.class));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_p_cast, "Party", 0xFF818CF8, v ->
+        items.add(multiBarItem(R.drawable.ic_p_cast, "Party", 0xFF818CF8, v ->
             WatchPartyManager.showLobbyDialog(this, "", "", 0)));
 
-        bar.addView(multiBarItem(R.drawable.ic_p_cast, "Salas", 0xFF38BDF8, v -> {
+        items.add(multiBarItem(R.drawable.ic_p_cast, "Salas", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_ROOMS));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_live, "Guía TV", 0xFF22D3EE, v ->
+        items.add(multiBarItem(R.drawable.ic_live, "Guía TV", 0xFF22D3EE, v ->
             EpgManager.showGuideDialog(this, null, DvrRecorder::scheduleProgram)));
 
-        bar.addView(multiBarItem(R.drawable.ic_download, "DVR", 0xFFF87171, v ->
+        items.add(multiBarItem(R.drawable.ic_download, "DVR", 0xFFF87171, v ->
             DvrRecorder.showRecordingsDialog(this)));
 
-        bar.addView(multiBarItem(R.drawable.ic_p_speed, "Debrid", 0xFF34D399, v ->
+        items.add(multiBarItem(R.drawable.ic_p_speed, "Debrid", 0xFF34D399, v ->
             DebridManager.showSetupDialog(this, this::rebuild)));
 
-        bar.addView(multiBarItem(R.drawable.ic_refresh, "Trackers", 0xFF60A5FA, v ->
+        items.add(multiBarItem(R.drawable.ic_refresh, "Trackers", 0xFF60A5FA, v ->
             Trackers.showHubDialog(this, this::rebuild)));
 
-        bar.addView(multiBarItem(R.drawable.ic_p_cast, "TV Cast", 0xFFFBBF24, v ->
+        items.add(multiBarItem(R.drawable.ic_p_cast, "TV Cast", 0xFFFBBF24, v ->
             Cast.showCastDialog(this, "NEXUS OS", "", t -> toast("✓ TV lista: " + t[2] + ". Abre cualquier video y toca 📺 para enviar."))));
 
-        bar.addView(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
+        items.add(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
             AppAudioEngine.playTap(v);
             showDonateUsdtDialog();
         }));
 
-        return bar;
-    }
-
-    LinearLayout buildMultifunctionBar3() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(NAV);
-
-        bar.addView(multiBarItem(R.drawable.ic_sparkle, "Inteligente", 0xFF38BDF8, v ->
+        items.add(multiBarItem(R.drawable.ic_sparkle, "Inteligente", 0xFF38BDF8, v ->
             showSmartFeaturesDialog()));
 
-        bar.addView(multiBarItem(R.drawable.ic_language, "Chrome→NEXUS", 0xFF22D3EE, v ->
+        items.add(multiBarItem(R.drawable.ic_language, "Chrome→NEXUS", 0xFF22D3EE, v ->
             ChromeVideoActivity.showConfigDialog(this)));
 
         int readyMissions = LevelsRewards.claimableMissionsCount();
-        bar.addView(multiBarItem(R.drawable.ic_trophy,
+        items.add(multiBarItem(R.drawable.ic_trophy,
             readyMissions > 0 ? ("Misiones (" + readyMissions + ")") : "Misiones",
             0xFFFACC15,
             v -> LevelsRewards.showMissions(this, () -> { refreshProfilePill(); rebuild(); })));
 
-        bar.addView(multiBarItem(R.drawable.ic_download, "Descargas", 0xFF34D399, v ->
+        items.add(multiBarItem(R.drawable.ic_download, "Descargas", 0xFF34D399, v ->
             AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class))));
 
-        bar.addView(multiBarItem(R.drawable.ic_sparkle, App.t(R.string.swipe_bar_tab_why), 0xFFA855F7, v -> {
+        items.add(multiBarItem(R.drawable.ic_sparkle, App.t(R.string.swipe_bar_tab_why), 0xFFA855F7, v -> {
             AppAudioEngine.playTap(v);
             showWhyNexusDialog();
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_sparkle, "Centro", 0xFF38BDF8, v -> {
+        items.add(multiBarItem(R.drawable.ic_sparkle, "Centro", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
+        items.add(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
         }));
@@ -734,22 +741,22 @@ public class Home extends Activity {
         boolean isVipCached = NexusVipEntitlements.isVipUnlocked(this);
         String activeBadgeEmoji = isVipCached ? NexusVipEntitlements.activeBadgeEmoji(this, Profiles.current().vipBadgeId) : "";
         String vipBtnLabel = isGodMode ? "∞ VIP" : (isVipCached ? (activeBadgeEmoji + " VIP ✓").trim() : "Nexus VIP");
-        bar.addView(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
+        items.add(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
         }));
 
-        bar.addView(multiBarItem(R.drawable.ic_info, "Guía", 0xFF34D399, v -> {
+        items.add(multiBarItem(R.drawable.ic_info, "Guía", 0xFF34D399, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
         }));
 
         if (!Profiles.isKidActive()) {
-            bar.addView(multiBarItem(R.drawable.ic_p_lock, "Adultos 18+", 0xFFEF4444, v ->
+            items.add(multiBarItem(R.drawable.ic_p_lock, "Adultos 18+", 0xFFEF4444, v ->
                 AdultSection.open(this)));
         }
 
-        return bar;
+        return items;
     }
 
     void showSmartFeaturesDialog() {
@@ -828,22 +835,22 @@ public class Home extends Activity {
     }
 
     private TextView multiBarItem(int iconRes, String label, int tintColor, View.OnClickListener click) {
-        TextView t = text(label, 9f, TEXT, true);
+        TextView t = text(label, 9.5f, TEXT, true);
         t.setContentDescription(label);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setMinHeight(dp(48));
-        t.setPadding(dp(1), dp(6), dp(1), dp(6));
+        t.setMinHeight(dp(50));
+        t.setPadding(dp(3), dp(7), dp(3), dp(7));
         android.graphics.drawable.Drawable d = getDrawable(iconRes).mutate();
-        int icSz = dp(18);
+        int icSz = dp(19);
         d.setBounds(0, 0, icSz, icSz);
         d.setTint(tintColor);
         t.setCompoundDrawablesRelative(null, d, null, null);
-        t.setCompoundDrawablePadding(dp(2));
+        t.setCompoundDrawablePadding(dp(3));
         t.setBackground(roundedCard(0x16FFFFFF, 0x26FFFFFF, dp(12)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        lp.setMargins(dp(2), dp(2), dp(2), dp(3));
+        lp.setMargins(dp(3), dp(2), dp(3), dp(3));
         t.setLayoutParams(lp);
         AnimUtil.attachPressSpring(t, 0.93f, 1.02f);
         t.setOnClickListener(click);
@@ -1276,6 +1283,15 @@ public class Home extends Activity {
         if (heroAbout != null) {
             heroAbout.setText(t.overview);
             heroAbout.setVisibility(t.overview.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!t.overview.isEmpty()) {
+                final String wantId = t.id;
+                Catalog.localizeHeroOverviewAsync(t, () -> {
+                    if (heroAbout != null && heroAt >= 0 && heroAt < heroItems.size()
+                        && wantId.equals(heroItems.get(heroAt).id)) {
+                        heroAbout.setText(t.overview);
+                    }
+                });
+            }
         }
         heroPlay.setContentDescription(t.name);
         drawDots();
@@ -3146,7 +3162,7 @@ public class Home extends Activity {
 
         TextView guideVal = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_info, "📖 Guía Completa de NEXUS OS y Nexus VIP",
-            "Aprende cada función de la app, búsqueda multi-fuente, YouTube sin anuncios, 12 hilos y beneficios VIP",
+            "Aprende cada función de la app, búsqueda multi-fuente, salas en vivo, 12 hilos y beneficios VIP",
             guideVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE))));
         guideVal.setText("VER GUÍA");
         guideVal.setTextColor(GREEN);

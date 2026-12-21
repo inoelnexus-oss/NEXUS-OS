@@ -105,7 +105,7 @@ fun NexusGuideScreen() {
                 icon = Icons.Filled.Search,
                 summary = "Busca en todos lados a la vez y para la búsqueda cuando quieras.",
                 bullets = listOf(
-                    "Busca torrents, mangas, películas, series, animes, doramas, canales TV y videos de YouTube.",
+                    "Busca torrents, mangas, películas, series, animes, doramas y canales de TV.",
                     "Si tarda o ya encontraste lo que querías, toca la X para cancelar al instante."
                 )
             ),
@@ -117,18 +117,8 @@ fun NexusGuideScreen() {
                 summary = "La app detecta tu idioma ($detectedLang) para ponerlo primero.",
                 bullets = listOf(
                     "Al buscar enlaces, muestra arriba los que están en tu idioma.",
-                    "Cuando pones un video, elige primero el audio o subtítulo en tu idioma."
-                )
-            ),
-            GuideSection(
-                title = "YouTube Sin Anuncios",
-                badge = "Videos",
-                accent = Color(0xFFEF4444),
-                icon = Icons.Filled.PlayCircleOutline,
-                summary = "Mira y descarga videos o música de YouTube sin comerciales.",
-                bullets = listOf(
-                    "Descarga video o solo audio directo a tu teléfono.",
-                    "Si quieres, puedes conectar tu cuenta de YouTube para ver tus canales guardados."
+                    "Cuando pones un video, elige primero el audio o subtítulo en tu idioma.",
+                    "Las sinopsis y descripciones se muestran automáticamente en tu idioma."
                 )
             ),
             GuideSection(

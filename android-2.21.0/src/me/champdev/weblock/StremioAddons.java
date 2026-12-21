@@ -190,7 +190,7 @@ final class StremioAddons {
         new Preset("OpenSubtitles PRO", "https://opensubtitlesv3-pro.dexter21767.com/manifest.json", "Subtítulos PRO multidioma (ES/EN/PT/Latino) con prioridad de calidad", "Subtítulos"),
         new Preset("SubHero (Multidioma)", "https://subhero.onrender.com/manifest.json", "Subtítulos de múltiples repositorios para películas, series y anime", "Subtítulos"),
         new Preset("Buta No Subs (Anime/Drama)", "https://buta-no-subs-stremio-addon.onrender.com/manifest.json", "Subtítulos extra especializados para anime y dramas asiáticos", "Subtítulos"),
-        new Preset("YouTubio (ElfHosted · YouTube Sin Anuncios)", "https://youtubio.elfhosted.com/manifest.json", "YouTube completo sin anuncios, SponsorBlock, DeArrow, canales, suscripciones, historial y subtítulos", "YouTube"),
+        new Preset("YouTubio (ElfHosted)", "https://youtubio.elfhosted.com/manifest.json", "YouTube con canales, suscripciones, historial y subtítulos", "YouTube"),
         new Preset("YouTube Channels (Stremio Oficial)", "https://v3-channels.strem.io/manifest.json", "Canales y videos de YouTube integrados directamente en Stremio", "YouTube"),
         new Preset("YouTube Universe", "https://stremio-youtube-addon.onrender.com/manifest.json", "Catálogos curados de canales y creadores de YouTube", "YouTube"),
         new Preset("Yukistreams (Doramas/Anime · Config)", "https://stremio.yukistreams.xyz/manifest.json", "Gateway configurable para dramas asiáticos y anime (configurar URL antes de usar)", "Doramas / Anime"),
@@ -326,11 +326,11 @@ final class StremioAddons {
             },
             {
                 "https://youtubio.elfhosted.com/manifest.json",
-                "{\"id\":\"com.xxcrash2bomberxx.youtubio\",\"version\":\"1.5.0\",\"name\":\"YouTubio (ElfHosted)\",\"description\":\"YouTube completo sin anuncios con SponsorBlock, DeArrow, canales, suscripciones, historial y subtítulos\",\"resources\":[\"catalog\",\"meta\",\"stream\",\"subtitles\"],\"types\":[\"movie\",\"series\",\"channel\",\"youtube\"],\"idPrefixes\":[\"yt_id:\",\"youtube:\",\"UC\"],\"catalogs\":[{\"type\":\"channel\",\"id\":\"yt_search\",\"name\":\"YouTube Búsqueda\",\"extra\":[{\"name\":\"search\",\"isRequired\":true}]},{\"type\":\"movie\",\"id\":\"yt_discover\",\"name\":\"YouTube Descubrir\"}],\"behaviorHints\":{\"configurable\":true,\"configurationRequired\":false}}"
+                "{\"id\":\"com.xxcrash2bomberxx.youtubio\",\"version\":\"1.5.0\",\"name\":\"YouTubio (ElfHosted)\",\"description\":\"Canales, suscripciones, historial y subtítulos de YouTube\",\"resources\":[\"catalog\",\"meta\",\"stream\",\"subtitles\"],\"types\":[\"movie\",\"series\",\"channel\",\"youtube\"],\"idPrefixes\":[\"yt_id:\",\"youtube:\",\"UC\"],\"catalogs\":[{\"type\":\"channel\",\"id\":\"yt_search\",\"name\":\"YouTube Búsqueda\",\"extra\":[{\"name\":\"search\",\"isRequired\":true}]},{\"type\":\"movie\",\"id\":\"yt_discover\",\"name\":\"YouTube Descubrir\"}],\"behaviorHints\":{\"configurable\":true,\"configurationRequired\":false}}"
             },
             {
                 "https://v3-channels.strem.io/manifest.json",
-                "{\"id\":\"com.stremio.youtube\",\"version\":\"1.30.7\",\"name\":\"YouTube Channels\",\"description\":\"Canales oficiales y suscripciones de YouTube en Stremio sin anuncios\",\"resources\":[\"catalog\",\"meta\",\"stream\"],\"types\":[\"channel\",\"movie\",\"series\"],\"idPrefixes\":[\"UC\",\"yt_id:\"],\"catalogs\":[{\"type\":\"channel\",\"id\":\"youtube_channels\",\"name\":\"YouTube Canales\",\"extra\":[{\"name\":\"search\"}]}]}"
+                "{\"id\":\"com.stremio.youtube\",\"version\":\"1.30.7\",\"name\":\"YouTube Channels\",\"description\":\"Canales oficiales y suscripciones de YouTube en Stremio\",\"resources\":[\"catalog\",\"meta\",\"stream\"],\"types\":[\"channel\",\"movie\",\"series\"],\"idPrefixes\":[\"UC\",\"yt_id:\"],\"catalogs\":[{\"type\":\"channel\",\"id\":\"youtube_channels\",\"name\":\"YouTube Canales\",\"extra\":[{\"name\":\"search\"}]}]}"
             },
             {
                 "https://stremio-youtube-addon.onrender.com/manifest.json",

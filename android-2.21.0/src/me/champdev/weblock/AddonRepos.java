@@ -421,12 +421,12 @@ final class AddonRepos {
                 {"an_def_hianime", PLAT_ANIYOMI, "Yuzono · Anime Repo", "HiAnime / AnimePahe", "Anime · ALL", "Streams rápidos multi-servidor en HD", "HiAnime", "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"},
                 {"an_def_dramacool", PLAT_ANIYOMI, "Secozzi / Yuzono", "Dramacool / AsianLoad (Aniyomi)", "AsianDrama · ALL", "Catálogo Aniyomi de dramas asiáticos subtitulados", "Dramacool", "https://github.com/Secozzi/aniyomi-extensions/raw/repo/index.pb"},
 
-                // YouTube Ad-Free Addons (Kodi / CloudStream / Aniyomi)
-                {"kd:plugin.video.youtube", PLAT_KODI, "Kodi Official (anxdpanic)", "YouTube Oficial (Kodi · Sin Anuncios)", "Kodi Video · YouTube", "Addon oficial de YouTube para Kodi con canales, suscripciones y búsqueda", "YouTube", "https://github.com/anxdpanic/plugin.video.youtube"},
-                {"kd:plugin.video.invidious", PLAT_KODI, "Kodi Community", "Invidious Ad-Free (Kodi)", "Kodi Video · YouTube", "Reproductor YouTube privado sin rastreadores ni anuncios", "Invidious", "https://github.com/xbmc/repo-plugins"},
+                // YouTube Addons (Kodi / CloudStream / Aniyomi)
+                {"kd:plugin.video.youtube", PLAT_KODI, "Kodi Official (anxdpanic)", "YouTube Oficial (Kodi)", "Kodi Video · YouTube", "Addon oficial de YouTube para Kodi con canales, suscripciones y búsqueda", "YouTube", "https://github.com/anxdpanic/plugin.video.youtube"},
+                {"kd:plugin.video.invidious", PLAT_KODI, "Kodi Community", "Invidious (Kodi)", "Kodi Video · YouTube", "Cliente alternativo de YouTube para Kodi", "Invidious", "https://github.com/xbmc/repo-plugins"},
                 {"kd:plugin.video.tubed", PLAT_KODI, "Kodi Official Repo", "Tubed (YouTube Kodi)", "Kodi Video · YouTube", "Cliente ligero de YouTube integrado en el ecosistema Kodi", "Tubed", "https://github.com/xbmc/repo-plugins"},
-                {"cs_def_youtube_piped", PLAT_CLOUDSTREAM, "Phisher / MegaRepo", "YouTube / Piped Ad-Free", "YouTube · CloudStream", "Videos, canales y directos de YouTube sin anuncios vía Piped", "YouTube", "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json"},
-                {"cs_def_invidious", PLAT_CLOUDSTREAM, "CNCVerse / Community", "Invidious HD (Sin Anuncios)", "YouTube · CloudStream", "Extractor directo de YouTube en 1080p/4K sin publicidad", "Invidious", "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"},
+                {"cs_def_youtube_piped", PLAT_CLOUDSTREAM, "Phisher / MegaRepo", "YouTube / Piped", "YouTube · CloudStream", "Videos, canales y directos de YouTube vía Piped", "YouTube", "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json"},
+                {"cs_def_invidious", PLAT_CLOUDSTREAM, "CNCVerse / Community", "Invidious HD", "YouTube · CloudStream", "Extractor directo de YouTube en 1080p/4K", "Invidious", "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"},
                 {"an_def_youtube", PLAT_ANIYOMI, "Yuzono / Piped", "YouTube Channels (Piped)", "YouTube · ALL", "Seguimiento de canales y videos recientes de YouTube", "YouTube", "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"}
             };
 

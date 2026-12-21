@@ -24,7 +24,7 @@
 
 ## 🌌 ¿Qué es Nexus OS?
 
-**Nexus OS** es un ecosistema multimedia todo-en-uno de alto rendimiento diseñado para eliminar la fragmentación de aplicaciones, los anuncios invasivos y los límites de conectividad. Combina reproducción **4K HDR**, una red de **+25,000 proveedores con conmutación automática (Failover)**, **YouTube sin anuncios con descarga nativa**, **IPTV mundial con DVR**, **Torrents P2P / Debrid**, reproductor offline de video y música, y optimización de red para conexiones lentas.
+**Nexus OS** es un ecosistema multimedia todo-en-uno de alto rendimiento diseñado para eliminar la fragmentación de aplicaciones y los límites de conectividad. Combina reproducción **4K HDR**, una red de **+25,000 proveedores con conmutación automática (Failover)**, **Salas Watch Party en vivo**, **IPTV mundial con DVR**, **Torrents P2P / Debrid**, reproductor offline de video y música, y optimización de red para conexiones lentas.
 
 La interfaz se adapta dinámicamente tanto a **pantallas táctiles (smartphones y tablets)** mediante navegación por gestos y barra deslizable multifunciones, como a **Android TV / Control Remoto** con memoria de foco inteligente.
 
@@ -67,9 +67,8 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 * **Extractores JSON Actualizables:** Actualiza reglas de extracción web (Anime, Doramas, Manga, Video, +18) sin necesidad de recompilar o reinstalar el APK.
 * **Módulos Bajo Demanda:** Descarga o desinstala el paquete **FFmpeg + FFprobe** específico para la arquitectura ABI de tu dispositivo, ahorrando entre **45 MB y 190 MB** en el tamaño base de la app.
 
-### ▶️ 3. YouTube Sin Anuncios + Descarga Nativa Integrada
-* **Motor Multi-Cliente con Failover:** Navega por *Para Ti, Más Recientes, Shorts, Publicaciones, Suscripciones, Canales, Historial* y tu **cuenta real de Google/YouTube** para comentar, dar *Me gusta* y suscribirte.
-* **SponsorBlock Integrado:** Salta automáticamente patrocinios, intros, outros y segmentos de relleno.
+### ▶️ 3. Videos y Descarga Nativa Integrada
+* **Motor Multi-Cliente con Failover:** Navega por videos y canales con soporte de reproducción y listas guardadas.
 * **Descarga Directa Sin Dependencias Externas:** Descarga videos en **MP4/WebM**, audio en **M4A** o subtítulos **VTT** directamente desde la app mediante extractor integrado y muxing FFmpeg.
 
 ### 🎬 4. Reproductor Universal PC-Grade + Amplificador 300%

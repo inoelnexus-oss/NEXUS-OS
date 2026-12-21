@@ -508,10 +508,12 @@ final class Catalog {
     /** Fills in the overview, runtime, backdrop and episodes of a title from its detail page (or its origin Stremio addon / MyDramaList). */
     static void fill(Title t) {
         if (t.id != null && t.id.startsWith("mdl:") && Doramas.fillMyDramaListMeta(t)) {
+            localizeTitleMetadata(t);
             OfflineCache.saveTitleMeta(t);
             return;
         }
         if (t.id != null && t.id.startsWith("ia:") && ApiDeposuProviders.fillArchiveMeta(t)) {
+            localizeTitleMetadata(t);
             OfflineCache.saveTitleMeta(t);
             return;
         }
@@ -520,6 +522,7 @@ final class Catalog {
             Title stremioMeta = StremioAddons.fetchMeta(t.type, t.id, t.addonUrl);
             if (stremioMeta != null) {
                 applyMetaFields(t, stremioMeta);
+                localizeTitleMetadata(t);
                 OfflineCache.saveTitleMeta(t);
                 return;
             }
@@ -530,6 +533,7 @@ final class Catalog {
                 Title full = parse(new JSONObject(text).getJSONObject("meta"), t.type);
                 applyMetaFields(t, full);
                 if (!t.anime && t.genres.contains("Animation") && isAnime(t.id)) t.anime = true;   // also a title known only by its page's name (Continue watching)
+                localizeTitleMetadata(t);
                 OfflineCache.saveTitleMeta(t);
                 return;
             } catch (JSONException ignored) { }
@@ -538,7 +542,87 @@ final class Catalog {
         Title cached = OfflineCache.loadTitleMeta(t.type, t.id);
         if (cached != null) {
             applyMetaFields(t, cached);
+            localizeTitleMetadata(t);
         }
+    }
+
+    static String userTargetLang() {
+        try {
+            if (App.app != null) {
+                String pref = NhostVipManager.preferredLanguage(App.app);
+                if (pref != null && !pref.trim().isEmpty()) {
+                    return pref.trim().toLowerCase(java.util.Locale.ROOT).split("[-_]")[0];
+                }
+            }
+        } catch (Throwable ignored) { }
+        String dev = java.util.Locale.getDefault().getLanguage();
+        return (dev == null || dev.trim().isEmpty()) ? "es" : dev.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> LOCALIZED_OVERVIEW_CACHE =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String translateSafe(String raw, String targetLang) {
+        if (raw == null) return "";
+        String clean = raw.trim();
+        if (clean.isEmpty() || "null".equalsIgnoreCase(clean)) return "";
+        String key = targetLang + "|" + clean.hashCode() + "|" + clean.length();
+        String cached = LOCALIZED_OVERVIEW_CACHE.get(key);
+        if (cached != null) return cached;
+        try {
+            String tr = TextTranslator.translate(clean, "auto", targetLang);
+            if (tr != null && !tr.trim().isEmpty()) {
+                String out = tr.trim();
+                LOCALIZED_OVERVIEW_CACHE.put(key, out);
+                return out;
+            }
+        } catch (Throwable ignored) { }
+        return clean;
+    }
+
+    static void localizeTitleMetadata(Title t) {
+        if (t == null) return;
+        String target = userTargetLang();
+        if (target.isEmpty()) return;
+        if (t.overview != null && !t.overview.trim().isEmpty()) {
+            t.overview = translateSafe(t.overview, target);
+        }
+        if (t.genres != null && !t.genres.trim().isEmpty()) {
+            t.genres = translateSafe(t.genres, target);
+        }
+        if (t.status != null && !t.status.trim().isEmpty()) {
+            t.status = translateSafe(t.status, target);
+        }
+        int limit = Math.min(t.episodes.size(), 24);
+        for (int i = 0; i < limit; i++) {
+            Episode e = t.episodes.get(i);
+            if (e.overview != null && !e.overview.trim().isEmpty()) {
+                e.overview = translateSafe(e.overview, target);
+            }
+        }
+    }
+
+    static void localizeHeroOverviewAsync(Title t, Runnable onUiUpdated) {
+        if (t == null || t.overview == null || t.overview.trim().isEmpty()) return;
+        String target = userTargetLang();
+        if (target.isEmpty()) return;
+        String orig = t.overview.trim();
+        String key = target + "|" + orig.hashCode() + "|" + orig.length();
+        String hit = LOCALIZED_OVERVIEW_CACHE.get(key);
+        if (hit != null) {
+            if (!hit.equals(t.overview)) {
+                t.overview = hit;
+                if (onUiUpdated != null) onUiUpdated.run();
+            }
+            return;
+        }
+        App.io.execute(() -> {
+            String tr = translateSafe(orig, target);
+            if (!tr.equals(orig)) {
+                t.overview = tr;
+                if (onUiUpdated != null) App.main.post(onUiUpdated);
+            }
+        });
     }
 
     private static void applyMetaFields(Title t, Title src) {

@@ -363,8 +363,8 @@ public class YouTubeActivity extends Home {
             if (firstCard == null && on) firstCard = pill;
         }
 
-        // Quick Web Ad-Free button on same row
-        TextView webYt = chip(v -> startActivity(WebActivity.open(this, "YouTube Sin Anuncios",
+        // Quick Web YouTube button on same row
+        TextView webYt = chip(v -> startActivity(WebActivity.open(this, "YouTube Web",
             "https://m.youtube.com/", "https://m.youtube.com/").putExtra("showUrlBar", true)));
         webYt.setText("🌐 Web YouTube");
         webYt.setTextColor(0xFF38BDF8);
@@ -461,7 +461,7 @@ public class YouTubeActivity extends Home {
             ProgressBar pb = new ProgressBar(this);
             pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFFF2D55));
             spinRow.addView(pb, new LinearLayout.LayoutParams(dp(24), dp(24)));
-            TextView lt = text(isSearch ? ("Buscando \"" + q + "\" sin anuncios…") : "Cargando YouTube sin anuncios…", 13.5f, MUTED, false);
+            TextView lt = text(isSearch ? ("Buscando \"" + q + "\"…") : "Cargando videos…", 13.5f, MUTED, false);
             lt.setPadding(dp(10), 0, 0, 0);
             spinRow.addView(lt);
             resultsWrap.addView(spinRow);
