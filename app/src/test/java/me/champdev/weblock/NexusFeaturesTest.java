@@ -108,7 +108,6 @@ public class NexusFeaturesTest {
         PlaybackFailoverManager.clearSessionsForTest();
         SeanimeRuntime.clearCookies();
         NetSpeedGuard.resetForTest();
-        WatchPartyManager.leaveRoom();
         DvrRecorder.stopRecording();
         StremioAddons.resetCacheForTest();
         AddonRepos.resetCacheForTest();
@@ -417,34 +416,6 @@ public class NexusFeaturesTest {
             assertEquals("Movie.2160p.mkv", res.filename);
             ss.close();
         }
-    }
-
-    // 7. Watch Party JSON & Local LAN Host/Client Sync (#2)
-    @Test
-    public void watchParty_serializesEvents_andBroadcastsOverLanSocket() throws Exception {
-        WatchPartyManager.PartyEvent ev = new WatchPartyManager.PartyEvent();
-        ev.senderId = "host1";
-        ev.senderName = "Alex";
-        ev.action = "seek";
-        ev.posMs = 123456L;
-        ev.playing = true;
-        ev.title = "Interstellar";
-
-        WatchPartyManager.PartyEvent parsed = WatchPartyManager.PartyEvent.fromJson(ev.toJsonString());
-        assertNotNull(parsed);
-        assertEquals("seek", parsed.action);
-        assertEquals(123456L, parsed.posMs);
-        assertEquals("Interstellar", parsed.title);
-
-        // Also test ntfy envelope wrapping
-        String ntfyWrapped = new JSONObject()
-            .put("event", "message")
-            .put("message", ev.toJsonString())
-            .toString();
-        WatchPartyManager.PartyEvent fromNtfy = WatchPartyManager.PartyEvent.fromJson(ntfyWrapped);
-        assertNotNull(fromNtfy);
-        assertEquals("Alex", fromNtfy.senderName);
-        assertEquals(123456L, fromNtfy.posMs);
     }
 
     // 8. Multi-Tracker Scrobbling Payloads & HTTP Dispatch (#4)
@@ -957,19 +928,18 @@ public class NexusFeaturesTest {
         Profiles.switchTo(p.id);
         int baseXp = p.xp;
 
-        LevelsRewards.MissionDef firstParty = LevelsRewards.MISSIONS[0];
-        assertFalse(LevelsRewards.isMissionCompleted(firstParty));
-        assertFalse("Cannot claim before completion", LevelsRewards.claimMission(firstParty.id));
+        LevelsRewards.MissionDef firstDl = LevelsRewards.MISSIONS[0];
+        assertFalse(LevelsRewards.isMissionCompleted(firstDl));
+        assertFalse("Cannot claim before completion", LevelsRewards.claimMission(firstDl.id));
 
-        WatchPartyManager.createRoom("Demo Film", "https://example.com/v.mp4", 0L, false);
-        WatchPartyManager.leaveRoom();
-        assertTrue(LevelsRewards.isMissionCompleted(firstParty));
+        LevelsRewards.recordStat("downloads_done", 1);
+        assertTrue(LevelsRewards.isMissionCompleted(firstDl));
         assertTrue(LevelsRewards.claimableMissionsCount() >= 1);
 
-        assertTrue("Claiming completed mission succeeds", LevelsRewards.claimMission(firstParty.id));
-        assertTrue(LevelsRewards.isMissionClaimed(firstParty.id));
-        assertTrue(Profiles.current().xp >= baseXp + firstParty.rewardXp);
-        assertFalse("Double claim MUST fail", LevelsRewards.claimMission(firstParty.id));
+        assertTrue("Claiming completed mission succeeds", LevelsRewards.claimMission(firstDl.id));
+        assertTrue(LevelsRewards.isMissionClaimed(firstDl.id));
+        assertTrue(Profiles.current().xp >= baseXp + firstDl.rewardXp);
+        assertFalse("Double claim MUST fail", LevelsRewards.claimMission(firstDl.id));
     }
 
     // 20. Resumable NXSH4R Across Disconnect/Restart + Local Watch Party Payloads
@@ -1088,13 +1058,6 @@ public class NexusFeaturesTest {
             assertArrayEquals("Resumed file bytes must match SHA-256 100%", expectedDigest, dstMd.digest());
             assertTrue("Completed partial metadata must be cleaned up",
                 NearbyTurboProtocol.listPendingPartials(ctx).isEmpty());
-
-            // Also verify Local Watch Party JSON & filename match normalizer
-            JSONObject wpPayload = NearbyShareActivity.buildLocalWatchPartyPayload(
-                "LAN", "192.168.43.1", 8766, "Alex", "Anime_Ep_01(1).mkv", 512_000_000L);
-            assertEquals("192.168.43.1", wpPayload.getString("ip"));
-            assertEquals(NearbyShareActivity.normalizeVideoMatchKey("Anime Ep 01.mp4"),
-                NearbyShareActivity.normalizeVideoMatchKey("Anime_Ep_01(1).mkv"));
 
             alive.set(false);
             srvPool.shutdownNow();

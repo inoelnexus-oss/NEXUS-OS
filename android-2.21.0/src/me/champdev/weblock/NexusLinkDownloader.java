@@ -101,10 +101,19 @@ final class NexusLinkDownloader {
     static String extractFirstUrl(String text) {
         if (text == null) return "";
         String t = text.trim();
-        if (t.startsWith("magnet:") || t.startsWith("stremio://")) return t;
+        if (t.isEmpty()) return "";
+        if (t.startsWith("magnet:") || t.startsWith("stremio://") || t.startsWith("content://") || t.startsWith("file://")) {
+            return t;
+        }
         Matcher m = Pattern.compile("((?:https?|magnet|stremio)://[^\\s\"'<>]+)").matcher(t);
-        if (m.find()) return m.group(1);
-        if (!t.contains(" ") && t.contains(".")) return "https://" + t;
+        if (m.find()) {
+            String found = m.group(1);
+            while (found.length() > 10 && ".,;:)]}".indexOf(found.charAt(found.length() - 1)) >= 0) {
+                found = found.substring(0, found.length() - 1);
+            }
+            return found;
+        }
+        if (!t.contains(" ") && t.contains(".") && !t.startsWith("/")) return "https://" + t;
         return t;
     }
 
@@ -144,8 +153,10 @@ final class NexusLinkDownloader {
         // 2. YouTube / YouTube Music / Shorts -> InnerTube + Piped + Invidious
         String ytId = NexusMusicEngine.extractYtId(url);
         if (ytId.isEmpty() && (low.contains("youtube.com/") || low.contains("youtu.be/"))) {
-            String vParam = Uri.parse(url).getQueryParameter("v");
-            if (vParam != null && vParam.length() == 11) ytId = vParam;
+            try {
+                String vParam = Uri.parse(url).getQueryParameter("v");
+                if (vParam != null && vParam.length() == 11) ytId = vParam;
+            } catch (Throwable ignored) { }
         }
         if (!ytId.isEmpty()) {
             YouTubeEngine.PlaybackBundle b = YouTubeEngine.resolvePlayback(ytId);
@@ -557,13 +568,19 @@ final class NexusLinkDownloader {
         out.extractor = "Enlace Directo / Sniffer Universal";
         try {
             // Check fast plan first if URL looks like a direct file/stream or probe headers
-            boolean looksDash = url.toLowerCase(Locale.ROOT).contains(".mpd");
-            Downloads.Plan p = Downloads.plan(url, "{}", looksDash);
+            String lowUrl = url.toLowerCase(Locale.ROOT);
+            boolean looksDash = lowUrl.contains(".mpd");
+            boolean looksHls = lowUrl.contains(".m3u8");
+            boolean looksDirectMediaExt = lowUrl.matches("(?i).*\\.(mp4|mkv|webm|mov|avi|ts|flv|mp3|m4a|flac|aac|ogg|opus|wav|m3u8|mpd)(\\?.*)?$");
             String fileName = guessNameFromUrl(url);
-            if ("hls".equals(p.kind) || "dash".equals(p.kind)
+            Downloads.Plan p = null;
+            try {
+                p = Downloads.plan(url, "{}", looksDash);
+            } catch (Throwable ignored) { }
+
+            if (p != null && ("hls".equals(p.kind) || "dash".equals(p.kind)
                 || NexusMediaOrganizer.isVideoExt(p.ext)
-                || NexusMediaOrganizer.isAudioExt(p.ext)
-                || url.matches("(?i).*\\.(mp4|mkv|webm|mov|avi|ts|mp3|m4a|flac|aac|ogg|opus|wav|m3u8|mpd)(\\?.*)?$")) {
+                || NexusMediaOrganizer.isAudioExt(p.ext))) {
                 out.title = fileName;
                 if (!p.qualities.isEmpty()) {
                     for (Downloads.Plan.QualityOption qo : p.qualities) {
@@ -590,6 +607,26 @@ final class NexusLinkDownloader {
                     out.streams.add(opt);
                 }
                 return populateOptionSizes(out);
+            }
+
+            // Fallback directo si la extensión es de video/audio aunque el servidor bloquee HEAD o tarde demasiado
+            if (looksDirectMediaExt) {
+                String cleanSeg = null;
+                try { cleanSeg = Uri.parse(url).getLastPathSegment(); } catch (Throwable ignored) { }
+                String ext = cleanSeg == null ? "" : NexusMediaOrganizer.extOf(cleanSeg);
+                if (looksHls || looksDash || ext.isEmpty()) ext = "mp4";
+                boolean aud = NexusMediaOrganizer.isAudioExt(ext);
+                out.title = fileName;
+                DownloadOption opt = new DownloadOption();
+                opt.label = looksHls ? "Stream HLS directo (.m3u8)"
+                    : (looksDash ? "Stream DASH directo (.mpd)"
+                    : ((aud ? "Audio directo ." : "Video directo .") + ext.toUpperCase(Locale.ROOT)));
+                opt.url = url;
+                opt.ext = ext;
+                opt.isAudioOnly = aud;
+                opt.isDash = looksDash;
+                out.streams.add(opt);
+                return out;
             }
 
             // Otherwise fetch HTML page and look for OpenGraph / <video> / <audio> / .m3u8 / .mp4 / .mp3 links

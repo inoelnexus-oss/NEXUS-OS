@@ -169,7 +169,6 @@ public class Home extends Activity {
         // Skip heavy background IPTV channel health sweeps when continuous monitor detects 50-100 KB/s link
         if (!NetSpeedGuard.isUltraSlow()) Warp.whenSettled(() -> App.io.execute(Iptv::sweep));
 
-        captureRoomInviteIntent(getIntent());
         if (tabs() && !launchHandled) {
             if (enforceMandatoryNexusAuthIfNeeded()) {
                 pendingInitialPostAuth = true;
@@ -180,49 +179,24 @@ public class Home extends Activity {
                 if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
                 else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
                 else page.postDelayed(this::maybeShowSupportPrompt, 2500);
-                processPendingRoomInviteIfAny();
             }
         }
     }
 
     private static String verifiedPinProfileId = "";
     private static boolean pendingInitialPostAuth = false;
-    private static String pendingSalaInviteCode = "";
     private long lastAuthGateLaunchMs = 0L;
+
+    private final NhostVipManager.SessionListener nhostSessionListener = () -> {
+        if (!isFinishing() && tabs()) {
+            enforceMandatoryNexusAuthIfNeeded();
+        }
+    };
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        captureRoomInviteIntent(intent);
-        if (!enforceMandatoryNexusAuthIfNeeded()) {
-            processPendingRoomInviteIfAny();
-        }
-    }
-
-    private void captureRoomInviteIntent(Intent intent) {
-        if (intent == null || intent.getData() == null) return;
-        String code = WatchRoomsManager.parseInviteCodeFromUriOrText(intent.getDataString());
-        if (!code.isEmpty()) {
-            pendingSalaInviteCode = code;
-        }
-    }
-
-    private void processPendingRoomInviteIfAny() {
-        final String inviteCode = pendingSalaInviteCode;
-        if (inviteCode == null || inviteCode.isEmpty() || !NhostVipManager.hasSession(this)) return;
-        pendingSalaInviteCode = "";
-        toast("Conectando a Sala " + inviteCode + "…");
-        App.io.execute(() -> {
-            WatchRoom room = WatchRoomsManager.joinRoomByInviteCodeBlocking(this, inviteCode);
-            runOnUiThread(() -> {
-                if (isFinishing()) return;
-                if (room != null && !room.activeVideoUrl().isEmpty()) {
-                    AnimUtil.startWithTransition(this, PlayerActivity.openRoom(this, room));
-                } else {
-                    toast("No se encontró la sala " + inviteCode + " o no tiene video activo.");
-                }
-            });
-        });
+        enforceMandatoryNexusAuthIfNeeded();
     }
 
     boolean enforceMandatoryNexusAuthIfNeeded() {
@@ -247,6 +221,10 @@ public class Home extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (tabs()) {
+            NhostVipManager.addSessionListener(nhostSessionListener);
+            NhostVipManager.ensureAutoRefreshActive(this);
+        }
         if (enforceMandatoryNexusAuthIfNeeded()) return;
         if (pendingInitialPostAuth && tabs() && !launchHandled) {
             pendingInitialPostAuth = false;
@@ -256,7 +234,6 @@ public class Home extends Activity {
             if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
             else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
         }
-        if (tabs()) processPendingRoomInviteIfAny();
         if (tabs() && NhostVipManager.hasSession(this)) LocalTasteEngine.syncFromNhostAsync(this, false);
         NexusVipEntitlements.applyThemeToHomeConstants(this);
         getWindow().setStatusBarColor(BG);
@@ -289,6 +266,7 @@ public class Home extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        NhostVipManager.removeSessionListener(nhostSessionListener);
         col.removeCallbacks(heroTick);   // the picture stops changing while another screen is up (onResume draws Home again)
         if (page != null) page.removeCallbacks(lazyPump);
         lazyScheduled = false;
@@ -637,11 +615,37 @@ public class Home extends Activity {
     List<View> buildAllMultifunctionItems() {
         List<View> items = new ArrayList<>();
 
+        // Página 1 (Más usados): YouTube · Descargas · Nexus Player · Doramas · Nexus VIP
+        items.add(multiBarItem(R.drawable.ic_movie, "YouTube", 0xFFEF4444, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(new Intent(this, YouTubeActivity.class));
+        }));
+
+        items.add(multiBarItem(R.drawable.ic_download, "Descargas", 0xFF34D399, v -> {
+            AppAudioEngine.playTap(v);
+            AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class));
+        }));
+
         items.add(multiBarItem(R.drawable.ic_movie, "Nexus Player", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             startActivity(new Intent(this, NexusPlayerActivity.class));
         }));
 
+        items.add(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
+            AppAudioEngine.playTap(v);
+            startActivity(new Intent(this, DoramasActivity.class));
+        }));
+
+        boolean isGodMode = NexusVipEntitlements.isGodModeActive(this);
+        boolean isVipCached = NexusVipEntitlements.isVipUnlocked(this);
+        String activeBadgeEmoji = isVipCached ? NexusVipEntitlements.activeBadgeEmoji(this, Profiles.current().vipBadgeId) : "";
+        String vipBtnLabel = isGodMode ? "∞ VIP" : (isVipCached ? (activeBadgeEmoji + " VIP ✓").trim() : "Nexus VIP");
+        items.add(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
+            AppAudioEngine.playTap(v);
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
+        }));
+
+        // Página 2 (Red y navegación): VPN DNS · WARP · Google · Extractores · Guía TV
         boolean dnsOn = DnsShieldManager.isVpnActive();
         items.add(multiBarItem(R.drawable.ic_shield_check, dnsOn ? "VPN ON" : "VPN DNS", dnsOn ? GREEN : ACCENT_LIGHT, v -> {
             AppAudioEngine.playTap(v);
@@ -662,11 +666,6 @@ public class Home extends Activity {
             });
         items.add(multiWarpItem);
 
-        items.add(multiBarItem(R.drawable.ic_tv, App.t(R.string.swipe_bar_tab_doramas), 0xFFF472B6, v -> {
-            AppAudioEngine.playTap(v);
-            startActivity(new Intent(this, DoramasActivity.class));
-        }));
-
         items.add(multiBarItem(R.drawable.ic_language, App.t(R.string.swipe_bar_tab_google), 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             startActivity(WebActivity.open(this, "Google", "https://www.google.com/", "https://www.google.com/")
@@ -674,22 +673,15 @@ public class Home extends Activity {
                 .putExtra("searchEngine", "google"));
         }));
 
-        items.add(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
+        items.add(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
             AppAudioEngine.playTap(v);
-            startActivity(new Intent(this, NearbyShareActivity.class));
-        }));
-
-        items.add(multiBarItem(R.drawable.ic_p_cast, "Party", 0xFF818CF8, v ->
-            WatchPartyManager.showLobbyDialog(this, "", "", 0)));
-
-        items.add(multiBarItem(R.drawable.ic_p_cast, "Salas", 0xFF38BDF8, v -> {
-            AppAudioEngine.playTap(v);
-            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_ROOMS));
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
         }));
 
         items.add(multiBarItem(R.drawable.ic_live, "Guía TV", 0xFF22D3EE, v ->
             EpgManager.showGuideDialog(this, null, DvrRecorder::scheduleProgram)));
 
+        // Página 3 (Transmisión y archivos): DVR · Debrid · Trackers · TV Cast · Nearby
         items.add(multiBarItem(R.drawable.ic_download, "DVR", 0xFFF87171, v ->
             DvrRecorder.showRecordingsDialog(this)));
 
@@ -702,16 +694,17 @@ public class Home extends Activity {
         items.add(multiBarItem(R.drawable.ic_p_cast, "TV Cast", 0xFFFBBF24, v ->
             Cast.showCastDialog(this, "NEXUS OS", "", t -> toast("✓ TV lista: " + t[2] + ". Abre cualquier video y toca 📺 para enviar."))));
 
-        items.add(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
+        items.add(multiBarItem(R.drawable.ic_nearby, App.t(R.string.swipe_bar_tab_nearby), 0xFF34D399, v -> {
             AppAudioEngine.playTap(v);
-            showDonateUsdtDialog();
+            startActivity(new Intent(this, NearbyShareActivity.class));
         }));
+
+        // Página 4 (Herramientas y sistema): Chrome→NEXUS · Inteligente · Misiones · Centro · Guía
+        items.add(multiBarItem(R.drawable.ic_language, "Chrome→NEXUS", 0xFF22D3EE, v ->
+            ChromeVideoActivity.showConfigDialog(this)));
 
         items.add(multiBarItem(R.drawable.ic_sparkle, "Inteligente", 0xFF38BDF8, v ->
             showSmartFeaturesDialog()));
-
-        items.add(multiBarItem(R.drawable.ic_language, "Chrome→NEXUS", 0xFF22D3EE, v ->
-            ChromeVideoActivity.showConfigDialog(this)));
 
         int readyMissions = LevelsRewards.claimableMissionsCount();
         items.add(multiBarItem(R.drawable.ic_trophy,
@@ -719,31 +712,9 @@ public class Home extends Activity {
             0xFFFACC15,
             v -> LevelsRewards.showMissions(this, () -> { refreshProfilePill(); rebuild(); })));
 
-        items.add(multiBarItem(R.drawable.ic_download, "Descargas", 0xFF34D399, v ->
-            AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class))));
-
-        items.add(multiBarItem(R.drawable.ic_sparkle, App.t(R.string.swipe_bar_tab_why), 0xFFA855F7, v -> {
-            AppAudioEngine.playTap(v);
-            showWhyNexusDialog();
-        }));
-
         items.add(multiBarItem(R.drawable.ic_sparkle, "Centro", 0xFF38BDF8, v -> {
             AppAudioEngine.playTap(v);
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_OVERVIEW));
-        }));
-
-        items.add(multiBarItem(R.drawable.ic_extension, "Extractores", 0xFFF472B6, v -> {
-            AppAudioEngine.playTap(v);
-            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_EXTRACTORS));
-        }));
-
-        boolean isGodMode = NexusVipEntitlements.isGodModeActive(this);
-        boolean isVipCached = NexusVipEntitlements.isVipUnlocked(this);
-        String activeBadgeEmoji = isVipCached ? NexusVipEntitlements.activeBadgeEmoji(this, Profiles.current().vipBadgeId) : "";
-        String vipBtnLabel = isGodMode ? "∞ VIP" : (isVipCached ? (activeBadgeEmoji + " VIP ✓").trim() : "Nexus VIP");
-        items.add(multiBarItem(R.drawable.ic_sparkle, vipBtnLabel, isGodMode ? 0xFFFACC15 : 0xFFFBBF24, v -> {
-            AppAudioEngine.playTap(v);
-            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
         }));
 
         items.add(multiBarItem(R.drawable.ic_info, "Guía", 0xFF34D399, v -> {
@@ -751,10 +722,21 @@ public class Home extends Activity {
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
         }));
 
+        // Página 5 (Extras): Adultos 18+ · Donar · ¿Por qué Nexus?
         if (!Profiles.isKidActive()) {
             items.add(multiBarItem(R.drawable.ic_p_lock, "Adultos 18+", 0xFFEF4444, v ->
                 AdultSection.open(this)));
         }
+
+        items.add(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
+            AppAudioEngine.playTap(v);
+            showDonateUsdtDialog();
+        }));
+
+        items.add(multiBarItem(R.drawable.ic_sparkle, App.t(R.string.swipe_bar_tab_why), 0xFFA855F7, v -> {
+            AppAudioEngine.playTap(v);
+            showWhyNexusDialog();
+        }));
 
         return items;
     }
@@ -3378,10 +3360,6 @@ public class Home extends Activity {
             v -> DebridManager.showSetupDialog(this, this::rebuild)));
         debValue.setText(DebridManager.activeSummary());
         debValue.setTextColor(DebridManager.hasAnyToken() ? GREEN : MUTED);
-
-        secBox.addView(settingRow(R.drawable.ic_p_cast, "Watch Party (Salas Sync)",
-            "Crea o únete a salas sincronizadas con amigos por internet o Wi-Fi LAN", null,
-            v -> WatchPartyManager.showLobbyDialog(this, "", "", 0)));
 
         section("Funciones Inteligentes", R.drawable.ic_sparkle);
         TextView trailerVal = new TextView(this);

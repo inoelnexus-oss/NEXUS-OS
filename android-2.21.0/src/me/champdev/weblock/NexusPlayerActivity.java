@@ -944,6 +944,57 @@ public class NexusPlayerActivity extends Home {
         });
     }
 
+    /** Abre cualquier archivo descargado o local a través de Nexus Player con subtítulos locales y motor óptimo. */
+    static void openLocalFile(android.content.Context c, String uri, String title, String mime, String localPath) {
+        if (c == null || uri == null || uri.trim().isEmpty()) return;
+        String cleanUri = uri.trim();
+        if (cleanUri.startsWith("/")) {
+            File f = new File(cleanUri);
+            if (!f.exists() || f.length() <= 0L) {
+                android.widget.Toast.makeText(c, App.t(R.string.dl_file_missing), android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            cleanUri = Uri.fromFile(f).toString();
+        } else if (cleanUri.startsWith("file://")) {
+            try {
+                String p = Uri.parse(cleanUri).getPath();
+                if (p != null && !p.isEmpty()) {
+                    File f = new File(p);
+                    if (!f.exists() || f.length() <= 0L) {
+                        android.widget.Toast.makeText(c, App.t(R.string.dl_file_missing), android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        String safeTitle = (title == null || title.trim().isEmpty()) ? "Video local" : title.trim();
+        ArrayList<String> subs = new ArrayList<>();
+        boolean autoSubs = App.prefs == null || App.prefs.getBoolean(PREF_AUTO_SUBS, true);
+        if (autoSubs && localPath != null && !localPath.isEmpty() && !localPath.startsWith("content://")) {
+            subs = NexusMediaOrganizer.findSidecarSubtitles(localPath);
+        }
+        String engine = App.prefs == null ? "auto" : App.prefs.getString(PREF_ENGINE, "auto");
+        String ext = NexusMediaOrganizer.extOf(localPath != null && !localPath.isEmpty() ? localPath : cleanUri);
+        String resolvedMime = (mime != null && !mime.isEmpty() && !mime.endsWith("/*")) ? mime : "";
+        android.content.Intent in = PlayerActivity.open(c, cleanUri, false, new HashMap<>(), subs, safeTitle)
+            .putExtra("localFile", true)
+            .putExtra("localKey", localPath != null && !localPath.isEmpty() ? localPath : cleanUri);
+        if (!resolvedMime.isEmpty()) in.putExtra("mime", resolvedMime);
+        if ("vlc".equals(engine)) {
+            in.putExtra("forceEngine", "vlc").putExtra("useVlc", true);
+        } else if ("exo".equals(engine)) {
+            in.putExtra("forceEngine", "exo").putExtra("useVlc", false);
+        } else {
+            // ExoPlayer arranca rápido y sin bloqueos en MP4/MKV/WebM/M4V/MP3; LibVLC queda para AVI/FLV/WMV/DIVX/RMVB o respaldo automático.
+            boolean useVlc = "avi".equals(ext) || "flv".equals(ext) || "wmv".equals(ext)
+                || "divx".equals(ext) || "rmvb".equals(ext) || "vob".equals(ext) || "ogv".equals(ext);
+            in.putExtra("useVlc", useVlc);
+            if (!useVlc) in.putExtra("forceEngine", "exo");
+        }
+        if (!(c instanceof android.app.Activity)) in.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(in);
+    }
+
     private void playSingle(NexusMediaOrganizer.MediaItem m, String engine) {
         playPlaylist(Collections.singletonList(m), 0, engine);
     }
@@ -957,21 +1008,33 @@ public class NexusPlayerActivity extends Home {
             toast("Ruta de archivo no disponible");
             return;
         }
+        if (url.startsWith("/")) {
+            File f = new File(url);
+            if (!f.exists() || f.length() <= 0L) {
+                toast(App.t(R.string.dl_file_missing));
+                return;
+            }
+            url = Uri.fromFile(f).toString();
+        }
         ArrayList<String> subs = App.prefs.getBoolean(PREF_AUTO_SUBS, true)
             ? NexusMediaOrganizer.findSidecarSubtitles(cur.localPath) : new ArrayList<>();
 
         Intent in = PlayerActivity.open(this, url, false, new HashMap<>(), subs, cur.title)
-            .putExtra("mime", cur.mime)
             .putExtra("localFile", true)
             .putExtra("localKey", cur.key);
+        if (cur.mime != null && !cur.mime.isEmpty() && !cur.mime.endsWith("/*")) {
+            in.putExtra("mime", cur.mime);
+        }
 
         if ("vlc".equals(engine)) {
             in.putExtra("forceEngine", "vlc").putExtra("useVlc", true);
         } else if ("exo".equals(engine)) {
             in.putExtra("forceEngine", "exo").putExtra("useVlc", false);
         } else {
-            boolean useVlc = "mkv".equals(cur.ext) || "avi".equals(cur.ext) || "ts".equals(cur.ext) || "flv".equals(cur.ext);
+            boolean useVlc = "avi".equals(cur.ext) || "flv".equals(cur.ext) || "wmv".equals(cur.ext)
+                || "divx".equals(cur.ext) || "rmvb".equals(cur.ext) || "vob".equals(cur.ext) || "ogv".equals(cur.ext);
             in.putExtra("useVlc", useVlc);
+            if (!useVlc) in.putExtra("forceEngine", "exo");
         }
 
         if (list.size() > 1 && App.prefs.getBoolean(PREF_AUTO_NEXT, true)) {

@@ -207,21 +207,6 @@ public class TitleActivity extends Home {
             icon(trailer, R.drawable.ic_movie);
             buttons.addView(trailer);
         }
-        TextView wpBtn = chip(v -> WatchPartyManager.showLobbyDialog(this, t.name, "", 0));
-        wpBtn.setText("🍿 Watch Party");
-        wpBtn.setTextColor(TEXT);
-        wpBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(22)));
-        focusable(wpBtn, dp(22));
-        buttons.addView(wpBtn);
-
-        String commentCid = ContentCommentsManager.normalizeContentId(t.id, t.type, t.name);
-        int localCommentCount = ContentCommentsManager.loadLocalComments(this, commentCid).size();
-        TextView commentsChip = chip(v -> scrollToCommentsSection());
-        commentsChip.setText(localCommentCount > 0 ? "💬 Comentarios (" + localCommentCount + ")" : "💬 Comentarios");
-        commentsChip.setTextColor(TEXT);
-        commentsChip.setBackground(roundedCard(CARD_HI, ACCENT_LIGHT, dp(22)));
-        focusable(commentsChip, dp(22));
-        buttons.addView(commentsChip);
         String curReaction = LocalTasteEngine.getUserReactionSync(this, t.id);
         boolean isLiked = LocalTasteEngine.EVENT_LIKE.equals(curReaction);
         boolean isDisliked = LocalTasteEngine.EVENT_DISLIKE.equals(curReaction);
@@ -310,7 +295,6 @@ public class TitleActivity extends Home {
         }
         if (t.series() && !t.episodes.isEmpty()) episodes();
         torrentsSection();
-        commentsSection();
         if (App.tv && refocus && !watch.requestFocus()) col.post(watch::requestFocus);
         refocus = false;
     }
@@ -944,165 +928,6 @@ public class TitleActivity extends Home {
                 for (YouTubeEngine.SubTrack st : b.subtitles) if (!st.url.isEmpty()) subs.add(st.url);
                 in.putStringArrayListExtra("subs", subs);
                 startActivity(in);
-            });
-        });
-    }
-
-    View commentsAnchorView;
-
-    void scrollToCommentsSection() {
-        if (page != null && commentsAnchorView != null) {
-            page.post(() -> page.smoothScrollTo(0, Math.max(0, commentsAnchorView.getTop() - dp(12))));
-        }
-    }
-
-    void commentsSection() {
-        String contentId = ContentCommentsManager.normalizeContentId(t.id, t.type, t.name);
-        String contentType = t.anime ? "anime" : (t.dorama ? "dorama" : (t.series() ? "series" : "movie"));
-
-        View headingView = heading("💬 Comentarios");
-        commentsAnchorView = headingView;
-        col.addView(headingView);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(12), dp(14), dp(12));
-        box.setBackground(roundedCard(CARD, BORDER, dp(14)));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.bottomMargin = dp(18);
-        box.setLayoutParams(blp);
-        col.addView(box);
-
-        TextView ruleNote = text(
-            "Solo texto, emojis normales y emojis raros ✨ (No se permiten fotos ni enlaces · No requiere login)",
-            11.5f, MUTED, false
-        );
-        ruleNote.setPadding(0, 0, 0, dp(8));
-        box.addView(ruleNote);
-
-        // Quick-insert bar for normal & rare/weird Unicode emojis + kaomoji
-        android.widget.HorizontalScrollView emojiScroll = new android.widget.HorizontalScrollView(this);
-        emojiScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout emojiRow = new LinearLayout(this);
-        emojiRow.setGravity(Gravity.CENTER_VERTICAL);
-        emojiScroll.addView(emojiRow);
-        LinearLayout.LayoutParams eslp = new LinearLayout.LayoutParams(-1, -2);
-        eslp.bottomMargin = dp(8);
-        box.addView(emojiScroll, eslp);
-
-        android.widget.EditText commentInput = new android.widget.EditText(this);
-        commentInput.setHint("Escribe tu opinión con texto o emojis (ej: 🔥 ʕ•ᴥ•ʔ ✧･ﾟ:*✧)…");
-        commentInput.setTextColor(TEXT);
-        commentInput.setHintTextColor(MUTED);
-        commentInput.setTextSize(13.5f);
-        commentInput.setMinLines(2);
-        commentInput.setMaxLines(4);
-        commentInput.setGravity(Gravity.TOP | Gravity.START);
-        commentInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        commentInput.setBackground(roundedCard(CARD_HI, BORDER, dp(10)));
-        commentInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
-        box.addView(commentInput, new LinearLayout.LayoutParams(-1, -2));
-
-        for (String em : ContentCommentsManager.QUICK_NORMAL_AND_RARE_EMOJIS) {
-            TextView emBtn = new TextView(this);
-            emBtn.setText(em);
-            emBtn.setTextColor(TEXT);
-            emBtn.setTextSize(13f);
-            emBtn.setPadding(dp(9), dp(6), dp(9), dp(6));
-            emBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(14)));
-            LinearLayout.LayoutParams ebp = new LinearLayout.LayoutParams(-2, -2);
-            ebp.rightMargin = dp(6);
-            emBtn.setLayoutParams(ebp);
-            emBtn.setOnClickListener(v -> {
-                int pos = Math.max(0, commentInput.getSelectionStart());
-                android.text.Editable ed = commentInput.getText();
-                if (ed != null) {
-                    ed.insert(pos, em);
-                }
-            });
-            emojiRow.addView(emBtn);
-        }
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setGravity(Gravity.CENTER_VERTICAL);
-        actionRow.setPadding(0, dp(8), 0, dp(10));
-        TextView charCount = text("0 / 500 · Sin fotos", 11f, MUTED, false);
-        actionRow.addView(charCount, new LinearLayout.LayoutParams(0, -2, 1));
-
-        commentInput.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                int len = s == null ? 0 : s.length();
-                charCount.setText(len + " / 500 · Solo texto y emojis");
-            }
-            @Override public void afterTextChanged(android.text.Editable s) { }
-        });
-
-        TextView sendBtn = text("Publicar 💬", 12.5f, 0xFFFFFFFF, true);
-        sendBtn.setPadding(dp(16), dp(9), dp(16), dp(9));
-        sendBtn.setBackground(rounded(ACCENT, dp(18)));
-        focusable(sendBtn, dp(18));
-        actionRow.addView(sendBtn);
-        box.addView(actionRow);
-
-        LinearLayout commentsList = new LinearLayout(this);
-        commentsList.setOrientation(LinearLayout.VERTICAL);
-        box.addView(commentsList);
-
-        java.util.function.Consumer<List<CloudComment>> renderList = list -> {
-            if (isFinishing()) return;
-            commentsList.removeAllViews();
-            if (list == null || list.isEmpty()) {
-                TextView empty = text("Sé el primero en comentar este título con tus emojis favoritos ✨", 12f, MUTED, false);
-                empty.setPadding(0, dp(4), 0, dp(4));
-                commentsList.addView(empty);
-                return;
-            }
-            for (CloudComment c : list) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(11), dp(9), dp(11), dp(9));
-                row.setBackground(roundedCard(CARD_HI, BORDER, dp(10)));
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                rlp.bottomMargin = dp(7);
-                row.setLayoutParams(rlp);
-
-                LinearLayout topRow = new LinearLayout(this);
-                topRow.setGravity(Gravity.CENTER_VERTICAL);
-                String badgePrefix = c.getAuthorBadge().isEmpty() ? "" : (c.getAuthorBadge() + " ");
-                TextView authTv = text(badgePrefix + c.getAuthorName(), 12f, c.getAuthorBadge().isEmpty() ? ACCENT_LIGHT : AMBER, true);
-                topRow.addView(authTv, new LinearLayout.LayoutParams(0, -2, 1));
-                TextView timeTv = text(
-                    ContentCommentsManager.formatTimestamp(c.getCreatedAt()) + (c.getSyncedToCloud() ? " · ☁" : ""),
-                    10.5f, MUTED, false
-                );
-                topRow.addView(timeTv);
-                row.addView(topRow);
-
-                TextView msgTv = text(c.getText(), 13f, TEXT, false);
-                msgTv.setPadding(0, dp(4), 0, 0);
-                row.addView(msgTv);
-                commentsList.addView(row);
-            }
-        };
-
-        renderList.accept(ContentCommentsManager.loadLocalComments(this, contentId));
-        ContentCommentsManager.loadAndSyncComments(this, contentId, merged -> {
-            renderList.accept(merged);
-            return kotlin.Unit.INSTANCE;
-        });
-
-        sendBtn.setOnClickListener(v -> {
-            String raw = commentInput.getText().toString();
-            sendBtn.setEnabled(false);
-            ContentCommentsManager.submitComment(this, contentId, t.name, contentType, raw, (ok, msg, updatedList) -> {
-                sendBtn.setEnabled(true);
-                toast(msg);
-                if (ok) {
-                    commentInput.setText("");
-                    renderList.accept(updatedList);
-                }
-                return kotlin.Unit.INSTANCE;
             });
         });
     }

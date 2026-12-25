@@ -42,11 +42,6 @@ data class NexusControlUiState(
     val adminMessage: String = "",
     val adminTarget: AdminVipTarget? = null,
     val adminUsers: List<AdminVipTarget> = emptyList(),
-    val publicRooms: List<WatchRoom> = emptyList(),
-    val myRooms: List<WatchRoom> = emptyList(),
-    val roomsBusy: Boolean = false,
-    val roomsMessage: String = "",
-    val activeJoinedRoom: WatchRoom? = null,
     val tasteGenres: List<LocalTasteEngine.TasteLabel> = emptyList(),
     val tasteTags: List<LocalTasteEngine.TasteLabel> = emptyList()
 )
@@ -86,16 +81,6 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 emptyList()
             }
-            val pubRooms = if (loadedState is VipStatusState.Loaded) {
-                WatchRoomsManager.fetchPublicRooms(ctx).getOrDefault(_uiState.value.publicRooms)
-            } else {
-                emptyList()
-            }
-            val myRoomsList = if (loadedState is VipStatusState.Loaded) {
-                WatchRoomsManager.fetchMyRooms(ctx).getOrDefault(_uiState.value.myRooms)
-            } else {
-                emptyList()
-            }
             if (loadedState is VipStatusState.Loaded) {
                 runCatching { LocalTasteEngine.syncFromNhost(ctx) }
             }
@@ -127,8 +112,6 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                         else -> VipStatusState.SignedOut
                     },
                     adminUsers = adminList,
-                    publicRooms = pubRooms,
-                    myRooms = myRoomsList,
                     tasteGenres = topGenres,
                     tasteTags = topTags
                 )
@@ -400,6 +383,34 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun updatePublicProfile(input: ProfileEditInput) {
+        val ctx = getApplication<Application>()
+        if (_uiState.value.vipBusy) return
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Guardando tu perfil único en Nexus OS…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = NhostVipManager.updatePublicProfile(ctx, input)
+            res.fold(
+                onSuccess = { acc ->
+                    val tag = if (acc.username.isNotBlank()) " (@${acc.username})" else ""
+                    val okMsg = "✓ Perfil guardado$tag"
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipState = VipStatusState.Loaded(acc),
+                            vipMessage = okMsg
+                        )
+                    }
+                    postMessage(okMsg)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "No se pudo guardar tu perfil."
+                    _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
+                    postMessage(msg)
+                }
+            )
+        }
+    }
+
     fun updateProfilePreferences(preferredLanguage: String, avatarUrl: String) {
         val ctx = getApplication<Application>()
         if (_uiState.value.vipBusy) return
@@ -439,9 +450,6 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     vipState = state,
                     adminTarget = null,
                     adminUsers = emptyList(),
-                    publicRooms = emptyList(),
-                    myRooms = emptyList(),
-                    activeJoinedRoom = null,
                     adminMessage = "",
                     vipMessage = "Sesión de Nexus OS cerrada.",
                     tasteGenres = emptyList(),
@@ -611,155 +619,6 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                 }
             )
         }
-    }
-
-    fun refreshRooms(showFeedback: Boolean = false) {
-        val ctx = getApplication<Application>()
-        if (_uiState.value.roomsBusy) return
-        _uiState.update { it.copy(roomsBusy = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val pubRes = WatchRoomsManager.fetchPublicRooms(ctx)
-            val myRes = WatchRoomsManager.fetchMyRooms(ctx)
-            val pubList = pubRes.getOrDefault(_uiState.value.publicRooms)
-            val myList = myRes.getOrDefault(_uiState.value.myRooms)
-            val errMsg = pubRes.exceptionOrNull()?.message ?: myRes.exceptionOrNull()?.message ?: ""
-            _uiState.update {
-                it.copy(
-                    roomsBusy = false,
-                    publicRooms = pubList,
-                    myRooms = myList,
-                    roomsMessage = if (errMsg.isNotEmpty()) errMsg else if (showFeedback) "✓ ${pubList.size} salas públicas actualizadas" else it.roomsMessage
-                )
-            }
-            if (showFeedback && errMsg.isEmpty()) postMessage("✓ ${pubList.size} salas públicas disponibles")
-            else if (showFeedback && errMsg.isNotEmpty()) postMessage(errMsg)
-        }
-    }
-
-    fun createWatchRoom(
-        title: String,
-        description: String,
-        videoUrl: String,
-        episodeList: List<WatchRoomEpisode>,
-        isPublic: Boolean
-    ) {
-        val ctx = getApplication<Application>()
-        if (_uiState.value.roomsBusy) return
-        _uiState.update { it.copy(roomsBusy = true, roomsMessage = "Creando sala en Nexus OS…") }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = WatchRoomsManager.createRoom(ctx, title, description, videoUrl, episodeList, isPublic)
-            res.fold(
-                onSuccess = { room ->
-                    val pubList = WatchRoomsManager.fetchPublicRooms(ctx).getOrDefault(_uiState.value.publicRooms)
-                    val myList = WatchRoomsManager.fetchMyRooms(ctx).getOrDefault(_uiState.value.myRooms)
-                    val msg = "✓ Sala «${room.title}» creada (Código: ${room.inviteCode})"
-                    _uiState.update {
-                        it.copy(
-                            roomsBusy = false,
-                            publicRooms = pubList,
-                            myRooms = myList,
-                            roomsMessage = msg,
-                            activeJoinedRoom = room
-                        )
-                    }
-                    postMessage(msg)
-                },
-                onFailure = { err ->
-                    val msg = err.message ?: "No se pudo crear la sala."
-                    _uiState.update { it.copy(roomsBusy = false, roomsMessage = msg) }
-                    postMessage(msg)
-                }
-            )
-        }
-    }
-
-    fun joinRoomByCode(codeOrLink: String) {
-        val ctx = getApplication<Application>()
-        if (_uiState.value.roomsBusy) return
-        _uiState.update { it.copy(roomsBusy = true, roomsMessage = "Uniéndose a la sala…") }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = WatchRoomsManager.joinRoomByInviteCode(ctx, codeOrLink)
-            res.fold(
-                onSuccess = { room ->
-                    val myList = WatchRoomsManager.fetchMyRooms(ctx).getOrDefault(_uiState.value.myRooms)
-                    val msg = "✓ Unido a «${room.title}»"
-                    _uiState.update {
-                        it.copy(
-                            roomsBusy = false,
-                            myRooms = myList,
-                            roomsMessage = msg,
-                            activeJoinedRoom = room
-                        )
-                    }
-                    postMessage(msg)
-                },
-                onFailure = { err ->
-                    val msg = err.message ?: "No se pudo entrar a la sala."
-                    _uiState.update { it.copy(roomsBusy = false, roomsMessage = msg) }
-                    postMessage(msg)
-                }
-            )
-        }
-    }
-
-    fun joinRoomById(roomId: String) {
-        val ctx = getApplication<Application>()
-        if (_uiState.value.roomsBusy) return
-        _uiState.update { it.copy(roomsBusy = true, roomsMessage = "Conectando a la sala…") }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = WatchRoomsManager.joinRoomById(ctx, roomId)
-            res.fold(
-                onSuccess = { room ->
-                    val myList = WatchRoomsManager.fetchMyRooms(ctx).getOrDefault(_uiState.value.myRooms)
-                    _uiState.update {
-                        it.copy(
-                            roomsBusy = false,
-                            myRooms = myList,
-                            roomsMessage = "✓ Conectado a «${room.title}»",
-                            activeJoinedRoom = room
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    val msg = err.message ?: "No se pudo conectar a la sala."
-                    _uiState.update { it.copy(roomsBusy = false, roomsMessage = msg) }
-                    postMessage(msg)
-                }
-            )
-        }
-    }
-
-    fun deleteWatchRoom(roomId: String) {
-        val ctx = getApplication<Application>()
-        if (_uiState.value.roomsBusy) return
-        _uiState.update { it.copy(roomsBusy = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = WatchRoomsManager.deleteRoom(ctx, roomId)
-            res.fold(
-                onSuccess = {
-                    val pubList = WatchRoomsManager.fetchPublicRooms(ctx).getOrDefault(_uiState.value.publicRooms)
-                    val myList = WatchRoomsManager.fetchMyRooms(ctx).getOrDefault(_uiState.value.myRooms)
-                    _uiState.update {
-                        it.copy(
-                            roomsBusy = false,
-                            publicRooms = pubList,
-                            myRooms = myList,
-                            roomsMessage = "Sala cerrada y eliminada."
-                        )
-                    }
-                    postMessage("Sala eliminada")
-                },
-                onFailure = { err ->
-                    val msg = err.message ?: "Solo el anfitrión puede eliminar esta sala."
-                    _uiState.update { it.copy(roomsBusy = false, roomsMessage = msg) }
-                    postMessage(msg)
-                }
-            )
-        }
-    }
-
-    fun consumeJoinedRoom() {
-        _uiState.update { it.copy(activeJoinedRoom = null) }
     }
 
     fun consumeSnack() {

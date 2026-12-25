@@ -29,6 +29,7 @@ public class DownloadsActivity extends Home {
     }
 
     private final Map<String, Row> rows = new HashMap<>();
+    private final Map<String, Boolean> sectionExpanded = new HashMap<>();
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             tick();
@@ -67,6 +68,18 @@ public class DownloadsActivity extends Home {
             hint.setPadding(0, 0, 0, dp(10));
             col.addView(hint);
         }
+        TextView linkBtn = text("🔗 Pegar enlace  ·  Reproducir o Descargar", sp(13, 12), 0xFF061326, true);
+        linkBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        linkBtn.setMinHeight(dp(48));
+        linkBtn.setGravity(Gravity.CENTER_VERTICAL);
+        linkBtn.setBackground(rounded(0xFF38BDF8, dp(12)));
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(-1, -2);
+        lblp.bottomMargin = dp(8);
+        linkBtn.setLayoutParams(lblp);
+        focusable(linkBtn, dp(12));
+        linkBtn.setOnClickListener(v -> showLinkPlayDownloadDialog());
+        col.addView(linkBtn);
+
         TextView nearbyBtn = text("📡 " + App.t(R.string.nearby_share_title) + "  ·  " + App.t(R.string.nearby_share_help), sp(13, 12), 0xFFFFFFFF, true);
         nearbyBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
         nearbyBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
@@ -144,10 +157,66 @@ public class DownloadsActivity extends Home {
         col.addView(threadCard);
         AnimUtil.staggerIn(threadCard, 0);
 
-        for (int idx = 0; idx < list.size(); idx++) {
-            View c = card(list.get(idx));
-            col.addView(c);
-            AnimUtil.staggerIn(c, idx + 1);
+        // Agrupar por secciones y ordenar dentro de cada una de lo más nuevo a lo más viejo
+        Map<String, java.util.ArrayList<Downloads.Item>> grouped = new java.util.LinkedHashMap<>();
+        for (String key : Downloads.SECTION_ORDER) {
+            grouped.put(key, new java.util.ArrayList<>());
+        }
+        for (Downloads.Item item : list) {
+            String cat = Downloads.classifyCategory(item);
+            java.util.ArrayList<Downloads.Item> bucket = grouped.get(cat);
+            if (bucket == null) bucket = grouped.get(Downloads.CAT_OTHER);
+            if (bucket != null) bucket.add(item);
+        }
+
+        int animIdx = 1;
+        for (String cat : Downloads.SECTION_ORDER) {
+            java.util.ArrayList<Downloads.Item> rawBucket = grouped.get(cat);
+            if (rawBucket == null || rawBucket.isEmpty()) continue;
+            java.util.List<Downloads.Item> bucket = Downloads.sortNewestFirst(rawBucket);
+            if (!sectionExpanded.containsKey(cat)) {
+                sectionExpanded.put(cat, true);
+            }
+            boolean isOpen = Boolean.TRUE.equals(sectionExpanded.get(cat));
+
+            LinearLayout secHeader = new LinearLayout(this);
+            secHeader.setGravity(Gravity.CENTER_VERTICAL);
+            secHeader.setPadding(dp(12), dp(10), dp(12), dp(10));
+            secHeader.setMinimumHeight(dp(48));
+            secHeader.setBackground(roundedCard(CARD_HI, isOpen ? 0x6638BDF8 : BORDER, dp(12)));
+            LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(-1, -2);
+            shlp.topMargin = dp(8);
+            shlp.bottomMargin = dp(5);
+            secHeader.setLayoutParams(shlp);
+            secHeader.setTag("dl_section_" + cat);
+            focusable(secHeader, dp(12));
+
+            TextView arrow = text(isOpen ? "⌄" : ">", sp(16, 15), ACCENT_LIGHT, true);
+            arrow.setPadding(0, 0, dp(10), 0);
+            secHeader.addView(arrow);
+
+            TextView secTitle = text(Downloads.sectionLabel(cat), sp(14, 13), TEXT, true);
+            secHeader.addView(secTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView countBadge = text(String.valueOf(bucket.size()), sp(11.5f, 11), ACCENT_LIGHT, true);
+            countBadge.setPadding(dp(9), dp(3), dp(9), dp(3));
+            countBadge.setBackground(rounded(0x2838BDF8, dp(10)));
+            secHeader.addView(countBadge);
+
+            secHeader.setOnClickListener(v -> {
+                sectionExpanded.put(cat, !isOpen);
+                rebuild();
+            });
+            col.addView(secHeader);
+            AnimUtil.staggerIn(secHeader, animIdx++);
+
+            if (isOpen) {
+                for (Downloads.Item it : bucket) {
+                    View c = card(it);
+                    col.addView(c);
+                    AnimUtil.staggerIn(c, animIdx++);
+                }
+            }
         }
         View first = firstCard;
         if (App.tv && first != null && !skipFocus && !first.requestFocus()) col.post(first::requestFocus);
@@ -194,6 +263,13 @@ public class DownloadsActivity extends Home {
         where.setMaxLines(2);   // the whole path: a long one wraps instead of being cut in the middle
         where.setEllipsize(TextUtils.TruncateAt.END);
         if (!where.getText().toString().isEmpty()) mid.addView(where);
+        long tsMs = Downloads.effectiveTimestampMs(it);
+        if (tsMs > 0L) {
+            String dateStr = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(tsMs));
+            TextView dateTv = text("🕒 " + dateStr, sp(10, 9.5f), 0xFF94A3B8, false);
+            dateTv.setPadding(0, dp(2), 0, 0);
+            mid.addView(dateTv);
+        }
 
         LinearLayout stats = new LinearLayout(this);
         stats.setGravity(Gravity.CENTER_VERTICAL);
@@ -327,31 +403,141 @@ public class DownloadsActivity extends Home {
                     return;
                 }
                 toast(App.t(R.string.dl_playing_partial, it.percent()));
-                startActivity(PlayerActivity.open(this, uri, false, new HashMap<>(), new java.util.ArrayList<>(), it.name)
-                    .putExtra("mime", Downloads.mimeOf(it.ext))
-                    .putExtra("localFile", true)
-                    .putExtra("useVlc", true));
+                NexusPlayerActivity.openLocalFile(this, uri, it.name, Downloads.mimeOf(it.ext), it.out);
             });
         });
     }
 
-    /** In the app's own player. */
+    /** In Nexus Player. */
     void play(Downloads.Item it) {
-        if (it.out.isEmpty()) {
+        String target = (it.out != null && !it.out.isEmpty()) ? it.out : Downloads.pathOf(it);
+        if (target == null || target.isEmpty()) {
             toast(App.t(R.string.dl_file_missing));
             return;
         }
-        if (!it.out.startsWith("content://")) {
-            java.io.File f = new java.io.File(it.out);
+        String uri;
+        if (target.startsWith("content://")) {
+            uri = target;
+        } else {
+            java.io.File f = new java.io.File(target);
             if (!f.exists() || f.length() == 0) {
                 toast(App.t(R.string.dl_file_missing));
                 return;
             }
+            uri = android.net.Uri.fromFile(f).toString();
         }
-        String uri = it.out.startsWith("content://") ? it.out : android.net.Uri.fromFile(new java.io.File(it.out)).toString();
-        startActivity(PlayerActivity.open(this, uri, false, new HashMap<>(), new java.util.ArrayList<>(), it.name)
-            .putExtra("mime", Downloads.mimeOf(it.ext))
-            .putExtra("localFile", true)
-            .putExtra("useVlc", true));
+        NexusPlayerActivity.openLocalFile(this, uri, it.name, Downloads.mimeOf(it.ext), target);
+    }
+
+    /** Permite pegar cualquier enlace (MP4, M3U8, MPD, YouTube, TikTok, Vimeo, SoundCloud, Magnet) para reproducir o descargar. */
+    void showLinkPlayDownloadDialog() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("https://... o magnet:?xt=...");
+        input.setSingleLine(true);
+        input.setTextColor(TEXT);
+        input.setHintTextColor(MUTED);
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        input.setBackground(roundedCard(CARD_HI, BORDER, dp(10)));
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                android.content.ClipData cd = cm.getPrimaryClip();
+                if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
+                    String clip = cd.getItemAt(0).getText().toString().trim();
+                    if (clip.contains("http://") || clip.contains("https://") || clip.startsWith("magnet:")) {
+                        input.setText(NexusLinkDownloader.extractFirstUrl(clip));
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(4));
+        TextView hint = text("Compatible con MP4, MKV, HLS (.m3u8), DASH (.mpd), YouTube, TikTok, Vimeo, SoundCloud, Bandcamp y Magnet.", 11.5f, MUTED, false);
+        hint.setPadding(0, 0, 0, dp(8));
+        box.addView(hint);
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
+
+        new AlertDialog.Builder(this)
+            .setTitle("🔗 Reproducir o Descargar enlace")
+            .setView(box)
+            .setPositiveButton("Analizar", (d, w) -> {
+                String raw = input.getText().toString().trim();
+                if (raw.isEmpty()) {
+                    toast("Pega un enlace válido primero");
+                    return;
+                }
+                toast("⏳ Analizando enlace…");
+                App.io.execute(() -> {
+                    NexusLinkDownloader.ResolvedLink res = NexusLinkDownloader.analyzeUrl(raw);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (res.streams.isEmpty()) {
+                            toast(res.error.isEmpty() ? "No se encontró video ni audio en este enlace" : res.error);
+                            return;
+                        }
+                        showResolvedLinkActions(res);
+                    });
+                });
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
+    }
+
+    private void showResolvedLinkActions(NexusLinkDownloader.ResolvedLink res) {
+        String[] labels = new String[res.streams.size()];
+        for (int i = 0; i < res.streams.size(); i++) {
+            labels[i] = res.streams.get(i).label;
+        }
+        String dlgTitle = res.title.isEmpty() ? "Enlace detectado" : res.title;
+        new AlertDialog.Builder(this)
+            .setTitle(dlgTitle)
+            .setItems(labels, (d, idx) -> {
+                NexusLinkDownloader.DownloadOption opt = res.streams.get(idx);
+                new AlertDialog.Builder(this)
+                    .setTitle(opt.label)
+                    .setItems(new String[]{"▶ Reproducir ahora", "⬇ Descargar"}, (d2, actIdx) -> {
+                        String safeName = dlgTitle.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+                        if (safeName.isEmpty()) safeName = "NEXUS_Video";
+                        if (actIdx == 0) {
+                            if (opt.isTorrent) {
+                                AddonPlayHelper.streamAndDownloadTorrent(this, safeName, opt.url, opt.infoHash, 0);
+                            } else {
+                                HashMap<String, String> hdrs = new HashMap<>();
+                                try {
+                                    org.json.JSONObject jo = new org.json.JSONObject(opt.headersJson);
+                                    java.util.Iterator<String> keys = jo.keys();
+                                    while (keys.hasNext()) {
+                                        String k = keys.next();
+                                        hdrs.put(k, jo.optString(k, ""));
+                                    }
+                                } catch (Throwable ignored) { }
+                                startActivity(PlayerActivity.open(this, opt.url, opt.isDash, hdrs, new java.util.ArrayList<>(), safeName));
+                            }
+                        } else {
+                            if (opt.isTorrent) {
+                                Downloads.enqueueTorrent(safeName, opt.url, opt.infoHash, 0);
+                                toast("⬇ Torrent agregado a Descargas");
+                            } else if (opt.audioUrl != null && !opt.audioUrl.isEmpty()) {
+                                Downloads.enqueueAv(opt.url, opt.audioUrl, opt.headersJson, safeName, opt.height, opt.ext);
+                                toast("⬇ Descarga iniciada: " + safeName);
+                            } else {
+                                Downloads.Plan plan = new Downloads.Plan();
+                                plan.ext = opt.ext == null ? "" : opt.ext;
+                                plan.height = opt.height;
+                                plan.audioOnly = opt.isAudioOnly;
+                                if (opt.isDash) plan.kind = "dash";
+                                Downloads.enqueue(opt.url, opt.headersJson, safeName, opt.isDash, plan);
+                                toast("⬇ Descarga iniciada: " + safeName);
+                            }
+                            rebuild();
+                        }
+                    })
+                    .setNegativeButton(R.string.home_close, null)
+                    .show();
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
     }
 }

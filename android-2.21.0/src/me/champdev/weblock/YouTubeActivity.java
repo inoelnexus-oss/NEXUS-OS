@@ -56,9 +56,10 @@ public class YouTubeActivity extends Home {
         {"shorts", "Shorts"},
         {"posts", "Publicaciones"},
         {"subscriptions", "Suscripciones"},
+        {"watch_later", "Ver Más Tarde"},
         {"channels", "Canales"},
         {"history", "Historial"},
-        {"account", "Cuenta y Addons"}
+        {"account", "Mi Cuenta"}
     };
 
     private static final String[][] CATEGORIES = {
@@ -778,8 +779,8 @@ public class YouTubeActivity extends Home {
         infoCol.setPadding(account.avatarUrl.isEmpty() ? 0 : dp(12), 0, 0, 0);
         infoCol.addView(text(account.loggedIn ? ("Cuenta enlazada: " + account.name) : "Enlazar Cuenta de YouTube", 16f, TEXT, true));
         infoCol.addView(text(account.loggedIn
-            ? ((account.handle.isEmpty() ? "Sesión activa vía cookies Google/YouTube" : account.handle) + " · Suscripciones, Historial y Para Ti activos")
-            : "Inicia sesión para controlar suscripciones, historial, Ver Más Tarde y recomendaciones personales 100% sin anuncios.",
+            ? ((account.handle.isEmpty() ? "Sesión activa vía cookies Google/YouTube" : account.handle) + " · Suscripciones, Historial, Likes y Comentarios activos")
+            : "Inicia sesión para comentar, dar Me gusta, guardar videos en Ver Más Tarde, gestionar suscripciones y administrar tu cuenta de YouTube.",
             12f, MUTED, false));
         top.addView(infoCol, new LinearLayout.LayoutParams(0, -2, 1));
         acctCard.addView(top);
@@ -836,6 +837,26 @@ public class YouTubeActivity extends Home {
         alp.bottomMargin = dp(12);
         resultsWrap.addView(acctCard, alp);
 
+        // 1b) Full YouTube Account & Studio Management Portals
+        resultsWrap.addView(heading("Administrar mi cuenta de YouTube", "Como en la app oficial, con tu sesión actual"));
+        String[][] portals = {
+            {"Mi cuenta Google", "Seguridad, datos y privacidad de tu cuenta", "https://myaccount.google.com/"},
+            {"Mi canal / Tú", "Perfil, actividad y accesos rápidos de YouTube", "https://m.youtube.com/feed/you"},
+            {"YouTube Studio", "Videos, estadísticas, comentarios y monetización", "https://studio.youtube.com/"},
+            {"Mis suscripciones", "Administra los canales que sigues y notificaciones", "https://m.youtube.com/feed/subscriptions"},
+            {"Playlists y Ver Más Tarde", "Listas de reproducción guardadas y creadas", "https://m.youtube.com/feed/library"},
+            {"Historial", "Administra o pausa tu historial de reproducción", "https://m.youtube.com/feed/history"},
+            {"Videos que me gustaron", "Tu colección completa de Me gusta", "https://m.youtube.com/playlist?list=LL"},
+            {"YouTube completo", "Abre la versión web completa con tu cuenta", "https://m.youtube.com/"}
+        };
+        for (String[] portal : portals) {
+            final String pTitle = portal[0];
+            final String pSub = portal[1];
+            final String pUrl = portal[2];
+            addAddonStatusRow(pTitle, pSub, true, () ->
+                startActivity(WebActivity.open(this, pTitle, pUrl, pUrl).putExtra("showUrlBar", true)), "ABRIR →");
+        }
+
         // 2) SponsorBlock Auto-Skip Setting
         final boolean[] sbOn = {App.prefs.getBoolean("ytSponsorBlock", true)};
         LinearLayout sbCard = new LinearLayout(this);
@@ -866,7 +887,7 @@ public class YouTubeActivity extends Home {
         resultsWrap.addView(heading("Motor NEXUS Video & Addons de YouTube", "NEXUS Video · Stremio · Seanime · Kodi · CloudStream"));
         addAddonStatusRow(
             "NEXUS Video · Extractor Nativo HD/4K",
-            "Motor principal sin anuncios para reproducción HD/4K, HLS y descargas MP4/M4A (con failover multicliente)",
+            "Motor principal para reproducción HD/4K, HLS y descargas MP4/M4A (con failover multicliente)",
             true,
             () -> toast("✓ Motor Nativo NEXUS Video activo en YouTube")
         );
@@ -907,6 +928,10 @@ public class YouTubeActivity extends Home {
     }
 
     private void addAddonStatusRow(String name, String sub, boolean enabled, Runnable onClick) {
+        addAddonStatusRow(name, sub, enabled, onClick, enabled ? "ACTIVO" : "PAUSADO");
+    }
+
+    private void addAddonStatusRow(String name, String sub, boolean enabled, Runnable onClick, String badgeText) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -921,7 +946,7 @@ public class YouTubeActivity extends Home {
         colInfo.addView(sTv);
         row.addView(colInfo, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView st = text(enabled ? "ACTIVO" : "PAUSADO", 11f, enabled ? 0xFF4ADE80 : MUTED, true);
+        TextView st = text(badgeText, 11f, enabled ? 0xFF4ADE80 : MUTED, true);
         row.addView(st);
         row.setOnClickListener(v -> onClick.run());
         focusable(row, dp(12));
@@ -1027,9 +1052,28 @@ public class YouTubeActivity extends Home {
         TextView playBtn = miniAction("▶ Ver", 0xFFFF2D55, true, btn -> playVideo(v));
         acts.addView(playBtn);
 
-        TextView infoBtn = miniAction("💬 Info", 0xFF34D399, false, btn -> showVideoDetailDialog(v));
+        TextView infoBtn = miniAction("Info / Comentar", 0xFF34D399, false, btn -> showVideoDetailDialog(v));
         infoBtn.setContentDescription("Descripción, likes y comentarios");
         acts.addView(infoBtn);
+
+        final boolean[] cardLiked = {false};
+        LinearLayout likeQuick = makeThumbButton(R.drawable.ic_thumb_up_outline, "", TEXT, null);
+        likeQuick.setContentDescription("Me gusta");
+        likeQuick.setOnClickListener(btn -> requireLoginForAction("dar Me gusta", () -> {
+            cardLiked[0] = !cardLiked[0];
+            String action = cardLiked[0] ? "LIKE" : "INDIFFERENT";
+            updateThumbButton(likeQuick, cardLiked[0] ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline,
+                "", cardLiked[0] ? 0xFF4ADE80 : TEXT, cardLiked[0] ? 0x2622C55E : CARD_HI, cardLiked[0] ? 0xFF4ADE80 : BORDER);
+            App.io.execute(() -> {
+                boolean ok = YouTubeEngine.likeVideo(v.videoId, action);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        toast(ok ? (cardLiked[0] ? "Me gusta guardado en YouTube" : "Me gusta quitado") : "No se pudo actualizar Me gusta");
+                    }
+                });
+            });
+        }));
+        acts.addView(likeQuick);
 
         TextView tvBtn = miniAction("📺 TV", 0xFF818CF8, false, btn -> castVideo(v));
         tvBtn.setContentDescription("Transmitir a la TV");
@@ -1040,7 +1084,7 @@ public class YouTubeActivity extends Home {
         acts.addView(dlBtn);
 
         if (!v.channelId.isEmpty()) {
-            TextView chBtn = miniAction("📺 Canal", TEXT, false, btn -> {
+            TextView chBtn = miniAction("Canal", TEXT, false, btn -> {
                 openChannelId = v.channelId;
                 channelSubTab = "videos";
                 build();
@@ -1049,13 +1093,13 @@ public class YouTubeActivity extends Home {
         }
 
         final boolean[] inWl = {YouTubeEngine.isInWatchLater(v.videoId)};
-        TextView wlBtn = miniAction(inWl[0] ? "✓" : "⏰", inWl[0] ? 0xFF4ADE80 : MUTED, false, btn -> {
+        TextView wlBtn = miniAction(inWl[0] ? "✓ Guardado" : "+ Lista", inWl[0] ? 0xFF4ADE80 : MUTED, false, btn -> {
             inWl[0] = YouTubeEngine.toggleWatchLater(v);
-            ((TextView) btn).setText(inWl[0] ? "✓" : "⏰");
+            ((TextView) btn).setText(inWl[0] ? "✓ Guardado" : "+ Lista");
             ((TextView) btn).setTextColor(inWl[0] ? 0xFF4ADE80 : MUTED);
             toast(inWl[0] ? "Guardado en Ver Más Tarde" : "Quitado de Ver Más Tarde");
         });
-        wlBtn.setContentDescription("Ver más tarde");
+        wlBtn.setContentDescription("Guardar en Ver más tarde");
         acts.addView(wlBtn);
 
         actScroll.addView(acts);
@@ -1084,6 +1128,44 @@ public class YouTubeActivity extends Home {
         t.setOnClickListener(click);
         focusable(t, dp(12));
         return t;
+    }
+
+    private LinearLayout makeThumbButton(int iconRes, String label, int color, View.OnClickListener click) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER);
+        box.setMinimumHeight(dp(48));
+        box.setMinimumWidth(dp(48));
+        box.setPadding(dp(12), dp(6), dp(12), dp(6));
+        box.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(6);
+        box.setLayoutParams(lp);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(color);
+        iv.setContentDescription(label.isEmpty() ? "Valoración" : label);
+        box.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView tv = text(label, 12f, color, true);
+        tv.setPadding(label.isEmpty() ? 0 : dp(6), 0, 0, 0);
+        tv.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        box.addView(tv);
+        if (click != null) box.setOnClickListener(click);
+        focusable(box, dp(12));
+        return box;
+    }
+
+    private void updateThumbButton(LinearLayout box, int iconRes, String label, int tintColor, int bgColor, int strokeColor) {
+        if (box == null || box.getChildCount() < 2) return;
+        ImageView iv = (ImageView) box.getChildAt(0);
+        TextView tv = (TextView) box.getChildAt(1);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(tintColor);
+        tv.setText(label);
+        tv.setTextColor(tintColor);
+        tv.setPadding(label.isEmpty() ? 0 : dp(6), 0, 0, 0);
+        tv.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        box.setBackground(roundedCard(bgColor, strokeColor, dp(12)));
     }
 
     private View channelCard(YouTubeEngine.ChannelItem c) {
@@ -1642,6 +1724,10 @@ public class YouTubeActivity extends Home {
                 String tag = st.langCode != null && !st.langCode.isEmpty() ? ("_" + st.langCode) : "";
                 String subUrl = YouTubeEngine.ensureSubtitleUrlFormat(st.url, fmt);
                 Downloads.Item dl = Downloads.enqueue(subUrl, "{}", baseName + tag + "_subs", false, plan);
+                if (dl != null) {
+                    dl.category = Downloads.CAT_SUBTITLES;
+                    App.io.execute(Downloads::save);
+                }
                 toast(dl != null
                     ? ("⬇ Subtítulo ." + fmt.toUpperCase(Locale.US) + " (" + st.label + ") → " + Downloads.folder())
                     : "No se pudo descargar el subtítulo.");
@@ -1683,10 +1769,11 @@ public class YouTubeActivity extends Home {
             dl = Downloads.enqueue(opt.url, opt.headersJson, baseName, false, plan);
         }
         if (dl != null) {
+            dl.category = Downloads.CAT_YOUTUBE;
             if (opt.sizeBytes > 0L && dl.total <= 0L) {
                 dl.total = opt.sizeBytes;
-                App.io.execute(Downloads::save);
             }
+            App.io.execute(Downloads::save);
             toast("⬇ Descargando (" + opt.label + ") → " + Downloads.folder());
         } else {
             toast("No se pudo iniciar la descarga.");
@@ -1815,10 +1902,18 @@ public class YouTubeActivity extends Home {
 
         LinearLayout foot = new LinearLayout(this);
         foot.setGravity(Gravity.CENTER_VERTICAL);
-        String likesStr = p.likesText.isEmpty() ? "👍 Me gusta" : ("👍 " + p.likesText);
-        TextView likesTv = text(likesStr, 12f, MUTED, false);
-        foot.addView(likesTv, new LinearLayout.LayoutParams(0, -2, 1));
-        String cLbl = "💬 Comentarios" + (p.commentsCountText.isEmpty() ? "" : " (" + p.commentsCountText + ")");
+        LinearLayout likeMeta = new LinearLayout(this);
+        likeMeta.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView pThumb = new ImageView(this);
+        pThumb.setImageResource(R.drawable.ic_thumb_up_outline);
+        pThumb.setColorFilter(MUTED);
+        pThumb.setContentDescription("Me gusta");
+        likeMeta.addView(pThumb, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView likesTv = text(p.likesText.isEmpty() ? "Me gusta" : p.likesText, 12f, MUTED, false);
+        likesTv.setPadding(dp(6), 0, 0, 0);
+        likeMeta.addView(likesTv);
+        foot.addView(likeMeta, new LinearLayout.LayoutParams(0, -2, 1));
+        String cLbl = "Comentarios" + (p.commentsCountText.isEmpty() ? "" : " (" + p.commentsCountText + ")");
         TextView cBtn = miniAction(cLbl, ACCENT_LIGHT, false, btn ->
             openCommentsDialog("", p.channelName + " · Publicación", p.commentsContinuation, p.createCommentParams));
         foot.addView(cBtn);
@@ -1919,16 +2014,18 @@ public class YouTubeActivity extends Home {
                 actRow.setPadding(0, 0, 0, dp(8));
 
                 final String[] likeSt = {detail.likeStatus.isEmpty() ? "INDIFFERENT" : detail.likeStatus};
-                TextView likeBtn = miniAction("👍 " + (detail.likesText.isEmpty() ? "Me gusta" : detail.likesText),
-                    "LIKE".equals(likeSt[0]) ? 0xFF4ADE80 : TEXT, false, null);
-                TextView disBtn = miniAction("👎", "DISLIKE".equals(likeSt[0]) ? 0xFFF87171 : MUTED, false, null);
+                final String likeLbl = detail.likesText.isEmpty() ? "Me gusta" : detail.likesText;
+                LinearLayout likeBtn = makeThumbButton(R.drawable.ic_thumb_up_outline, likeLbl, TEXT, null);
+                likeBtn.setContentDescription("Me gusta");
+                LinearLayout disBtn = makeThumbButton(R.drawable.ic_thumb_down_outline, "", MUTED, null);
+                disBtn.setContentDescription("No me gusta");
                 Runnable refreshLikes = () -> {
                     boolean liked = "LIKE".equals(likeSt[0]);
                     boolean dis = "DISLIKE".equals(likeSt[0]);
-                    likeBtn.setTextColor(liked ? 0xFF4ADE80 : TEXT);
-                    likeBtn.setBackground(roundedCard(liked ? 0x2622C55E : CARD_HI, liked ? 0xFF4ADE80 : BORDER, dp(12)));
-                    disBtn.setTextColor(dis ? 0xFFF87171 : MUTED);
-                    disBtn.setBackground(roundedCard(dis ? 0x26EF4444 : CARD_HI, dis ? 0xFFF87171 : BORDER, dp(12)));
+                    updateThumbButton(likeBtn, liked ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline,
+                        likeLbl, liked ? 0xFF4ADE80 : TEXT, liked ? 0x2622C55E : CARD_HI, liked ? 0xFF4ADE80 : BORDER);
+                    updateThumbButton(disBtn, dis ? R.drawable.ic_thumb_down_filled : R.drawable.ic_thumb_down_outline,
+                        "", dis ? 0xFFF87171 : MUTED, dis ? 0x26EF4444 : CARD_HI, dis ? 0xFFF87171 : BORDER);
                 };
                 refreshLikes.run();
                 likeBtn.setOnClickListener(btn -> requireLoginForAction("dar Me gusta", () -> {
@@ -1939,7 +2036,7 @@ public class YouTubeActivity extends Home {
                         boolean ok = YouTubeEngine.likeVideo(v.videoId, action);
                         runOnUiThread(() -> {
                             if (!isFinishing() && !isDestroyed()) {
-                                toast(ok ? ("LIKE".equals(action) ? "👍 Me gusta guardado" : "Me gusta quitado")
+                                toast(ok ? ("LIKE".equals(action) ? "Me gusta guardado" : "Me gusta quitado")
                                     : "No se pudo actualizar Me gusta");
                             }
                         });
@@ -1953,26 +2050,40 @@ public class YouTubeActivity extends Home {
                         YouTubeEngine.likeVideo(v.videoId, action);
                         runOnUiThread(() -> {
                             if (!isFinishing() && !isDestroyed()) {
-                                toast("DISLIKE".equals(action) ? "👎 No me gusta enviado" : "Valoración quitada");
+                                toast("DISLIKE".equals(action) ? "No me gusta enviado" : "Valoración quitada");
                             }
                         });
                     });
                 }));
 
+                final boolean[] dInWl = {YouTubeEngine.isInWatchLater(v.videoId)};
+                TextView wlDlgBtn = miniAction(dInWl[0] ? "✓ Guardado" : "+ Ver después", dInWl[0] ? 0xFF4ADE80 : TEXT, false, null);
+                wlDlgBtn.setOnClickListener(btn -> {
+                    dInWl[0] = YouTubeEngine.toggleWatchLater(v);
+                    wlDlgBtn.setText(dInWl[0] ? "✓ Guardado" : "+ Ver después");
+                    wlDlgBtn.setTextColor(dInWl[0] ? 0xFF4ADE80 : TEXT);
+                    toast(dInWl[0] ? "Guardado en Ver Más Tarde" : "Quitado de Ver Más Tarde");
+                });
+
                 actRow.addView(miniAction("▶ Ver", 0xFFFF2D55, true, b -> { dlg.dismiss(); playVideo(v); }));
                 actRow.addView(likeBtn);
                 actRow.addView(disBtn);
+                actRow.addView(wlDlgBtn);
                 actRow.addView(miniAction("⬇ Descargar", 0xFF38BDF8, false, b -> { dlg.dismiss(); downloadVideoDialog(v); }));
                 actScroll.addView(actRow);
                 box.addView(actScroll);
 
-                // Expandable Description
+                // Expandable Description with > / ⌄ indicator
                 if (!detail.description.isEmpty()) {
                     LinearLayout descCard = new LinearLayout(this);
                     descCard.setOrientation(LinearLayout.VERTICAL);
                     descCard.setPadding(dp(12), dp(10), dp(12), dp(10));
                     descCard.setBackground(roundedCard(CARD, BORDER, dp(12)));
-                    TextView descTitle = text("Descripción", 12.5f, ACCENT_LIGHT, true);
+                    LinearLayout dHead = new LinearLayout(this);
+                    dHead.setGravity(Gravity.CENTER_VERTICAL);
+                    dHead.addView(text("Descripción", 12.5f, ACCENT_LIGHT, true), new LinearLayout.LayoutParams(0, -2, 1));
+                    TextView dChev = text("›", 18f, ACCENT_LIGHT, true);
+                    dHead.addView(dChev);
                     TextView descBody = text(detail.description, 12.5f, TEXT, false);
                     descBody.setMaxLines(4);
                     descBody.setEllipsize(TextUtils.TruncateAt.END);
@@ -1981,8 +2092,9 @@ public class YouTubeActivity extends Home {
                     descCard.setOnClickListener(x -> {
                         expanded[0] = !expanded[0];
                         descBody.setMaxLines(expanded[0] ? 500 : 4);
+                        dChev.setText(expanded[0] ? "⌄" : "›");
                     });
-                    descCard.addView(descTitle);
+                    descCard.addView(dHead);
                     descCard.addView(descBody);
                     LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
                     dlp.bottomMargin = dp(10);
@@ -2166,8 +2278,17 @@ public class YouTubeActivity extends Home {
 
         LinearLayout foot = new LinearLayout(this);
         foot.setGravity(Gravity.CENTER_VERTICAL);
-        foot.addView(text("👍 " + (c.likesText.isEmpty() ? "0" : c.likesText), 11.5f, MUTED, false),
-            new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout cLikeRow = new LinearLayout(this);
+        cLikeRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView cThumb = new ImageView(this);
+        cThumb.setImageResource(R.drawable.ic_thumb_up_outline);
+        cThumb.setColorFilter(MUTED);
+        cThumb.setContentDescription("Me gusta");
+        cLikeRow.addView(cThumb, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView cLikeTv = text(c.likesText.isEmpty() ? "0" : c.likesText, 11.5f, MUTED, false);
+        cLikeTv.setPadding(dp(5), 0, 0, 0);
+        cLikeRow.addView(cLikeTv);
+        foot.addView(cLikeRow, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout repliesWrap = new LinearLayout(this);
         repliesWrap.setOrientation(LinearLayout.VERTICAL);

@@ -49,7 +49,24 @@ data class VipAccountInfo(
     val profileId: String = "",
     val txHash: String = "",
     val avatarUrl: String = "",
-    val preferredLanguage: String = "es"
+    val preferredLanguage: String = "es",
+    val username: String = "",
+    val displayName: String = "",
+    val nickname: String = "",
+    val age: Int? = null,
+    val description: String = "",
+    val profileMissing: Boolean = false
+)
+
+@Keep
+data class ProfileEditInput(
+    val username: String,
+    val displayName: String,
+    val nickname: String,
+    val ageText: String,
+    val description: String,
+    val avatarUrl: String,
+    val preferredLanguage: String
 )
 
 @Keep

@@ -15,6 +15,12 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Cliente nativo Nhost + Pagos Directos USDT BEP-20 (BSC) para Nexus VIP.
@@ -48,13 +54,69 @@ object NhostVipManager {
     private const val KEY_USER_EMAIL = "nhost_user_email"
     private const val KEY_PREFERRED_LANGUAGE = "nhost_preferred_language"
     private const val KEY_AVATAR_URL = "nhost_avatar_url"
+    private const val KEY_USERNAME = "nhost_username"
+    private const val KEY_DISPLAY_NAME = "nhost_display_name"
+    private const val KEY_NICKNAME = "nhost_nickname"
+    private const val KEY_AGE = "nhost_age"
+    private const val KEY_DESCRIPTION = "nhost_description"
+    private const val KEY_PROFILE_ID = "nhost_profile_id"
+    private const val KEY_PROFILE_MISSING = "nhost_profile_missing"
+
+    const val DUPLICATE_USERNAME_MESSAGE = "Ese @usuario ya está en uso, elige otro"
+    private val USERNAME_REGEX = Regex("^[a-z0-9_]{3,20}$")
 
     private const val KEY_VIP_CACHED = "es_vip_cached"
     private const val KEY_GOD_MODE_CACHED = "god_mode_cached"
     private const val KEY_VIP_EXPIRES = "vip_expires_at"
     private const val KEY_LAST_ORDER = "last_order_id"
 
+    private const val DEFAULT_EXPIRES_IN_SEC = 900L
+    private const val REFRESH_LEAD_TIME_MS = 45_000L
+    private const val MIN_REFRESH_DELAY_MS = 10_000L
+    private const val RETRY_AFTER_NET_ERROR_MS = 30_000L
+
     private val TX_HASH_REGEX = Regex("^0x[a-fA-F0-9]{64}$")
+
+    private val refreshLock = Any()
+    private val refreshScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "NhostAuthRefresh").apply { isDaemon = true }
+    }
+    @Volatile
+    private var scheduledRefreshTask: ScheduledFuture<*>? = null
+    @Volatile
+    private var appContextRef: Context? = null
+
+    fun interface SessionListener {
+        fun onSessionExpired()
+    }
+
+    private val sessionListeners = CopyOnWriteArraySet<SessionListener>()
+
+    @JvmStatic
+    fun addSessionListener(listener: SessionListener) {
+        sessionListeners.add(listener)
+    }
+
+    @JvmStatic
+    fun removeSessionListener(listener: SessionListener) {
+        sessionListeners.remove(listener)
+    }
+
+    private fun notifySessionExpired() {
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            for (l in sessionListeners) {
+                runCatching { l.onSessionExpired() }
+            }
+        }
+    }
+
+    sealed class RefreshOutcome {
+        data class Refreshed(val accessToken: String, val expiresAtMs: Long) : RefreshOutcome()
+        data object InvalidToken : RefreshOutcome()
+        data object NoRefreshToken : RefreshOutcome()
+        data class TransientError(val message: String) : RefreshOutcome()
+    }
 
     @JvmStatic
     fun getConfig(context: Context): NhostServerConfig {
@@ -83,8 +145,8 @@ object NhostVipManager {
 
     @JvmStatic
     fun hasSession(context: Context): Boolean {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-        return !prefs.getString(KEY_ACCESS_TOKEN, "").isNullOrBlank()
+        val bundle = SecureTokenStore.read(context)
+        return bundle.accessToken.isNotBlank() || bundle.refreshToken.isNotBlank()
     }
 
     @JvmStatic
@@ -92,8 +154,72 @@ object NhostVipManager {
 
     @JvmStatic
     fun accessToken(context: Context): String {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
+        return SecureTokenStore.read(context).accessToken
+    }
+
+    @JvmStatic
+    fun refreshToken(context: Context): String {
+        return SecureTokenStore.read(context).refreshToken
+    }
+
+    @JvmStatic
+    fun accessTokenExpiresAtMs(context: Context): Long {
+        return SecureTokenStore.read(context).expiresAtMs
+    }
+
+    @JvmStatic
+    fun bootstrapSessionOnLaunch(context: Context) {
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
+        val bundle = SecureTokenStore.read(appCtx)
+        if (bundle.refreshToken.isBlank()) {
+            if (bundle.accessToken.isBlank()) cancelScheduledRefresh()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val needsImmediateRefresh = bundle.accessToken.isBlank() ||
+            bundle.expiresAtMs <= 0L ||
+            (bundle.expiresAtMs - now) <= REFRESH_LEAD_TIME_MS
+        if (needsImmediateRefresh) {
+            scheduleRefreshIn(appCtx, 0L)
+        } else {
+            val delay = (bundle.expiresAtMs - now) - REFRESH_LEAD_TIME_MS
+            scheduleRefreshIn(appCtx, delay.coerceAtLeast(MIN_REFRESH_DELAY_MS))
+        }
+    }
+
+    @JvmStatic
+    fun ensureAutoRefreshActive(context: Context) {
+        bootstrapSessionOnLaunch(context)
+    }
+
+    @Synchronized
+    private fun scheduleRefreshIn(context: Context, delayMs: Long) {
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
+        scheduledRefreshTask?.cancel(false)
+        scheduledRefreshTask = refreshScheduler.schedule({
+            val outcome = refreshSessionBlocking(appCtx)
+            when (outcome) {
+                is RefreshOutcome.Refreshed -> {
+                    val wait = (outcome.expiresAtMs - System.currentTimeMillis()) - REFRESH_LEAD_TIME_MS
+                    scheduleRefreshIn(appCtx, wait.coerceAtLeast(MIN_REFRESH_DELAY_MS))
+                }
+                is RefreshOutcome.TransientError -> {
+                    // Mantener sesión intacta ante fallos de red/servidor y reintentar luego
+                    scheduleRefreshIn(appCtx, RETRY_AFTER_NET_ERROR_MS)
+                }
+                RefreshOutcome.InvalidToken, RefreshOutcome.NoRefreshToken -> {
+                    cancelScheduledRefresh()
+                }
+            }
+        }, delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized
+    private fun cancelScheduledRefresh() {
+        scheduledRefreshTask?.cancel(false)
+        scheduledRefreshTask = null
     }
 
     @JvmStatic
@@ -154,6 +280,130 @@ object NhostVipManager {
     }
 
     @JvmStatic
+    fun cachedUsername(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_USERNAME, "").orEmpty().trim()
+    }
+
+    @JvmStatic
+    fun cachedDisplayName(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_DISPLAY_NAME, "").orEmpty().trim()
+    }
+
+    @JvmStatic
+    fun cachedNickname(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_NICKNAME, "").orEmpty().trim()
+    }
+
+    /** Normalizes @usuario (strips leading @, trims, lowercases) and validates [a-z0-9_]{3,20}. */
+    @JvmStatic
+    fun normalizeAndValidateUsername(raw: String): Result<String> {
+        val cleaned = raw.trim().removePrefix("@").lowercase(java.util.Locale.ROOT)
+        if (cleaned.isEmpty()) return Result.success("")
+        if (!USERNAME_REGEX.matches(cleaned)) {
+            return Result.failure(
+                IllegalArgumentException("El @usuario debe tener entre 3 y 20 caracteres (solo letras minúsculas, números o guion bajo).")
+            )
+        }
+        return Result.success(cleaned)
+    }
+
+    /** Validates optional integer age (1..120). */
+    @JvmStatic
+    fun parseAndValidateAge(raw: String): Result<Int?> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return Result.success(null)
+        val parsed = trimmed.toIntOrNull()
+            ?: return Result.failure(IllegalArgumentException("La edad debe ser un número entero válido."))
+        if (parsed < 1 || parsed > 120) {
+            return Result.failure(IllegalArgumentException("La edad debe estar entre 1 y 120 años."))
+        }
+        return Result.success(parsed)
+    }
+
+    /** Validates optional avatar URL (must start with http:// or https://). */
+    @JvmStatic
+    fun validateAvatarUrl(raw: String): Result<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return Result.success("")
+        val lower = trimmed.lowercase(java.util.Locale.ROOT)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return Result.failure(IllegalArgumentException("El enlace de foto debe empezar con http:// o https://"))
+        }
+        return Result.success(trimmed)
+    }
+
+    /** Maps Hasura/Postgres unique constraint errors to a clear Spanish message. */
+    @JvmStatic
+    fun mapProfileUpdateError(rawMessage: String): String {
+        val lower = rawMessage.lowercase(java.util.Locale.ROOT)
+        return if (
+            lower.contains("uniqueness violation") ||
+            lower.contains("duplicate key") ||
+            lower.contains("23505") ||
+            (lower.contains("unique") && lower.contains("username"))
+        ) {
+            DUPLICATE_USERNAME_MESSAGE
+        } else {
+            rawMessage.ifBlank { "No se pudo guardar tu perfil en Nexus OS." }
+        }
+    }
+
+    /** Builds the strict GraphQL mutation payload containing ONLY role-allowed columns. */
+    internal fun buildProfileUpdatePayload(
+        userId: String,
+        username: String,
+        displayName: String,
+        nickname: String,
+        age: Int?,
+        description: String,
+        avatarUrl: String,
+        preferredLanguage: String
+    ): String {
+        val setObj = JSONObject()
+            .put("username", if (username.isEmpty()) JSONObject.NULL else username)
+            .put("display_name", if (displayName.isEmpty()) JSONObject.NULL else displayName)
+            .put("nickname", if (nickname.isEmpty()) JSONObject.NULL else nickname)
+            .put("age", age ?: JSONObject.NULL)
+            .put("description", if (description.isEmpty()) JSONObject.NULL else description)
+            .put("avatar_url", if (avatarUrl.isEmpty()) JSONObject.NULL else avatarUrl)
+            .put("preferred_language", preferredLanguage)
+
+        val vars = JSONObject()
+            .put("userId", userId)
+            .put("set", setObj)
+
+        val mutation = """
+            mutation UpdateMyPublicProfile(${'$'}userId: uuid!, ${'$'}set: public_profile_set_input!) {
+              update_public_profile(
+                where: { user_id: { _eq: ${'$'}userId } }
+                _set: ${'$'}set
+              ) {
+                affected_rows
+                returning {
+                  id
+                  user_id
+                  esVIP
+                  username
+                  display_name
+                  nickname
+                  age
+                  description
+                  avatar_url
+                  preferred_language
+                }
+              }
+            }
+        """.trimIndent()
+        return JSONObject()
+            .put("query", mutation)
+            .put("variables", vars)
+            .toString()
+    }
+
+    @JvmStatic
     fun graphqlWsUrl(context: Context): String {
         val gql = getConfig(context).graphqlUrl
         if (gql == DEFAULT_GRAPHQL_URL) return DEFAULT_GRAPHQL_WS_URL
@@ -165,25 +415,47 @@ object NhostVipManager {
         return if (wsBase.endsWith("/graphql")) wsBase else "$wsBase/graphql"
     }
 
-    private fun saveTokens(context: Context, accessToken: String, refreshToken: String) {
+    private fun saveTokens(
+        context: Context,
+        accessToken: String,
+        refreshToken: String,
+        expiresInSec: Long = DEFAULT_EXPIRES_IN_SEC
+    ): Long {
+        val safeExpSec = if (expiresInSec > 60L) expiresInSec else DEFAULT_EXPIRES_IN_SEC
+        val expiresAtMs = System.currentTimeMillis() + (safeExpSec * 1000L)
+        SecureTokenStore.save(context, accessToken, refreshToken, expiresAtMs)
+        val waitMs = (safeExpSec * 1000L) - REFRESH_LEAD_TIME_MS
+        scheduleRefreshIn(context, waitMs.coerceAtLeast(MIN_REFRESH_DELAY_MS))
+        return expiresAtMs
+    }
+
+    private fun clearLocalProfileCache(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_ACCESS_TOKEN, accessToken)
-            .apply {
-                if (refreshToken.isNotBlank()) putString(KEY_REFRESH_TOKEN, refreshToken)
-            }
-            .apply()
+            .remove(KEY_USER_ID)
+            .remove(KEY_USER_NAME)
+            .remove(KEY_USER_EMAIL)
+            .remove(KEY_USERNAME)
+            .remove(KEY_DISPLAY_NAME)
+            .remove(KEY_NICKNAME)
+            .remove(KEY_AGE)
+            .remove(KEY_DESCRIPTION)
+            .remove(KEY_PROFILE_ID)
+            .remove(KEY_PROFILE_MISSING)
+            .remove(KEY_AVATAR_URL)
+            .remove(KEY_PREFERRED_LANGUAGE)
+            .commit()
     }
 
     private fun clearTokens(context: Context) {
+        cancelScheduledRefresh()
+        SecureTokenStore.clear(context)
         context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
-            .remove(KEY_USER_ID)
-            .remove(KEY_USER_NAME)
-            .remove(KEY_USER_EMAIL)
-            .apply()
+            .commit()
+        clearLocalProfileCache(context)
         saveCachedState(context, esVip = false, isGodMode = false, lastTx = "")
     }
 
@@ -232,12 +504,16 @@ object NhostVipManager {
 
         var token = accessToken(context)
         if (token.isBlank()) {
-            val refreshed = tryRefreshToken(context, cfg)
-            if (refreshed.isBlank()) {
-                saveCachedState(context, esVip = false, isGodMode = false, lastTx = "")
-                return@runCatching VipStatusState.SignedOut
+            when (val refreshRes = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> token = refreshRes.accessToken
+                RefreshOutcome.InvalidToken, RefreshOutcome.NoRefreshToken -> {
+                    saveCachedState(context, esVip = false, isGodMode = false, lastTx = "")
+                    return@runCatching VipStatusState.SignedOut
+                }
+                is RefreshOutcome.TransientError -> {
+                    throw IOException(refreshRes.message)
+                }
             }
-            token = refreshed
         }
 
         var userResp = httpJson(
@@ -247,20 +523,28 @@ object NhostVipManager {
             bodyJson = null
         )
         if (userResp.code == 401 || userResp.code == 403) {
-            val refreshed = tryRefreshToken(context, cfg)
-            if (refreshed.isNotBlank()) {
-                token = refreshed
-                userResp = httpJson(
-                    url = "${cfg.authUrl}/user",
-                    method = "GET",
-                    token = token,
-                    bodyJson = null
-                )
+            when (val refreshRes = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> {
+                    token = refreshRes.accessToken
+                    userResp = httpJson(
+                        url = "${cfg.authUrl}/user",
+                        method = "GET",
+                        token = token,
+                        bodyJson = null
+                    )
+                }
+                RefreshOutcome.InvalidToken, RefreshOutcome.NoRefreshToken -> {
+                    return@runCatching VipStatusState.SignedOut
+                }
+                is RefreshOutcome.TransientError -> {
+                    throw IOException(refreshRes.message)
+                }
             }
         }
 
         if (userResp.code == 401 || userResp.code == 403) {
             clearTokens(context)
+            notifySessionExpired()
             return@runCatching VipStatusState.SignedOut
         }
         if (!userResp.isSuccess) {
@@ -270,20 +554,36 @@ object NhostVipManager {
         val userObj = JSONObject(userResp.body)
         val userId = userObj.optString("id", "").trim()
         val email = userObj.optString("email", "").trim()
-        val displayName = userObj.optString("displayName", "")
+        val authDisplayName = userObj.optString("displayName", "")
             .ifBlank { userObj.optJSONObject("metadata")?.optString("displayName", "").orEmpty() }
             .ifBlank { email.substringBefore('@').ifBlank { "Usuario Nexus" } }
 
-        // Lectura estricta por GraphQL de public_profile (rol user solo SELECT en su propia fila)
+        // Si cambió de cuenta (distinto user_id), limpiar caché local del perfil anterior
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+        val previousUserId = prefs.getString(KEY_USER_ID, "").orEmpty().trim()
+        if (previousUserId.isNotEmpty() && previousUserId != userId) {
+            clearLocalProfileCache(context)
+        }
+
+        // Lectura estricta por GraphQL de la fila única de public_profile (NUNCA insertar/borrar)
         var esVip = false
         var profileId = ""
+        var remoteUsername = ""
+        var remoteDisplayName = ""
+        var remoteNickname = ""
+        var remoteAge: Int? = null
+        var remoteDescription = ""
         var remoteAvatarUrl = ""
         var remotePreferredLang = ""
+        var profileMissing = true
+
+        val vars = JSONObject().put("userId", userId)
         val fullQuery = JSONObject()
             .put(
                 "query",
-                "query ReadMyVipProfile { public_profile(limit: 1) { id user_id esVIP avatar_url preferred_language } }"
+                "query GetMyProfile(\$userId: uuid!) { public_profile(where: { user_id: { _eq: \$userId } }) { id user_id esVIP username display_name nickname age description avatar_url preferred_language } }"
             )
+            .put("variables", vars)
             .toString()
         var gqlResp = httpJson(
             url = cfg.graphqlUrl,
@@ -293,9 +593,9 @@ object NhostVipManager {
         )
         var gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
         if (!gqlResp.isSuccess || gqlRoot.optJSONArray("errors") != null) {
-            // Fallback en caso de despliegue previo sin columnas avatar_url / preferred_language
             val basicQuery = JSONObject()
-                .put("query", "query ReadMyVipProfile { public_profile(limit: 1) { id user_id esVIP } }")
+                .put("query", "query GetMyProfile(\$userId: uuid!) { public_profile(where: { user_id: { _eq: \$userId } }) { id user_id esVIP avatar_url preferred_language } }")
+                .put("variables", vars)
                 .toString()
             gqlResp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = basicQuery)
             gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
@@ -304,22 +604,35 @@ object NhostVipManager {
         if (rows != null && rows.length() > 0) {
             val row = rows.optJSONObject(0)
             if (row != null) {
+                profileMissing = false
                 profileId = row.optString("id", "")
                 esVip = row.optBoolean("esVIP", false)
+                remoteUsername = if (row.isNull("username")) "" else row.optString("username", "").trim().removePrefix("@")
+                remoteDisplayName = if (row.isNull("display_name")) "" else row.optString("display_name", "").trim()
+                remoteNickname = if (row.isNull("nickname")) "" else row.optString("nickname", "").trim()
+                remoteAge = if (row.isNull("age")) null else row.optInt("age", -1).takeIf { it in 1..120 }
+                remoteDescription = if (row.isNull("description")) "" else row.optString("description", "").trim()
                 remoteAvatarUrl = if (row.isNull("avatar_url")) "" else Profiles.normalizePhotoUrl(row.optString("avatar_url", ""))
                 remotePreferredLang = if (row.isNull("preferred_language")) "" else row.optString("preferred_language", "").trim()
             }
         }
 
+        val effDisplayName = remoteDisplayName.ifBlank { authDisplayName }
         val effAvatar = remoteAvatarUrl.ifBlank { avatarUrl(context) }
         val effLang = remotePreferredLang.ifBlank { preferredLanguage(context) }
-        context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-            .edit()
+        prefs.edit()
             .putString(KEY_USER_ID, userId)
-            .putString(KEY_USER_NAME, displayName)
+            .putString(KEY_USER_NAME, effDisplayName)
+            .putString(KEY_DISPLAY_NAME, remoteDisplayName)
+            .putString(KEY_USERNAME, remoteUsername)
+            .putString(KEY_NICKNAME, remoteNickname)
+            .putString(KEY_DESCRIPTION, remoteDescription)
+            .putString(KEY_PROFILE_ID, profileId)
+            .putBoolean(KEY_PROFILE_MISSING, profileMissing)
             .putString(KEY_USER_EMAIL, email)
             .putString(KEY_AVATAR_URL, effAvatar)
             .apply {
+                if (remoteAge != null) putInt(KEY_AGE, remoteAge) else remove(KEY_AGE)
                 if (remotePreferredLang.isNotBlank()) putString(KEY_PREFERRED_LANGUAGE, remotePreferredLang)
             }
             .apply()
@@ -342,7 +655,7 @@ object NhostVipManager {
         VipStatusState.Loaded(
             VipAccountInfo(
                 userId = userId,
-                name = displayName,
+                name = effDisplayName,
                 email = email,
                 esVip = esVip,
                 profileId = profileId,
@@ -350,36 +663,93 @@ object NhostVipManager {
                 isGodMode = backendAdminAuthorized,
                 vipPlan = NexusVipEntitlements.PLAN_NAME,
                 avatarUrl = effAvatar,
-                preferredLanguage = effLang
+                preferredLanguage = effLang,
+                username = remoteUsername,
+                displayName = remoteDisplayName,
+                nickname = remoteNickname,
+                age = remoteAge,
+                description = remoteDescription,
+                profileMissing = profileMissing
             )
         )
     }
 
-    fun updateProfilePreferences(
+    fun updatePublicProfile(
         context: Context,
-        preferredLanguage: String,
-        avatarUrl: String
+        input: ProfileEditInput
     ): Result<VipAccountInfo> = runCatching {
         val cfg = getConfig(context)
-        val token = accessToken(context)
-        if (token.isBlank()) throw IllegalStateException("Inicia sesión para actualizar tu perfil.")
-
-        val cleanLang = preferredLanguage.trim().lowercase(java.util.Locale.ROOT).take(10).ifEmpty { "es" }
-        val cleanAvatar = if (avatarUrl.trim().isEmpty()) {
-            ""
-        } else {
-            val normalized = Profiles.normalizePhotoUrl(avatarUrl)
-            if (normalized.isEmpty()) {
-                throw IllegalArgumentException("El enlace de foto debe empezar con http:// o https://")
+        var token = accessToken(context)
+        if (token.isBlank()) {
+            when (val r = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> token = r.accessToken
+                else -> throw IllegalStateException("Inicia sesión para actualizar tu perfil.")
             }
-            normalized
         }
 
         val uid = currentUserId(context)
+        if (uid.isBlank()) throw IllegalStateException("No se encontró tu usuario autenticado. Recarga tu cuenta.")
+
+        val cleanUsername = normalizeAndValidateUsername(input.username).getOrThrow()
+        val cleanDisplayName = input.displayName.trim().take(80)
+        val cleanNickname = input.nickname.trim().take(50)
+        val cleanAge = parseAndValidateAge(input.ageText).getOrThrow()
+        val cleanDescription = input.description.trim().take(500)
+        val cleanAvatar = validateAvatarUrl(input.avatarUrl).getOrThrow()
+        val cleanLang = input.preferredLanguage.trim().lowercase(java.util.Locale.ROOT).take(10).ifEmpty { "es" }
+
+        val payload = buildProfileUpdatePayload(
+            userId = uid,
+            username = cleanUsername,
+            displayName = cleanDisplayName,
+            nickname = cleanNickname,
+            age = cleanAge,
+            description = cleanDescription,
+            avatarUrl = cleanAvatar,
+            preferredLanguage = cleanLang
+        )
+
+        var resp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = payload)
+        if (resp.code == 401 || resp.code == 403) {
+            when (val r = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> {
+                    token = r.accessToken
+                    resp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = payload)
+                }
+                else -> throw IOException("Tu sesión expiró. Inicia sesión de nuevo.")
+            }
+        }
+        if (!resp.isSuccess) {
+            val rawErr = extractErrorMessage(resp.body, "No se pudo guardar en Nexus OS (${resp.code}).")
+            throw IOException(mapProfileUpdateError(rawErr))
+        }
+        val root = JSONObject(resp.body.ifBlank { "{}" })
+        val errs = root.optJSONArray("errors")
+        if (errs != null && errs.length() > 0) {
+            val msg = errs.optJSONObject(0)?.optString("message", "Error actualizando perfil")
+                ?: "Error actualizando perfil"
+            throw IOException(mapProfileUpdateError(msg))
+        }
+
+        val upd = root.optJSONObject("data")?.optJSONObject("update_public_profile")
+        val affected = upd?.optInt("affected_rows", 0) ?: 0
+        if (affected == 0) {
+            throw IOException("No se encontró tu fila de perfil en el servidor. Pulsa Actualizar para reintentar.")
+        }
+
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
         prefs.edit()
+            .putString(KEY_USERNAME, cleanUsername)
+            .putString(KEY_DISPLAY_NAME, cleanDisplayName)
+            .putString(KEY_USER_NAME, cleanDisplayName.ifBlank { currentUserDisplayName(context) })
+            .putString(KEY_NICKNAME, cleanNickname)
+            .putString(KEY_DESCRIPTION, cleanDescription)
             .putString(KEY_PREFERRED_LANGUAGE, cleanLang)
             .putString(KEY_AVATAR_URL, cleanAvatar)
+            .putBoolean(KEY_PROFILE_MISSING, false)
+            .apply {
+                if (cleanAge != null) putInt(KEY_AGE, cleanAge) else remove(KEY_AGE)
+            }
             .apply()
 
         runCatching {
@@ -387,57 +757,46 @@ object NhostVipManager {
             Profiles.updatePhotoUrl(cur.id, cleanAvatar)
         }
 
-        if (uid.isNotBlank()) {
-            val vars = JSONObject()
-                .put("userId", uid)
-                .put("preferredLanguage", cleanLang)
-                .put("avatarUrl", if (cleanAvatar.isEmpty()) JSONObject.NULL else cleanAvatar)
-            val mutation = """
-                mutation UpdateMyProfilePrefs(${'$'}userId: uuid!, ${'$'}avatarUrl: String, ${'$'}preferredLanguage: String!) {
-                  update_public_profile(
-                    where: { user_id: { _eq: ${'$'}userId } }
-                    _set: { avatar_url: ${'$'}avatarUrl, preferred_language: ${'$'}preferredLanguage }
-                  ) {
-                    affected_rows
-                    returning {
-                      id
-                      user_id
-                      esVIP
-                      avatar_url
-                      preferred_language
-                    }
-                  }
-                }
-            """.trimIndent()
-            val payload = JSONObject()
-                .put("query", mutation)
-                .put("variables", vars)
-                .toString()
-            val resp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = payload)
-            if (!resp.isSuccess) {
-                throw IOException(extractErrorMessage(resp.body, "No se pudo guardar en Nexus OS (${resp.code})."))
-            }
-            val root = JSONObject(resp.body.ifBlank { "{}" })
-            val errs = root.optJSONArray("errors")
-            if (errs != null && errs.length() > 0) {
-                val msg = errs.optJSONObject(0)?.optString("message", "Error actualizando perfil")
-                    ?: "Error actualizando perfil"
-                throw IOException(msg)
-            }
-        }
-
         when (val st = readVipStatus(context).getOrNull()) {
-            is VipStatusState.Loaded -> st.account.copy(avatarUrl = cleanAvatar, preferredLanguage = cleanLang)
+            is VipStatusState.Loaded -> st.account
             else -> VipAccountInfo(
                 userId = uid,
-                name = currentUserDisplayName(context),
+                name = cleanDisplayName.ifBlank { currentUserDisplayName(context) },
                 email = prefs.getString(KEY_USER_EMAIL, "").orEmpty(),
                 esVip = isVipCached(context),
                 isGodMode = isGodModeCached(context),
+                profileId = prefs.getString(KEY_PROFILE_ID, "").orEmpty(),
                 avatarUrl = cleanAvatar,
-                preferredLanguage = cleanLang
+                preferredLanguage = cleanLang,
+                username = cleanUsername,
+                displayName = cleanDisplayName,
+                nickname = cleanNickname,
+                age = cleanAge,
+                description = cleanDescription,
+                profileMissing = false
             )
         }
+    }
+
+    fun updateProfilePreferences(
+        context: Context,
+        preferredLanguage: String,
+        avatarUrl: String
+    ): Result<VipAccountInfo> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+        val existingAge = if (prefs.contains(KEY_AGE)) prefs.getInt(KEY_AGE, 0).takeIf { it > 0 }?.toString().orEmpty() else ""
+        return updatePublicProfile(
+            context,
+            ProfileEditInput(
+                username = prefs.getString(KEY_USERNAME, "").orEmpty(),
+                displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
+                nickname = prefs.getString(KEY_NICKNAME, "").orEmpty(),
+                ageText = existingAge,
+                description = prefs.getString(KEY_DESCRIPTION, "").orEmpty(),
+                avatarUrl = avatarUrl,
+                preferredLanguage = preferredLanguage
+            )
+        )
     }
 
     private fun checkAdminAuthorizationWithBackend(cfg: NhostServerConfig, token: String): Boolean {
@@ -505,7 +864,7 @@ object NhostVipManager {
             throw IOException(extractErrorMessage(resp.body, "No se pudo registrar la cuenta (${resp.code})."))
         }
         val token = extractAndPersistTokens(context, resp.body)
-        if (token.isNullOrBlank()) {
+        if (token == null || token.first.isBlank()) {
             // Si Nhost requiere verificación de correo antes de emitir sesión, intentar sign-in directo
             return@runCatching signIn(context, cleanEmail, password).getOrElse {
                 throw IOException("Cuenta creada. Verifica tu correo electrónico y luego inicia sesión.")
@@ -516,16 +875,14 @@ object NhostVipManager {
 
     fun signOut(context: Context): Result<VipStatusState> = runCatching {
         val cfg = getConfig(context)
-        val token = accessToken(context)
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-        val refresh = prefs.getString(KEY_REFRESH_TOKEN, "").orEmpty()
-        if (refresh.isNotBlank()) {
+        val bundle = SecureTokenStore.read(context)
+        if (bundle.refreshToken.isNotBlank()) {
             runCatching {
                 httpJson(
                     url = "${cfg.authUrl}/signout",
                     method = "POST",
-                    token = token,
-                    bodyJson = JSONObject().put("refreshToken", refresh).put("all", false).toString()
+                    token = bundle.accessToken.ifBlank { null },
+                    bodyJson = JSONObject().put("refreshToken", bundle.refreshToken).put("all", false).toString()
                 )
             }
         }
@@ -633,15 +990,17 @@ object NhostVipManager {
         )
     }
 
-    private fun extractAndPersistTokens(context: Context, rawBody: String): String? {
+    private fun extractAndPersistTokens(context: Context, rawBody: String): Pair<String, Long>? {
         return try {
             val root = JSONObject(rawBody)
             val session = root.optJSONObject("session") ?: root
             val access = session.optString("accessToken", "").trim()
             val refresh = session.optString("refreshToken", "").trim()
+            val expiresIn = session.optLong("accessTokenExpiresIn", DEFAULT_EXPIRES_IN_SEC)
+                .takeIf { it > 0L } ?: DEFAULT_EXPIRES_IN_SEC
             if (access.isNotBlank()) {
-                saveTokens(context, access, refresh)
-                access
+                val expiresAtMs = saveTokens(context, access, refresh, expiresIn)
+                Pair(access, expiresAtMs)
             } else {
                 null
             }
@@ -650,21 +1009,45 @@ object NhostVipManager {
         }
     }
 
-    private fun tryRefreshToken(context: Context, cfg: NhostServerConfig): String {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-        val refresh = prefs.getString(KEY_REFRESH_TOKEN, "").orEmpty().trim()
-        if (refresh.isEmpty()) return ""
-        return try {
-            val resp = httpJson(
-                url = "${cfg.authUrl}/token",
-                method = "POST",
-                token = null,
-                bodyJson = JSONObject().put("refreshToken", refresh).toString()
-            )
-            if (!resp.isSuccess) return ""
-            extractAndPersistTokens(context, resp.body).orEmpty()
-        } catch (_: Throwable) {
-            ""
+    @JvmStatic
+    fun refreshSessionBlocking(context: Context): RefreshOutcome {
+        val appCtx = context.applicationContext
+        val cfg = getConfig(appCtx)
+        synchronized(refreshLock) {
+            val current = SecureTokenStore.read(appCtx)
+            if (current.refreshToken.isBlank()) {
+                return RefreshOutcome.NoRefreshToken
+            }
+            return try {
+                val resp = httpJson(
+                    url = "${cfg.authUrl}/token",
+                    method = "POST",
+                    token = null,
+                    bodyJson = JSONObject().put("refreshToken", current.refreshToken).toString()
+                )
+                when {
+                    resp.isSuccess -> {
+                        val saved = extractAndPersistTokens(appCtx, resp.body)
+                        if (saved != null) {
+                            RefreshOutcome.Refreshed(saved.first, saved.second)
+                        } else {
+                            RefreshOutcome.TransientError("Respuesta inválida al renovar la sesión.")
+                        }
+                    }
+                    resp.code == 401 || resp.code == 403 -> {
+                        clearTokens(appCtx)
+                        notifySessionExpired()
+                        RefreshOutcome.InvalidToken
+                    }
+                    else -> {
+                        RefreshOutcome.TransientError(
+                            extractErrorMessage(resp.body, "Error temporal renovando sesión (${resp.code}).")
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                RefreshOutcome.TransientError(t.message ?: "Sin conexión para renovar sesión.")
+            }
         }
     }
 

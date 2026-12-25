@@ -75,9 +75,6 @@ data object RouteExtractors
 data object RouteVip
 
 @Serializable
-data object RouteRooms
-
-@Serializable
 data object RouteGuide
 
 private data class NavTab(
@@ -125,7 +122,6 @@ class NexusComposeActivity : ComponentActivity() {
         const val TAB_MODULES = "modules"
         const val TAB_EXTRACTORS = "extractors"
         const val TAB_VIP = "vip"
-        const val TAB_ROOMS = "rooms"
         const val TAB_GUIDE = "guide"
 
         @JvmStatic
@@ -177,7 +173,6 @@ private fun NexusComposeShell(
             NexusComposeActivity.TAB_MODULES -> RouteModules
             NexusComposeActivity.TAB_EXTRACTORS -> RouteExtractors
             NexusComposeActivity.TAB_VIP -> RouteVip
-            NexusComposeActivity.TAB_ROOMS -> RouteRooms
             NexusComposeActivity.TAB_GUIDE -> RouteGuide
             else -> RouteOverview
         }
@@ -188,7 +183,6 @@ private fun NexusComposeShell(
             NavTab(RouteOverview, "Inicio", Icons.Filled.Dashboard, "nav_overview"),
             NavTab(RouteModules, "Códecs", Icons.Filled.CloudDownload, "nav_modules"),
             NavTab(RouteExtractors, "Fuentes", Icons.Filled.Extension, "nav_extractors"),
-            NavTab(RouteRooms, "Salas", Icons.Filled.Groups, "nav_rooms"),
             NavTab(RouteVip, "VIP", Icons.Filled.WorkspacePremium, "nav_vip"),
             NavTab(RouteGuide, "Guía", Icons.AutoMirrored.Filled.MenuBook, "nav_guide")
         )
@@ -398,30 +392,12 @@ private fun NexusComposeShell(
                         onSignUp = viewModel::signUpVip,
                         onSignOut = viewModel::signOutVip,
                         onVerifyPayment = viewModel::verifyUsdtPayment,
-                        onUpdateProfile = viewModel::updateProfilePreferences,
+                        onUpdateProfile = viewModel::updatePublicProfile,
                         onAdminLoadProfiles = viewModel::adminLoadProfiles,
                         onAdminLookup = viewModel::adminLookupVip,
                         onAdminGrant = viewModel::adminGrantVip,
                         onAdminRevoke = viewModel::adminRevokeVip,
                         onAdminForce = viewModel::adminForceVip
-                    )
-                }
-                composable<RouteRooms> {
-                    RoomsScreen(
-                        state = state,
-                        onRefreshRooms = { viewModel.refreshRooms(showFeedback = false) },
-                        onCreateRoom = viewModel::createWatchRoom,
-                        onJoinByCode = viewModel::joinRoomByCode,
-                        onJoinById = viewModel::joinRoomById,
-                        onDeleteRoom = viewModel::deleteWatchRoom,
-                        onOpenRoomPlayer = { room ->
-                            val videoUrl = room.activeVideoUrl()
-                            if (videoUrl.isNotBlank()) {
-                                val playerIntent = PlayerActivity.openRoom(context, room)
-                                AnimUtil.startWithTransition(context as Activity, playerIntent)
-                            }
-                        },
-                        onConsumeJoinedRoom = viewModel::consumeJoinedRoom
                     )
                 }
                 composable<RouteGuide> {

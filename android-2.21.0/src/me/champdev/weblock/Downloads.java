@@ -136,7 +136,7 @@ final class Downloads {
         "mp4|mkv|webm|flv|avi|mov|m4v|ts|m2ts|mts|3gp|ogv|mpg|mpeg|wmv|m4a|mp3|aac|flac|ogg|opus|wav";
 
     static final class Item {
-        String id, name, url, audioUrl = "", headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "", infoHash = "";
+        String id, name, url, audioUrl = "", headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "", infoHash = "", category = "";
         long total, done, created;
         int segs, segDone, episodeHint;
         int asegs, aSegDone;
@@ -252,6 +252,7 @@ final class Downloads {
                     it.prefHeight = o.optInt("prefH");
                     it.prefBandwidth = o.optLong("prefBw");
                     it.audioOnly = o.optBoolean("audioOnly", false);
+                    it.category = o.optString("category", "");
                     if (it.active()) it.status = "paused";
                     items.add(it);
                 }
@@ -282,10 +283,101 @@ final class Downloads {
                     .put("created", it.created).put("segs", it.segs).put("segDone", it.segDone).put("asegs", it.asegs).put("aSegDone", it.aSegDone).put("aDone", it.aDone)
                     .put("from", array(it.from)).put("pos", array(it.pos)).put("to", array(it.to))
                     .put("sizes", array(it.sizes)).put("pts0", it.pts0).put("sidxAt", it.sidxAt).put("track", it.track).put("scale", it.scale)
-                    .put("prefH", it.prefHeight).put("prefBw", it.prefBandwidth).put("audioOnly", it.audioOnly));
+                    .put("prefH", it.prefHeight).put("prefBw", it.prefBandwidth).put("audioOnly", it.audioOnly)
+                    .put("category", it.category == null ? "" : it.category));
             }
         } catch (JSONException ignored) { }
         App.prefs.edit().putString("downloads", a.toString()).apply();
+    }
+
+    static final String CAT_YOUTUBE = "youtube";
+    static final String CAT_SUBTITLES = "subtitles";
+    static final String CAT_MEDIA = "media";
+    static final String CAT_MANGA = "manga";
+    static final String CAT_MUSIC = "music";
+    static final String CAT_OTHER = "other";
+
+    static final String[] SECTION_ORDER = {
+        CAT_YOUTUBE,
+        CAT_SUBTITLES,
+        CAT_MEDIA,
+        CAT_MANGA,
+        CAT_MUSIC,
+        CAT_OTHER
+    };
+
+    static String sectionLabel(String cat) {
+        if (CAT_YOUTUBE.equals(cat)) return "▶ YouTube";
+        if (CAT_SUBTITLES.equals(cat)) return "💬 Subtítulos";
+        if (CAT_MEDIA.equals(cat)) return "🎬 Movies, Series, Animes...";
+        if (CAT_MANGA.equals(cat)) return "📚 Mangas";
+        if (CAT_MUSIC.equals(cat)) return "🎵 Música / Audio";
+        return "📁 Otros";
+    }
+
+    static String classifyCategory(Item it) {
+        if (it == null) return CAT_OTHER;
+        String explicit = it.category == null ? "" : it.category.trim().toLowerCase(Locale.ROOT);
+        if (CAT_YOUTUBE.equals(explicit) || CAT_SUBTITLES.equals(explicit)
+            || CAT_MEDIA.equals(explicit) || CAT_MANGA.equals(explicit)
+            || CAT_MUSIC.equals(explicit) || CAT_OTHER.equals(explicit)) {
+            return explicit;
+        }
+        String e = it.ext == null ? "" : it.ext.trim().toLowerCase(Locale.ROOT);
+        String n = it.name == null ? "" : it.name.toLowerCase(Locale.ROOT);
+        String u = it.url == null ? "" : it.url.toLowerCase(Locale.ROOT);
+        String h = it.headers == null ? "" : it.headers.toLowerCase(Locale.ROOT);
+        String p = it.path == null ? "" : it.path.toLowerCase(Locale.ROOT);
+        if (e.equals("srt") || e.equals("vtt") || e.equals("ass") || e.equals("ssa")
+            || e.equals("sub") || e.equals("lrc") || n.endsWith("_subs")) {
+            return CAT_SUBTITLES;
+        }
+        if (e.equals("cbz") || e.equals("cbr") || e.equals("pdf") || e.equals("epub")
+            || "manga".equalsIgnoreCase(it.kind)
+            || p.contains("/manga") || p.contains("/mangas")
+            || n.contains("manga") || n.contains("manhwa") || n.contains("manhua") || n.contains("comic")) {
+            return CAT_MANGA;
+        }
+        if (u.contains("googlevideo.com") || u.contains("youtube.com") || u.contains("youtu.be")
+            || u.contains("invidious") || u.contains("piped") || h.contains("youtube.com")
+            || n.startsWith("youtube_") || n.contains("[youtube]")) {
+            return CAT_YOUTUBE;
+        }
+        if (it.isAudioItem()) {
+            return CAT_MUSIC;
+        }
+        if (e.equals("mp4") || e.equals("mkv") || e.equals("webm") || e.equals("avi")
+            || e.equals("mov") || e.equals("ts") || e.equals("m2ts") || e.equals("mts")
+            || e.equals("flv") || e.equals("m4v") || e.equals("3gp") || e.equals("ogv")
+            || e.equals("mpg") || e.equals("mpeg") || e.equals("wmv")
+            || "hls".equals(it.kind) || "dash".equals(it.kind) || "av".equals(it.kind) || "torrent".equals(it.kind)) {
+            return CAT_MEDIA;
+        }
+        return CAT_OTHER;
+    }
+
+    static long effectiveTimestampMs(Item it) {
+        if (it == null) return 0L;
+        if (it.created > 0L) return it.created;
+        try {
+            if (it.out != null && !it.out.isEmpty() && !it.out.startsWith("content://")) {
+                File f = new File(it.out);
+                if (f.exists()) return f.lastModified();
+            }
+        } catch (Throwable ignored) { }
+        return 0L;
+    }
+
+    static java.util.List<Item> sortNewestFirst(java.util.List<Item> source) {
+        java.util.ArrayList<Item> copy = new java.util.ArrayList<>(source);
+        copy.sort((a, b) -> {
+            int cmp = Long.compare(effectiveTimestampMs(b), effectiveTimestampMs(a));
+            if (cmp != 0) return cmp;
+            String an = a.name == null ? "" : a.name;
+            String bn = b.name == null ? "" : b.name;
+            return an.compareToIgnoreCase(bn);
+        });
+        return copy;
     }
 
     static int active() {

@@ -136,14 +136,13 @@ final class LevelsRewards {
     }
 
     static final MissionDef[] MISSIONS = {
-        new MissionDef("m_first_party", "Primera Sala Watch Party", "Crea o inicia tu primera sala sincronizada con amigos", "watch_party_created", 1, 150, 3, 0xFF818CF8),
         new MissionDef("m_first_dl", "Primera Descarga Offline", "Completa tu primera descarga de video, HLS o torrent", "downloads_done", 1, 125, 2, 0xFF34D399),
         new MissionDef("m_first_share", "Puente Wi-Fi / Bluetooth", "Envía o comparte un archivo desde Radar Cercano", "shared", 1, 125, 1, 0xFF38BDF8),
         new MissionDef("m_translator", "Traductor Ninja", "Traduce al menos 1 página de manga o archivo de subtítulos", "translated", 1, 140, 2, 0xFFF472B6),
         new MissionDef("m_iptv", "Explorador Mundial IPTV", "Sintoniza 3 canales IPTV en vivo", "iptv", 3, 100, 1, 0xFF22D3EE),
         new MissionDef("m_mylist", "Coleccionista Mi Lista", "Guarda 3 títulos en Mi Lista", "mylist", 3, 90, 0, 0xFFF59E0B),
         new MissionDef("m_marathon", "Maratón Legendario", "Reproduce 5 películas o capítulos completos", "watched", 5, 220, 4, 0xFFEC4899),
-        new MissionDef("m_host_supreme", "Anfitrión Supremo Watch Party", "Organiza 3 salas de visionado conjunto", "watch_party_created", 3, 300, 5, 0xFFFACC15)
+        new MissionDef("m_dl_master", "Maestro Offline", "Completa 5 descargas para ver sin internet", "downloads_done", 5, 300, 5, 0xFFFACC15)
     };
 
     static int missionProgress(MissionDef m) {

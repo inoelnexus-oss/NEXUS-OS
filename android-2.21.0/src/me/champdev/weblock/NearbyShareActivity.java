@@ -144,7 +144,6 @@ public class NearbyShareActivity extends Home {
     static final String MAGIC_V4_DATA = NearbyTurboProtocol.MAGIC_V4_DATA;
     static final String MAGIC_BT_RES = "NXSHBR";
     static final String MAGIC_CHAT = "NXSH_CHAT";
-    static final String MAGIC_PARTY = "NXSH_PARTY";
     static final String MAGIC_WHO = "NXSH_WHO";
     static final String SERVICE_TYPE = "_nexusshare._tcp.";
     static final UUID BT_SPP_UUID = UUID.fromString("8ce255c0-200a-11e0-ac64-0800200c9a66");
@@ -157,6 +156,7 @@ public class NearbyShareActivity extends Home {
     private static final int REQ_PERM_BT = 913;
     private static final int REQ_PERM_CAMERA = 914;
     private static final int REQ_LINK_FOLDER = 915;
+    private static final int REQ_PICK_PARTY_VIDEO = 975;
     private static final String PREF_RECEIVED = "nearby_received_v1";
     private static final String PREF_PENDING_TX = "nearby_pending_tx_v1";
     private static final String PREF_NEARBY_CHAT = "nearby_chat_v1";
@@ -459,6 +459,43 @@ public class NearbyShareActivity extends Home {
         compatTag.setEllipsize(TextUtils.TruncateAt.END);
         spdBar.addView(compatTag, new LinearLayout.LayoutParams(0, -2, 1));
         col.addView(spdBar);
+
+        // Local Wi-Fi / Bluetooth Watch Party Launcher Card
+        LinearLayout partyCard = new LinearLayout(this);
+        partyCard.setOrientation(LinearLayout.VERTICAL);
+        partyCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        partyCard.setBackground(roundedCard(0x220EA5E9, 0x6638BDF8, dp(14)));
+        partyCard.addView(text("Fiesta Local (Wi-Fi / Bluetooth)", 14f, TEXT, true));
+        partyCard.addView(text("Ve videos sincronizados (pausa, play y barra de tiempo) con chat de texto, emojis, fotos y notas de voz sin internet.", 11.5f, MUTED, false));
+        LinearLayout partyBtns = new LinearLayout(this);
+        partyBtns.setOrientation(LinearLayout.HORIZONTAL);
+        partyBtns.setPadding(0, dp(8), 0, 0);
+        TextView hostPartyBtn = chip(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*");
+            try { startActivityForResult(pick, REQ_PICK_PARTY_VIDEO); }
+            catch (Throwable t) { toast("No se pudo abrir el selector de video."); }
+        });
+        hostPartyBtn.setText("Crear sala");
+        hostPartyBtn.setTextColor(Color.WHITE);
+        hostPartyBtn.setBackground(roundedCard(0xFF0EA5E9, 0xFF38BDF8, dp(12)));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, dp(48));
+        hlp.rightMargin = dp(8);
+        partyBtns.addView(hostPartyBtn, hlp);
+        TextView joinPartyBtn = chip(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*");
+            try {
+                getIntent().putExtra("joinPartyMode", true);
+                startActivityForResult(pick, REQ_PICK_PARTY_VIDEO);
+            } catch (Throwable t) { toast("No se pudo abrir el selector de video."); }
+        });
+        joinPartyBtn.setText("Unirse a sala");
+        joinPartyBtn.setTextColor(0xFFBAE6FD);
+        joinPartyBtn.setBackground(roundedCard(CARD_HI, 0x5538BDF8, dp(12)));
+        partyBtns.addView(joinPartyBtn, new LinearLayout.LayoutParams(-2, dp(48)));
+        partyCard.addView(partyBtns);
+        LinearLayout.LayoutParams pCardLp = new LinearLayout.LayoutParams(-1, -2);
+        pCardLp.bottomMargin = dp(8);
+        col.addView(partyCard, pCardLp);
 
         // Live Transfer Banner (Compact when idle, prominent during TX/RX)
         LinearLayout statusCard = new LinearLayout(this);
@@ -1642,6 +1679,21 @@ public class NearbyShareActivity extends Home {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_PICK_PARTY_VIDEO && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            boolean isJoin = getIntent() != null && getIntent().getBooleanExtra("joinPartyMode", false);
+            if (getIntent() != null) getIntent().removeExtra("joinPartyMode");
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) { }
+            Intent p = new Intent(this, PlayerActivity.class);
+            p.setData(uri);
+            p.putExtra("title", "Fiesta Local");
+            p.putExtra("openLocalParty", true);
+            p.putExtra("partyHost", !isJoin);
+            startActivity(p);
+            return;
+        }
         if (req == REQ_LINK_FOLDER && res == RESULT_OK && data != null && data.getData() != null) {
             Uri tree = data.getData();
             try {
@@ -1918,16 +1970,6 @@ public class NearbyShareActivity extends Home {
                 dos.flush();
                 PeerDevice rp = !remoteIp.isEmpty() ? upsertWifiPeerWithJson("chat:" + remoteIp, remoteIp, TCP_PORT, peerJson) : null;
                 onIncomingPeerChat(rp, parsePeerLabel(remoteIp, peerJson, remoteIp), remoteIp, msgText, ts);
-                return;
-            }
-            if (MAGIC_PARTY.equals(magic)) {
-                String peerJson = dis.readUTF();
-                String partyJson = dis.readUTF();
-                DataOutputStream dos = new DataOutputStream(sock.getOutputStream());
-                dos.writeUTF("OK");
-                dos.flush();
-                PeerDevice rp = !remoteIp.isEmpty() ? upsertWifiPeerWithJson("party:" + remoteIp, remoteIp, TCP_PORT, peerJson) : null;
-                onIncomingLocalWatchPartyInvite(rp, parsePeerLabel(remoteIp, peerJson, remoteIp), partyJson);
                 return;
             }
             if (MAGIC_BT_RES.equals(magic)) {
@@ -2711,17 +2753,6 @@ public class NearbyShareActivity extends Home {
                 onIncomingPeerChat(rp, fromLabel, rp != null ? rp.host : "", msgText, ts);
                 return;
             }
-            if (MAGIC_PARTY.equals(magic)) {
-                String peerJson = dis.readUTF();
-                String partyJson = dis.readUTF();
-                DataOutputStream dos = new DataOutputStream(sock.getOutputStream());
-                dos.writeUTF("OK");
-                dos.flush();
-                PeerDevice rp = upsertBtPeerFromSocket(sock, peerJson);
-                String fromLabel = (rp != null && !rp.profileName.isEmpty()) ? rp.profileName : (rp != null ? rp.name : "Bluetooth");
-                onIncomingLocalWatchPartyInvite(rp, fromLabel, partyJson);
-                return;
-            }
             if (MAGIC_BT_RES.equals(magic)) {
                 handleIncomingResumableStream(sock.getInputStream(), sock.getOutputStream(), dis, "");
                 return;
@@ -2952,14 +2983,7 @@ public class NearbyShareActivity extends Home {
             dlg.dismiss();
             showPeerChatDialog(p);
         });
-        TextView wpBtn = actionBtn("🍿 Watch Party local", 0xFF7C3AED, v -> {
-            dlg.dismiss();
-            startLocalWatchPartyWithPeer(p);
-        });
-        socialBtns.addView(chatBtn, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams wplp = new LinearLayout.LayoutParams(0, -2, 1);
-        wplp.leftMargin = dp(8);
-        socialBtns.addView(wpBtn, wplp);
+        socialBtns.addView(chatBtn, new LinearLayout.LayoutParams(-1, -2));
         box.addView(socialBtns, new LinearLayout.LayoutParams(-1, -2));
 
         dlg.show();
@@ -4485,8 +4509,6 @@ public class NearbyShareActivity extends Home {
         hdr.setPadding(0, 0, 0, dp(10));
         hdr.addView(text(("bt".equals(p.kind) ? "🔵 " : "📡 ") + "Chat · " + dispName, sp(16, 14.5f), TEXT, true),
             new LinearLayout.LayoutParams(0, -2, 1));
-        TextView wpQuick = actionBtn("🍿 Watch Party", 0xFF7C3AED, v -> startLocalWatchPartyWithPeer(p));
-        hdr.addView(wpQuick);
         root.addView(hdr);
 
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
@@ -4604,193 +4626,6 @@ public class NearbyShareActivity extends Home {
                     try { if (sock != null) sock.close(); } catch (Exception ignored) { }
                 }
             }
-        });
-    }
-
-    // ---- Local-File Watch Party Sync over Wi-Fi / Bluetooth ----
-
-    static JSONObject buildLocalWatchPartyPayload(String code, String lanIp, int lanPort, String hostName, String fileName, long fileSize) {
-        try {
-            return new JSONObject()
-                .put("code", code == null ? "" : code)
-                .put("ip", lanIp == null ? "" : lanIp)
-                .put("port", lanPort)
-                .put("host", hostName == null ? "" : hostName)
-                .put("file", fileName == null ? "" : fileName)
-                .put("size", fileSize);
-        } catch (Exception e) {
-            return new JSONObject();
-        }
-    }
-
-    static String normalizeVideoMatchKey(String name) {
-        if (name == null) return "";
-        String base = new File(name).getName().toLowerCase(Locale.ROOT);
-        int dot = base.lastIndexOf('.');
-        if (dot > 0) base = base.substring(0, dot);
-        return base.replaceAll("\\(\\d+\\)$", "").replaceAll("[^a-z0-9]", "");
-    }
-
-    private NearbyMediaIndexer.Entry findMatchingLocalVideo(String remoteName, long remoteSize) {
-        List<NearbyMediaIndexer.Entry> videos = NearbyMediaIndexer.loadMediaTab(this, "video", received);
-        if (videos.isEmpty()) return null;
-        String targetNorm = normalizeVideoMatchKey(remoteName);
-        String targetRaw = new File(remoteName == null ? "" : remoteName).getName().toLowerCase(Locale.ROOT);
-        for (NearbyMediaIndexer.Entry e : videos) {
-            String eRaw = new File(e.title == null ? "" : e.title).getName().toLowerCase(Locale.ROOT);
-            if (!targetRaw.isEmpty() && targetRaw.equals(eRaw)) return e;
-        }
-        for (NearbyMediaIndexer.Entry e : videos) {
-            if (!targetNorm.isEmpty() && targetNorm.equals(normalizeVideoMatchKey(e.title))) return e;
-        }
-        if (remoteSize > 0L) {
-            for (NearbyMediaIndexer.Entry e : videos) {
-                if (e.size == remoteSize) return e;
-            }
-        }
-        return null;
-    }
-
-    @SuppressLint("MissingPermission")
-    private void startLocalWatchPartyWithPeer(PeerDevice peer) {
-        App.io.execute(() -> {
-            List<NearbyMediaIndexer.Entry> videos = NearbyMediaIndexer.loadMediaTab(this, "video", received);
-            runOnUiThread(() -> {
-                if (videos.isEmpty()) {
-                    toast("Primero vincula tu carpeta de Videos o descarga/recibe una película local");
-                    return;
-                }
-                String[] labels = new String[videos.size()];
-                for (int i = 0; i < videos.size(); i++) {
-                    NearbyMediaIndexer.Entry e = videos.get(i);
-                    labels[i] = e.title + (e.size > 0 ? " (" + Formatter.formatFileSize(this, e.size) + ")" : "");
-                }
-                new AlertDialog.Builder(this)
-                    .setTitle("🍿 Elige video local para Watch Party")
-                    .setItems(labels, (d, w) -> {
-                        NearbyMediaIndexer.Entry chosen = videos.get(w);
-                        String localRef = chosen.contentUri != null ? chosen.contentUri.toString()
-                            : (chosen.localFile != null ? Uri.fromFile(chosen.localFile).toString() : "");
-                        if (localRef.isEmpty()) return;
-                        String code = WatchPartyManager.createRoom(chosen.title, localRef, 0L, true);
-                        String lanIp = WatchPartyManager.lanHostIp;
-                        if (lanIp.isEmpty()) lanIp = getLocalIpAddress();
-                        JSONObject invite = buildLocalWatchPartyPayload(
-                            code, lanIp, WatchPartyManager.lanPort, Profiles.current().name, chosen.title, chosen.size);
-                        sendWatchPartyInviteOverPeer(peer, invite.toString());
-                        startActivity(PlayerActivity.open(this, localRef, false, new HashMap<>(), new ArrayList<>(), chosen.title)
-                            .putExtra("localFile", true));
-                    })
-                    .setNegativeButton(R.string.home_close, null)
-                    .show();
-            });
-        });
-    }
-
-    @SuppressLint("MissingPermission")
-    private void sendWatchPartyInviteOverPeer(PeerDevice peer, String partyJson) {
-        App.io.execute(() -> {
-            if ("bt".equals(peer.kind)) {
-                BluetoothSocket sock = null;
-                try {
-                    BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-                    if (ad != null && ad.isDiscovering()) ad.cancelDiscovery();
-                    sock = peer.btDevice.createRfcommSocketToServiceRecord(BT_SPP_UUID);
-                    sock.connect();
-                    DataOutputStream dos = new DataOutputStream(sock.getOutputStream());
-                    dos.writeUTF(MAGIC_PARTY);
-                    dos.writeUTF(localProfileJson());
-                    dos.writeUTF(partyJson);
-                    dos.flush();
-                } catch (Exception e) {
-                    runOnUiThread(() -> toast("No se pudo invitar por Bluetooth: " + e.getMessage()));
-                } finally {
-                    try { if (sock != null) sock.close(); } catch (Exception ignored) { }
-                }
-            } else {
-                Socket sock = null;
-                try {
-                    sock = new Socket();
-                    sock.connect(new InetSocketAddress(peer.host, peer.port > 0 ? peer.port : TCP_PORT), 4500);
-                    sock.setSoTimeout(4500);
-                    DataOutputStream dos = new DataOutputStream(sock.getOutputStream());
-                    dos.writeUTF(MAGIC_PARTY);
-                    dos.writeUTF(localProfileJson());
-                    dos.writeUTF(partyJson);
-                    dos.flush();
-                } catch (Exception e) {
-                    runOnUiThread(() -> toast("No se pudo invitar por Wi-Fi: " + e.getMessage()));
-                } finally {
-                    try { if (sock != null) sock.close(); } catch (Exception ignored) { }
-                }
-            }
-        });
-    }
-
-    private void onIncomingLocalWatchPartyInvite(PeerDevice remotePeer, String fromLabel, String partyJson) {
-        try {
-            JSONObject o = new JSONObject(partyJson);
-            String code = o.optString("code");
-            String lanIp = o.optString("ip");
-            if (lanIp.isEmpty() && remotePeer != null && "wifi".equals(remotePeer.kind)) lanIp = remotePeer.host;
-            int lanPort = o.optInt("port", WatchPartyManager.LAN_PORT);
-            String hostName = o.optString("host", fromLabel);
-            String fileName = o.optString("file", "Video");
-            long fileSize = o.optLong("size", 0L);
-
-            NearbyMediaIndexer.Entry localMatch = findMatchingLocalVideo(fileName, fileSize);
-            String joinTarget = !lanIp.isEmpty() ? (lanIp + ":" + lanPort) : code;
-
-            runOnUiThread(() -> {
-                if (isFinishing() || !alive) return;
-                if (localMatch != null) {
-                    String localUri = localMatch.contentUri != null ? localMatch.contentUri.toString()
-                        : (localMatch.localFile != null ? Uri.fromFile(localMatch.localFile).toString() : "");
-                    new AlertDialog.Builder(this)
-                        .setTitle("🍿 Watch Party local de " + hostName)
-                        .setMessage(hostName + " te invita a ver sincronizados:\n\n🎬 " + fileName + "\n✓ Encontrado en tu teléfono (" + localMatch.title + ")")
-                        .setPositiveButton("▶ Unirse y Reproducir", (d, w) -> {
-                            WatchPartyManager.joinRoom(joinTarget);
-                            startActivity(PlayerActivity.open(this, localUri, false, new HashMap<>(), new ArrayList<>(), localMatch.title)
-                                .putExtra("localFile", true));
-                        })
-                        .setNegativeButton("Cancelar", null)
-                        .show();
-                } else {
-                    new AlertDialog.Builder(this)
-                        .setTitle("🍿 Watch Party local de " + hostName)
-                        .setMessage(hostName + " quiere iniciar una sala sincronizada con:\n🎬 " + fileName + "\n\nAmbos deben tener este video en el teléfono. No se encontró automáticamente; puedes elegir tu copia local o pedirle que te la envíe.")
-                        .setPositiveButton("📂 Elegir mi copia local", (d, w) -> chooseLocalVideoForParty(joinTarget, fileName))
-                        .setNegativeButton("Cerrar", null)
-                        .show();
-                }
-            });
-        } catch (Exception ignored) { }
-    }
-
-    private void chooseLocalVideoForParty(String joinTarget, String titleHint) {
-        App.io.execute(() -> {
-            List<NearbyMediaIndexer.Entry> videos = NearbyMediaIndexer.loadMediaTab(this, "video", received);
-            runOnUiThread(() -> {
-                if (videos.isEmpty()) {
-                    toast("No se encontraron videos locales");
-                    return;
-                }
-                String[] labels = new String[videos.size()];
-                for (int i = 0; i < videos.size(); i++) labels[i] = videos.get(i).title;
-                new AlertDialog.Builder(this)
-                    .setTitle("Elige copia local para «" + titleHint + "»")
-                    .setItems(labels, (d, w) -> {
-                        NearbyMediaIndexer.Entry chosen = videos.get(w);
-                        String localUri = chosen.contentUri != null ? chosen.contentUri.toString()
-                            : (chosen.localFile != null ? Uri.fromFile(chosen.localFile).toString() : "");
-                        if (localUri.isEmpty()) return;
-                        WatchPartyManager.joinRoom(joinTarget);
-                        startActivity(PlayerActivity.open(this, localUri, false, new HashMap<>(), new ArrayList<>(), chosen.title)
-                            .putExtra("localFile", true));
-                    })
-                    .show();
-            });
         });
     }
 

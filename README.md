@@ -24,7 +24,7 @@
 
 ## 🌌 ¿Qué es Nexus OS?
 
-**Nexus OS** es un ecosistema multimedia todo-en-uno de alto rendimiento diseñado para eliminar la fragmentación de aplicaciones y los límites de conectividad. Combina reproducción **4K HDR**, una red de **+25,000 proveedores con conmutación automática (Failover)**, **Salas Watch Party en vivo**, **IPTV mundial con DVR**, **Torrents P2P / Debrid**, reproductor offline de video y música, y optimización de red para conexiones lentas.
+**Nexus OS** es un ecosistema multimedia todo-en-uno de alto rendimiento diseñado para eliminar la fragmentación de aplicaciones y los límites de conectividad. Combina reproducción **4K HDR**, una red de **+25,000 proveedores con conmutación automática (Failover)**, **YouTube integrado**, **IPTV mundial con DVR**, **Torrents P2P / Debrid**, reproductor offline de video y música, y optimización de red para conexiones lentas.
 
 La interfaz se adapta dinámicamente tanto a **pantallas táctiles (smartphones y tablets)** mediante navegación por gestos y barra deslizable multifunciones, como a **Android TV / Control Remoto** con memoria de foco inteligente.
 
@@ -67,8 +67,8 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 * **Extractores JSON Actualizables:** Actualiza reglas de extracción web (Anime, Doramas, Manga, Video, +18) sin necesidad de recompilar o reinstalar el APK.
 * **Módulos Bajo Demanda:** Descarga o desinstala el paquete **FFmpeg + FFprobe** específico para la arquitectura ABI de tu dispositivo, ahorrando entre **45 MB y 190 MB** en el tamaño base de la app.
 
-### ▶️ 3. Videos y Descarga Nativa Integrada
-* **Motor Multi-Cliente con Failover:** Navega por videos y canales con soporte de reproducción y listas guardadas.
+### ▶️ 3. YouTube y Descarga Nativa Integrada
+* **Motor Multi-Cliente con Failover:** Navega por videos y canales de **YouTube** con soporte de reproducción y listas guardadas.
 * **Descarga Directa Sin Dependencias Externas:** Descarga videos en **MP4/WebM**, audio en **M4A** o subtítulos **VTT** directamente desde la app mediante extractor integrado y muxing FFmpeg.
 
 ### 🎬 4. Reproductor Universal PC-Grade + Amplificador 300%
@@ -76,7 +76,7 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 * **Boost de Volumen 300% Sin Distorsión:** Control táctil de brillo y volumen hasta el **300%** utilizando curva logarítmica, compresor multibanda de 5 bandas y limitador a `-1.2 dB` para amplificar audios bajos sin dañar los altavoces.
 * **Control Avanzado:**
   * Subtítulos con descarga desde **OpenSubtitles**, traducción en vivo, ajuste de desfase y **auto-sincronización por detección de voz**.
-  * Bucle **A-B**, marcas personalizadas de Intro/Outro, botón flotante *Saltar Intro/Recap*, modo **Picture-in-Picture (PiP)** y **Watch Party** sincronizada en tiempo real con chat.
+  * Bucle **A-B**, marcas personalizadas de Intro/Outro, botón flotante *Saltar Intro/Recap* y modo **Picture-in-Picture (PiP)**.
 
 ### 🎵 5. NEXUS Player (Centro Offline + Hub Musical)
 * **Videos y Series Offline:** Escaneo inteligente de almacenamiento que agrupa capítulos locales en orden (`1, 2, 3...`), detecta subtítulos `.srt / .ass / .vtt` y recuerda el punto exacto de reproducción.
@@ -116,7 +116,7 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 | **Motor de Extensiones** | Stremio Addons + Seanime JS (QuickJS) + Extractores JSON remotos |
 | **Red y Privacidad** | Túnel Cloudflare WARP + VPN DNS Local + Monitor Adaptativo 50 KB/s |
 | **P2P & Nube** | `libtorrent4j` (Streaming secuencial) + Real-Debrid / AllDebrid / TorBox |
-| **Sincronización & Cast** | Trakt, AniList, MyAnimeList, Simkl, PunchPlay, Chromecast, DLNA, Watch Party |
+| **Sincronización & Cast** | Trakt, AniList, MyAnimeList, Simkl, PunchPlay, Chromecast, DLNA |
 | **Perfiles y Seguridad** | Multi-perfil con PIN, Modo Infantil estricto, Sección +18 aislada, Bóveda cifrada |
 
 ---
@@ -155,12 +155,9 @@ Configura los secretos en **Nhost → Settings → Environment Variables**:
    - En Dispositivo A, entra a **Centro M3 → VIP**, copia o escanea la dirección Trust Wallet (`0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca`), envía **10 USDT** por **BNB Smart Chain (BEP-20)** y pega el `TxHash` para desbloquear `esVIP = true` automáticamente.
 2. **Modo Dios (∞):**
    - Inicia sesión en Dispositivo B con `inoelnexus@gmail.com` (o `yeusatorres78@gmail.com` / `inoelnexus2@gmail.com`) para abrir el **Panel Admin** y activar/revocar `esVIP` por ID o correo.
-3. **Salas Watch Party + Chat Efímero:**
-   - En Dispositivo A, abre **Barra Deslizable → Salas** (o **Centro M3 → Salas**), crea una sala pública o privada con video/episodios y comparte el enlace `nexusos://sala/<codigo>`.
-   - Abre el enlace en Dispositivo B: reproducirá la misma URL y sincronizará Play/Pause/Seek (>1s de diferencia) y cambio de episodios en tiempo real, permitiendo chatear en vivo desde el botón **💬 Chat Sala** sin guardar mensajes.
-4. **Idioma Preferido del Reproductor:**
+3. **Idioma Preferido del Reproductor:**
    - Configura tu idioma (`es`, `en`, `pt`, etc.) y enlace HTTP de avatar en **VIP → Perfil e Idioma Preferido** y reproduce un video multi-pista para comprobar la selección automática de audio o subtítulo / fallback OpenSubtitles.
-5. **Recomendaciones Locales (`LocalTasteEngine`, sin IA):**
+4. **Recomendaciones Locales (`LocalTasteEngine`, sin IA):**
    - Pulsa **👍 Me gusta** o **👎 No me gusta** en una ficha o dentro del reproductor: se guarda en Room (`nexus_local_taste.db`), se envía a `user_interactions` en Nhost, recalcula la matriz de similitud coseno local y actualiza **Para ti**, **Recomendados** y la tarjeta **Perfil de Gustos** en el perfil.
 
 ---

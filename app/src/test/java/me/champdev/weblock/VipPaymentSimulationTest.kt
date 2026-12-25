@@ -143,8 +143,9 @@ class VipPaymentSimulationTest {
                                     if (bodyText.contains("UpdateMyProfilePrefs") || bodyText.contains("update_public_profile")) {
                                         val reqObj = JSONObject(bodyText)
                                         val vars = reqObj.optJSONObject("variables") ?: JSONObject()
-                                        val av = vars.optString("avatarUrl", "")
-                                        val lang = vars.optString("preferredLanguage", "es")
+                                        val setObj = vars.optJSONObject("set") ?: vars
+                                        val av = if (setObj.has("avatar_url")) setObj.optString("avatar_url", "").takeUnless { setObj.isNull("avatar_url") }.orEmpty() else vars.optString("avatarUrl", "")
+                                        val lang = if (setObj.has("preferred_language")) setObj.optString("preferred_language", "es") else vars.optString("preferredLanguage", "es")
                                         targetAvatarUrl.set(av)
                                         targetPreferredLang.set(lang)
                                         val row = JSONObject()
@@ -416,36 +417,6 @@ class VipPaymentSimulationTest {
 
         val gifSite = SupabaseRealtimeChatClient.validatePlainTextMessage("https://giphy.com/gifs/abc")
         assertTrue(gifSite is SupabaseRealtimeChatClient.ValidationResult.Invalid)
-    }
-
-    @Test
-    fun watchRooms_parsesInviteDeepLinks_andResolvesEpisodeUrls() {
-        assertEquals("AB12CD34", WatchRoomsManager.parseInviteCodeFromUriOrText("nexusos://sala/ab12cd34"))
-        assertEquals("XYZ98765", WatchRoomsManager.parseInviteCodeFromUriOrText("https://nexusos.app/sala/xyz98765"))
-        assertEquals("ROOM77", WatchRoomsManager.parseInviteCodeFromUriOrText("nexusos://sala?code=room77"))
-        assertEquals("K9M2P4", WatchRoomsManager.parseInviteCodeFromUriOrText("k9m2p4"))
-
-        val (deep, web) = WatchRoomsManager.buildShareLinks("ab12cd34")
-        assertEquals("nexusos://sala/AB12CD34", deep)
-        assertEquals("https://nexusos.app/sala/AB12CD34", web)
-
-        val room = WatchRoom(
-            id = "room-1",
-            hostUserId = "host-1",
-            videoUrl = "https://cdn.example/ep1.mp4",
-            episodeList = listOf(
-                WatchRoomEpisode("Ep 1", "https://cdn.example/ep1.mp4", 1, 1),
-                WatchRoomEpisode("Ep 2", "https://cdn.example/ep2.mp4", 1, 2)
-            ),
-            currentEpisodeIndex = 1,
-            isPlaying = true,
-            currentTimeSeconds = 42.5,
-            title = "Anime Night",
-            isPublic = false,
-            inviteCode = "AB12CD34"
-        )
-        assertEquals("https://cdn.example/ep2.mp4", room.activeVideoUrl())
-        assertEquals("Ep 2", room.activeEpisodeTitle())
     }
 
     @Test

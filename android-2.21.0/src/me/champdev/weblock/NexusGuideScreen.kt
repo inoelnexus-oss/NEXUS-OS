@@ -145,18 +145,6 @@ fun NexusGuideScreen() {
                 )
             ),
             GuideSection(
-                title = "Salas para Ver con Amigos",
-                badge = "En Vivo",
-                accent = Color(0xFF818CF8),
-                icon = Icons.Filled.LiveTv,
-                summary = "Miren la misma película al mismo tiempo con chat en vivo.",
-                bullets = listOf(
-                    "Crea una sala pública o privada y pasa el código a tus amigos.",
-                    "Cuando el dueño pausa o adelanta, a todos se les mueve igual.",
-                    "El chat es solo texto y emojis, y se borra al salir."
-                )
-            ),
-            GuideSection(
                 title = "Plan Nexus VIP (10.00 USDT / mes)",
                 badge = "VIP",
                 accent = Color(0xFFFBBF24),

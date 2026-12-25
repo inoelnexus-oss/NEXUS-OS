@@ -130,7 +130,7 @@ fun VipMembershipScreen(
     onSignUp: (String, String, String) -> Unit,
     onSignOut: () -> Unit,
     onVerifyPayment: (String) -> Unit,
-    onUpdateProfile: (String, String) -> Unit = { _, _ -> },
+    onUpdateProfile: (ProfileEditInput) -> Unit = {},
     onAdminLoadProfiles: () -> Unit = {},
     onAdminLookup: (String) -> Unit = {},
     onAdminGrant: (String) -> Unit = {},
@@ -343,7 +343,8 @@ fun VipMembershipScreen(
                         ProfilePreferencesCard(
                             account = vipState.account,
                             busy = state.vipBusy,
-                            onSavePreferences = onUpdateProfile
+                            statusMessage = state.vipMessage,
+                            onSaveProfile = onUpdateProfile
                         )
                     }
 
@@ -1309,16 +1310,39 @@ private fun VipAccountSummaryCard(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val primaryTitle = account.displayName.ifBlank { account.name }
                     Text(
-                        text = if (account.isGodMode) "∞ ${account.name}" else account.name,
+                        text = if (account.isGodMode) "∞ $primaryTitle" else primaryTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
+                    if (account.username.isNotBlank()) {
+                        Text(
+                            text = "@${account.username}" + if (account.nickname.isNotBlank()) " · ${account.nickname}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else if (account.nickname.isNotBlank()) {
+                        Text(
+                            text = "Apodo: ${account.nickname}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
-                        text = account.email,
+                        text = account.email + if (account.age != null) " · ${account.age} años" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (account.description.isNotBlank()) {
+                        Text(
+                            text = account.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
+                        )
+                    }
                     Text(
                         text = when {
                             account.isGodMode -> "∞ Nivel Dios · Idioma: ${account.preferredLanguage.uppercase()}"
@@ -1332,6 +1356,33 @@ private fun VipAccountSummaryCard(
                             else -> MaterialTheme.colorScheme.primary
                         }
                     )
+                }
+            }
+
+            if (account.profileMissing) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x33F59E0B),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Aún no se encuentra tu fila de perfil en el servidor. No se creará ningún duplicado desde el teléfono; pulsa Reintentar para volver a consultar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Reintentar")
+                        }
+                    }
                 }
             }
 
@@ -1430,7 +1481,8 @@ private fun VipAccountSummaryCard(
 private fun ProfilePreferencesCard(
     account: VipAccountInfo,
     busy: Boolean,
-    onSavePreferences: (String, String) -> Unit
+    statusMessage: String,
+    onSaveProfile: (ProfileEditInput) -> Unit
 ) {
     val languageOptions = remember {
         listOf(
@@ -1444,11 +1496,38 @@ private fun ProfilePreferencesCard(
             "it" to "Italiano"
         )
     }
-    var selectedLang by remember(account.preferredLanguage) {
+    var displayNameInput by remember(account.userId, account.displayName) {
+        mutableStateOf(account.displayName.ifBlank { account.name })
+    }
+    var nicknameInput by remember(account.userId, account.nickname) {
+        mutableStateOf(account.nickname)
+    }
+    var usernameInput by remember(account.userId, account.username) {
+        mutableStateOf(account.username)
+    }
+    var ageInput by remember(account.userId, account.age) {
+        mutableStateOf(account.age?.toString().orEmpty())
+    }
+    var descriptionInput by remember(account.userId, account.description) {
+        mutableStateOf(account.description)
+    }
+    var selectedLang by remember(account.userId, account.preferredLanguage) {
         mutableStateOf(account.preferredLanguage.ifBlank { "es" })
     }
-    var avatarUrlInput by remember(account.avatarUrl) {
+    var avatarUrlInput by remember(account.userId, account.avatarUrl) {
         mutableStateOf(account.avatarUrl)
+    }
+    var localError by remember { mutableStateOf("") }
+
+    val normalizedUser = remember(usernameInput) {
+        usernameInput.trim().removePrefix("@").lowercase()
+    }
+    val showDuplicateOrServerError = remember(statusMessage) {
+        statusMessage.contains("en uso", ignoreCase = true) ||
+            statusMessage.contains("No se pudo", ignoreCase = true) ||
+            statusMessage.contains("El @usuario", ignoreCase = true) ||
+            statusMessage.contains("La edad", ignoreCase = true) ||
+            statusMessage.contains("enlace de foto", ignoreCase = true)
     }
 
     ElevatedCard(
@@ -1460,23 +1539,99 @@ private fun ProfilePreferencesCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Tu Idioma y Foto de Perfil",
+                text = "Mi Perfil Único de Nexus OS",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
 
             NexusExpandableTextBox(
-                title = "¿Para qué sirve esto?",
+                title = "¿Cómo funciona mi perfil único?",
                 accent = MaterialTheme.colorScheme.primary,
                 defaultExpanded = false
             ) {
                 Text(
-                    text = "Las películas y series buscarán automáticamente audio y subtítulos en el idioma que elijas aquí. La foto usa solo un enlace web para no gastar memoria del teléfono.",
+                    text = "Cada cuenta tiene un solo perfil vinculado a tu correo. Aquí editas tu nombre, apodo, @usuario único, edad, biografía, foto por enlace e idioma preferido. Tu estado VIP no se modifica desde este formulario.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            OutlinedTextField(
+                value = displayNameInput,
+                onValueChange = { displayNameInput = it; localError = "" },
+                label = { Text("Nombre") },
+                placeholder = { Text("Tu nombre visible") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_display_name_input")
+            )
+
+            OutlinedTextField(
+                value = nicknameInput,
+                onValueChange = { nicknameInput = it; localError = "" },
+                label = { Text("Apodo") },
+                placeholder = { Text("Cómo prefieres que te llamen") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_nickname_input")
+            )
+
+            OutlinedTextField(
+                value = usernameInput,
+                onValueChange = { usernameInput = it; localError = "" },
+                label = { Text("@usuario único (sin @ al guardar)") },
+                placeholder = { Text("ej: inoel_nexus") },
+                supportingText = {
+                    Text(
+                        if (normalizedUser.isEmpty()) "3 a 20 caracteres: letras minúsculas, números o _"
+                        else "Se mostrará como: @$normalizedUser"
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_username_input")
+            )
+
+            OutlinedTextField(
+                value = ageInput,
+                onValueChange = { ch ->
+                    ageInput = ch.filter { it.isDigit() }.take(3)
+                    localError = ""
+                },
+                label = { Text("Edad (opcional)") },
+                placeholder = { Text("Ej: 22") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_age_input")
+            )
+
+            OutlinedTextField(
+                value = descriptionInput,
+                onValueChange = { descriptionInput = it.take(500); localError = "" },
+                label = { Text("Descripción / Biografía") },
+                placeholder = { Text("Cuéntanos sobre ti…") },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_description_input")
+            )
+
+            Text(
+                text = "Idioma preferido",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
             Row(
                 modifier = Modifier
@@ -1498,8 +1653,8 @@ private fun ProfilePreferencesCard(
 
             OutlinedTextField(
                 value = avatarUrlInput,
-                onValueChange = { avatarUrlInput = it },
-                label = { Text("Enlace de foto de perfil (opcional)") },
+                onValueChange = { avatarUrlInput = it; localError = "" },
+                label = { Text("Enlace de foto de perfil (http/https, opcional)") },
                 placeholder = { Text("https://ejemplo.com/mifoto.jpg") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -1508,16 +1663,55 @@ private fun ProfilePreferencesCard(
                     .testTag("profile_avatar_url_input")
             )
 
+            val errToShow = localError.ifBlank { if (showDuplicateOrServerError) statusMessage else "" }
+            if (errToShow.isNotBlank()) {
+                Text(
+                    text = errToShow,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("profile_error_text")
+                )
+            }
+
             Button(
-                onClick = { onSavePreferences(selectedLang, avatarUrlInput) },
-                enabled = !busy,
+                onClick = {
+                    val userRes = NhostVipManager.normalizeAndValidateUsername(usernameInput)
+                    if (userRes.isFailure) {
+                        localError = userRes.exceptionOrNull()?.message.orEmpty()
+                        return@Button
+                    }
+                    val ageRes = NhostVipManager.parseAndValidateAge(ageInput)
+                    if (ageRes.isFailure) {
+                        localError = ageRes.exceptionOrNull()?.message.orEmpty()
+                        return@Button
+                    }
+                    val avRes = NhostVipManager.validateAvatarUrl(avatarUrlInput)
+                    if (avRes.isFailure) {
+                        localError = avRes.exceptionOrNull()?.message.orEmpty()
+                        return@Button
+                    }
+                    localError = ""
+                    onSaveProfile(
+                        ProfileEditInput(
+                            username = userRes.getOrDefault(""),
+                            displayName = displayNameInput,
+                            nickname = nicknameInput,
+                            ageText = ageInput,
+                            description = descriptionInput,
+                            avatarUrl = avRes.getOrDefault(""),
+                            preferredLanguage = selectedLang
+                        )
+                    )
+                },
+                enabled = !busy && !account.profileMissing,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .testTag("profile_save_prefs_btn")
             ) {
-                Text("Guardar cambios", fontWeight = FontWeight.Bold)
+                Text("Guardar perfil", fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -143,6 +143,7 @@ public class App extends Application {
         io.execute(AdBlock::load);
         // The TV listens for casts from phones (not in the WebView's sandboxed processes, which also start an App)
         if (android.os.Build.VERSION.SDK_INT < 28 || getPackageName().equals(getProcessName())) {
+            NhostVipManager.bootstrapSessionOnLaunch(this);
             PasswordVault.restoreWebCookiesIfNeeded(this, false);
             if (tv) Cast.start(this);
             else Cast.discover(this, () -> main.post(() -> { if (PlayerActivity.current != null) PlayerActivity.current.refreshChips(); }));   // TVs to cast to, ready before the player opens
@@ -155,6 +156,7 @@ public class App extends Application {
             @Override public void onActivityStarted(Activity a) {
                 visible++;
                 AppAudioEngine.setAppForeground(true);
+                NhostVipManager.ensureAutoRefreshActive(App.this);
                 if (Warp.isEnabled() && (Warp.state == Warp.State.OFF || Warp.state == Warp.State.FAILED)) {
                     Warp.start();
                 }

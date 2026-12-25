@@ -34,6 +34,7 @@ public class DoramasActivity extends Home {
     private static final int DEBOUNCE_MS = 450;
 
     private String selectedCat = "all";
+    private String selectedSort = Doramas.SORT_POPULAR;
     private String searchQuery = "";
     private EditText searchBox;
     private LinearLayout resultsWrap;
@@ -165,6 +166,34 @@ public class DoramasActivity extends Home {
         }
         catScroll.addView(catRow);
         col.addView(catScroll);
+
+        // 3b) Ranking Sort Chips (Más populares · Más vistos · Mejor valorados)
+        HorizontalScrollView sortScroll = new HorizontalScrollView(this);
+        sortScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setPadding(0, 0, 0, dp(8));
+        String[][] sortOpts = {
+            {Doramas.SORT_POPULAR, "🔥 Más populares"},
+            {Doramas.SORT_MOST_VIEWED, "👁 Más vistos"},
+            {Doramas.SORT_TOP_RATED, "★ Mejor valorados"}
+        };
+        for (String[] opt : sortOpts) {
+            final boolean on = opt[0].equals(selectedSort);
+            TextView sp = chip(v -> {
+                if (selectedSort.equals(opt[0])) return;
+                selectedSort = opt[0];
+                build();
+            });
+            sp.setText(opt[1]);
+            sp.setMinHeight(dp(48));
+            sp.setGravity(Gravity.CENTER);
+            sp.setTextColor(on ? 0xFF0A0A0A : MUTED);
+            sp.setBackground(roundedCard(on ? 0xFFF472B6 : CARD, on ? 0xFFF472B6 : 0x22FFFFFF, dp(18)));
+            focusable(sp, dp(18));
+            sortRow.addView(sp);
+        }
+        sortScroll.addView(sortRow);
+        col.addView(sortScroll);
 
         // 4) Verified Live Dorama Web Providers Strip
         col.addView(heading(App.t(R.string.doramas_providers_title), Doramas.allProviderSites().size() + " fuentes"));
@@ -390,10 +419,11 @@ public class DoramasActivity extends Home {
 
     private void renderTitleGrid(List<Catalog.Title> items, String label, List<Catalog.Title> liveItems, int skip) {
         resultsWrap.removeAllViews();
+        List<Catalog.Title> sorted = Doramas.sortTitles(items, selectedSort);
         int cols = App.tv ? 5 : 3;
         Grid grid = new Grid(resultsWrap, cols);
-        List<Catalog.Title> all = new ArrayList<>(items);
-        for (Catalog.Title t : items) {
+        List<Catalog.Title> all = new ArrayList<>(sorted);
+        for (Catalog.Title t : sorted) {
             t.dorama = true;
             grid.add(posterCard(t, grid.cell));
         }

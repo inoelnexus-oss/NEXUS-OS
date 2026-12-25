@@ -29,6 +29,83 @@ final class Doramas {
     private static final String TMDB_BEAMUP = "https://94c8cb9f702d-tmdb-addon.baby-beamup.club";
     private static final String PREF_CUSTOM_SITES = "dorama_custom_sites";
 
+    static final String SORT_POPULAR = "popular";
+    static final String SORT_MOST_VIEWED = "views";
+    static final String SORT_TOP_RATED = "rating";
+
+    static List<Catalog.Title> sortTitles(List<Catalog.Title> input, String sortMode) {
+        List<Catalog.Title> out = new ArrayList<>();
+        if (input == null) return out;
+        out.addAll(input);
+        final String mode = sortMode == null ? SORT_POPULAR : sortMode;
+        if (SORT_POPULAR.equals(mode)) {
+            // Mantener prioridad de popularidad del catálogo + impulsar valorados/recientes
+            final java.util.Map<Catalog.Title, Integer> originalIdx = new java.util.IdentityHashMap<>();
+            for (int i = 0; i < out.size(); i++) originalIdx.put(out.get(i), i);
+            out.sort((a, b) -> {
+                double sa = popularityScore(a, originalIdx.getOrDefault(a, 50), out.size());
+                double sb = popularityScore(b, originalIdx.getOrDefault(b, 50), out.size());
+                return Double.compare(sb, sa);
+            });
+            return out;
+        }
+        if (SORT_MOST_VIEWED.equals(mode)) {
+            final java.util.Map<Catalog.Title, Integer> originalIdx = new java.util.IdentityHashMap<>();
+            for (int i = 0; i < out.size(); i++) originalIdx.put(out.get(i), i);
+            out.sort((a, b) -> {
+                double sa = viewsScore(a, originalIdx.getOrDefault(a, 50), out.size());
+                double sb = viewsScore(b, originalIdx.getOrDefault(b, 50), out.size());
+                return Double.compare(sb, sa);
+            });
+            return out;
+        }
+        // SORT_TOP_RATED
+        out.sort((a, b) -> {
+            int rCmp = Double.compare(parseRating(b), parseRating(a));
+            if (rCmp != 0) return rCmp;
+            return Integer.compare(parseYear(b), parseYear(a));
+        });
+        return out;
+    }
+
+    private static double parseRating(Catalog.Title t) {
+        if (t == null || t.rating == null || t.rating.trim().isEmpty()) return 0.0;
+        try {
+            String clean = t.rating.trim().replace(',', '.').replaceAll("[^0-9.]", "");
+            return clean.isEmpty() ? 0.0 : Double.parseDouble(clean);
+        } catch (Exception ignored) {
+            return 0.0;
+        }
+    }
+
+    private static int parseYear(Catalog.Title t) {
+        if (t == null || t.year == null) return 0;
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(19|20)\\d{2}").matcher(t.year);
+            return m.find() ? Integer.parseInt(m.group()) : 0;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private static double popularityScore(Catalog.Title t, int rankIdx, int total) {
+        double rankBonus = Math.max(0, total - rankIdx) / Math.max(1.0, total) * 40.0;
+        double ratingBonus = parseRating(t) * 4.5;
+        int y = parseYear(t);
+        double yearBonus = y >= 2023 ? 12.0 : (y >= 2020 ? 8.0 : (y >= 2016 ? 4.0 : 0.0));
+        return rankBonus + ratingBonus + yearBonus;
+    }
+
+    private static double viewsScore(Catalog.Title t, int rankIdx, int total) {
+        // Prioriza títulos más vistos combinando posición del catálogo, calificación alta y popularidad sostenida
+        double ratingBonus = parseRating(t) * 7.0;
+        double rankBonus = Math.max(0, total - rankIdx) / Math.max(1.0, total) * 35.0;
+        int y = parseYear(t);
+        double longevityBonus = (y >= 2016 && y <= 2025) ? 6.0 : (y > 2025 ? 4.0 : 2.0);
+        double hasPosterBonus = (t != null && t.poster != null && !t.poster.isEmpty()) ? 3.0 : 0.0;
+        return ratingBonus + rankBonus + longevityBonus + hasPosterBonus;
+    }
+
     static final class Category {
         final String key;
         final String label;
@@ -448,6 +525,10 @@ final class Doramas {
                     t.type = mdlType.toLowerCase(Locale.ROOT).contains("movie") ? "movie" : "series";
                     int y = o.optInt("year", 0);
                     t.year = y > 0 ? String.valueOf(y) : "";
+                    double mdlRating = o.optDouble("rating", 0.0);
+                    if (mdlRating > 0.0 && !Double.isNaN(mdlRating)) {
+                        t.rating = String.format(Locale.US, "%.1f", mdlRating);
+                    }
                     t.poster = Warp.normalizeUrl(o.optString("thumb", ""));
                     t.genres = mdlType;
                     t.country = countryFromMdlType(mdlType);
