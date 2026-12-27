@@ -21,8 +21,27 @@ import java.util.List;
 final class Sources {
     /** The one address built into the app, listed in Settings, Sources and added only when the user asks. */
     static final String INDEX = "https://raw.githubusercontent.com/AnantPlay/index/main/index.json";
-    static final String SITES = "sites", PLAYLIST = "playlist", DEEPLINKS = "deeplinks";
-    static final long REFRESH = 12L * 3600 * 1000, LINKS_REFRESH = 3600_000L;
+    static final String SITES = "sites", PLAYLIST = "playlist", DEEPLINKS = "deeplinks", EVENTS = "events";
+    static final long REFRESH = 12L * 3600 * 1000, LINKS_REFRESH = 3600_000L, EVENTS_REFRESH = 30L * 60 * 1000;
+
+    static final class EventLink {
+        String name = "", url = "";
+    }
+
+    static final class SportEvent {
+        String title = "", league = "", sport = "";
+        long startSec, endSec;
+        int popularity;
+        final List<String> logos = new ArrayList<>();
+        final List<String> countries = new ArrayList<>();
+        final List<EventLink> links = new ArrayList<>();
+
+        boolean isLive(long nowSec) {
+            if (startSec <= 0) return false;
+            long effectiveEnd = endSec > startSec ? endSec : startSec + 7200L;
+            return nowSec >= startSec - 300L && nowSec <= effectiveEnd;
+        }
+    }
 
     static final class Source {
         String id = "", name = "", description = "", type = "", url = "", languages = "", index = "";
@@ -30,7 +49,7 @@ final class Sources {
 
         /** A type this version can read; others are listed greyed out. */
         boolean known() {
-            return type.equals(SITES) || type.equals(PLAYLIST) || type.equals(DEEPLINKS);
+            return type.equals(SITES) || type.equals(PLAYLIST) || type.equals(DEEPLINKS) || type.equals(EVENTS);
         }
 
         JSONObject json() throws JSONException {
@@ -281,6 +300,93 @@ final class Sources {
         if (c) Sites.reloadDeeplinks();
     }
 
+    /** Parses real AnantPlay events.json into sorted live/upcoming SportEvent items. */
+    static List<SportEvent> parseEvents(String jsonText, long nowSec) {
+        List<SportEvent> out = new ArrayList<>();
+        if (jsonText == null || jsonText.trim().isEmpty()) return out;
+        try {
+            JSONObject root = new JSONObject(jsonText.trim());
+            JSONArray arr = root.optJSONArray("events");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                SportEvent ev = new SportEvent();
+                ev.title = o.optString("title").trim();
+                if (ev.title.isEmpty()) continue;
+                ev.league = o.optString("league").trim();
+                ev.sport = o.optString("sport").trim();
+                ev.startSec = o.optLong("start", 0L);
+                ev.endSec = o.optLong("end", 0L);
+                ev.popularity = o.optInt("popularity", 0);
+                // Skip events that finished more than 2 hours ago
+                if (ev.endSec > 0 && nowSec > 0 && ev.endSec < nowSec - 7200L) continue;
+                JSONArray logos = o.optJSONArray("logos");
+                if (logos != null) {
+                    for (int k = 0; k < logos.length(); k++) {
+                        String u = logos.optString(k).trim();
+                        if (!u.isEmpty()) ev.logos.add(u);
+                    }
+                }
+                JSONArray countries = o.optJSONArray("countries");
+                if (countries != null) {
+                    for (int k = 0; k < countries.length(); k++) {
+                        String c = countries.optString(k).trim();
+                        if (!c.isEmpty()) ev.countries.add(c);
+                    }
+                }
+                JSONArray links = o.optJSONArray("links");
+                if (links != null) {
+                    for (int k = 0; k < links.length(); k++) {
+                        JSONObject lo = links.optJSONObject(k);
+                        if (lo == null) continue;
+                        String lu = lo.optString("url").trim();
+                        if (!lu.matches("(?i)https?://.+")) continue;
+                        EventLink el = new EventLink();
+                        el.name = lo.optString("name", Sites.hostOf(lu)).trim();
+                        el.url = lu;
+                        ev.links.add(el);
+                    }
+                }
+                if (!ev.links.isEmpty()) out.add(ev);
+            }
+            out.sort((a, b) -> {
+                boolean la = a.isLive(nowSec), lb = b.isLive(nowSec);
+                if (la != lb) return la ? -1 : 1;
+                if (a.popularity != b.popularity) return Integer.compare(b.popularity, a.popularity);
+                return Long.compare(a.startSec, b.startSec);
+            });
+        } catch (JSONException ignored) { }
+        return out;
+    }
+
+    /** Loads cached sports events from added EVENTS sources (refreshing stale files off main thread). */
+    static List<SportEvent> loadEvents(boolean allowNetworkRefresh) {
+        ensureDefaultEventsSource();
+        long nowSec = System.currentTimeMillis() / 1000L;
+        List<SportEvent> out = new ArrayList<>();
+        for (Source s : added(EVENTS)) {
+            File f = data(s);
+            if (allowNetworkRefresh && old(f, EVENTS_REFRESH)) {
+                fetch(s);
+            }
+            if (f.exists()) {
+                out.addAll(parseEvents(read(f), nowSec));
+            }
+        }
+        return out;
+    }
+
+    /** Adds the default public events.json source once if missing on older installs. */
+    static void ensureDefaultEventsSource() {
+        if (App.prefs == null) return;
+        String url = "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json";
+        if (!isAdded(url)) {
+            add(makeSource("events", "Sports events",
+                "Live and coming-up sports events, updated every 30 minutes", EVENTS, url, ""));
+        }
+    }
+
     /** Readers forget what they parsed, so the next look uses the files now on disk. */
     static void changed() {
         Sites.reloadDeeplinks();
@@ -312,7 +418,7 @@ final class Sources {
         return s;
     }
 
-    /** Pre-configures the 3 default non-adult sources from AnantPlay/index on first launch so they are ready immediately. */
+    /** Pre-configures the 4 default non-adult sources from AnantPlay/index on first launch so they are ready immediately. */
     static void seedDefaultSources() {
         if (App.prefs.getBoolean("defaultsSeeded", false)) return;
         addIndex(INDEX);
@@ -320,6 +426,8 @@ final class Sources {
             "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json", ""));
         add(makeSource("iptv-org", "Free TV channels", "Public channels from iptv-org, by category, country and language", PLAYLIST,
             "https://iptv-org.github.io/iptv/index.m3u", "https://iptv-org.github.io/iptv/index.language.m3u"));
+        add(makeSource("events", "Sports events", "Live and coming-up sports events, with the sites showing each one, updated every 30 minutes", EVENTS,
+            "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json", ""));
         add(makeSource("title-links", "Title links", "Opens a movie, series or episode on its own page on supported sites", DEEPLINKS,
             "https://raw.githubusercontent.com/AnantPlay/sources/main/deeplinks.json", ""));
         App.prefs.edit().putBoolean("defaultsSeeded", true).apply();

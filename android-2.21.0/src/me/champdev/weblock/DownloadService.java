@@ -8,8 +8,10 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -20,6 +22,8 @@ public class DownloadService extends Service {
     static final String TAG = "DownloadService";
     static final int ID = 2;
     static volatile DownloadService live;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
 
     static void start(Context c) {
         try {
@@ -27,6 +31,45 @@ public class DownloadService extends Service {
         } catch (RuntimeException e) {
             Log.w(TAG, e);   // fallback: downloads still continue while app is in foreground
         }
+    }
+
+    private void acquireLocks() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NEXUS:DownloadsWake");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(4L * 60L * 60L * 1000L);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "wakeLock", t);
+        }
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "NEXUS:DownloadsWifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "wifiLock", t);
+        }
+    }
+
+    private void releaseLocks() {
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Throwable ignored) { }
+        try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Throwable ignored) { }
     }
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
@@ -37,14 +80,17 @@ public class DownloadService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(ID, n);
+            acquireLocks();
         } catch (RuntimeException e) {
             Log.w(TAG, e);
+            releaseLocks();
             stopSelf();
         }
         return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
+        releaseLocks();
         live = null;
         super.onDestroy();
     }

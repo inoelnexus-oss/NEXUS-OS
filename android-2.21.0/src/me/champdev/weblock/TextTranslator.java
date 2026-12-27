@@ -3,15 +3,6 @@ package me.champdev.weblock;
 import android.text.TextUtils;
 import android.util.Log;
 
-import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.common.model.RemoteModelManager;
-import com.google.mlkit.nl.translate.TranslateLanguage;
-import com.google.mlkit.nl.translate.TranslateRemoteModel;
-import com.google.mlkit.nl.translate.Translation;
-import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -40,8 +31,8 @@ import java.util.function.Consumer;
 /**
  * Multi-engine resilient translator for NEXUS OS:
  * - Target language matches the device/app default locale automatically (es, en, pt, fr, etc.)
- * - Supports On-Device ML Kit Language Pack Downloads directly onto the phone (zero request limits!)
- * - Also supports Hybrid & Web fallbacks (GTX, Clients5, Lingva, MyMemory) + optional GPU Server URL
+ * - Uses lightweight keyless online engines (GTX, Clients5, Lingva, MyMemory) + optional GPU Server URL
+ * - ML Kit native binaries are NOT bundled inside the APK (~62 MB saved); Google Translate & Lens are offered in Módulos
  * - Persists a disk LRU cache per target language so seen panels & subtitles load at 0ms.
  */
 final class TextTranslator {
@@ -62,13 +53,6 @@ final class TextTranslator {
             }
         }
     );
-    private static final Map<String, Translator> CLIENTS = new LinkedHashMap<String, Translator>(8, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, Translator> eldest) {
-            return size() > 6;
-        }
-    };
-
-    private static final long MLKIT_PACK_CACHE_TTL_MS = 60_000L;
     private static volatile Set<String> cachedMlKitPacks = null;
     private static volatile long cachedMlKitPacksAt = 0L;
 
@@ -96,6 +80,10 @@ final class TextTranslator {
     static void invalidateMlKitPackCache() {
         cachedMlKitPacks = null;
         cachedMlKitPacksAt = 0L;
+    }
+
+    static void invalidateCacheForLangChange() {
+        loadedCacheLang = "";
     }
 
     static String mangaEngineMode() {
@@ -126,7 +114,9 @@ final class TextTranslator {
     }
 
     static String packDisplayName(String code) {
-        if (code == null) return "";
+        if (code == null || code.trim().isEmpty()) return "";
+        AppLanguages.LangInfo info = AppLanguages.findByTag(code);
+        if (info != null) return info.nameEs + " (" + info.bcp47.toUpperCase(Locale.ROOT) + ")";
         switch (code.toLowerCase(Locale.ROOT)) {
             case "es": return "Español (ES)";
             case "en": return "Inglés (EN)";
@@ -143,15 +133,34 @@ final class TextTranslator {
         }
     }
 
+    static String normalizeLangTag(String raw) {
+        if (raw == null) return null;
+        String clean = raw.trim().toLowerCase(Locale.ROOT);
+        if (clean.isEmpty() || "auto".equals(clean)) return null;
+        if ("zh-cn".equals(clean) || "zh-hans".equals(clean)) return "zh-CN";
+        if ("zh-tw".equals(clean) || "zh-hant".equals(clean)) return "zh-TW";
+        int dash = clean.indexOf('-');
+        if (dash > 0) clean = clean.substring(0, dash);
+        int under = clean.indexOf('_');
+        if (under > 0) clean = clean.substring(0, under);
+        if ("in".equals(clean)) return "id";
+        if ("iw".equals(clean)) return "he";
+        if ("ji".equals(clean)) return "yi";
+        return clean.matches("[a-z]{2,3}") ? clean : null;
+    }
+
     static String deviceTargetLang() {
-        String lang = Locale.getDefault().getLanguage();
-        if (lang == null || lang.isEmpty()) return "es";
-        lang = lang.toLowerCase(Locale.ROOT);
-        if ("in".equals(lang)) lang = "id";
-        if ("iw".equals(lang)) lang = "he";
-        if ("ji".equals(lang)) lang = "yi";
-        String ml = TranslateLanguage.fromLanguageTag(lang);
-        return ml != null ? ml : "es";
+        try {
+            if (App.prefs != null) {
+                String sel = App.selectedLanguageTag();
+                if (!AppLanguages.AUTO.equalsIgnoreCase(sel)) {
+                    AppLanguages.LangInfo info = AppLanguages.findByTag(sel);
+                    if (info != null) return info.translateCode;
+                }
+            }
+        } catch (Throwable ignored) { }
+        String lang = normalizeLangTag(Locale.getDefault().getLanguage());
+        return lang != null ? lang : "es";
     }
 
     static String scriptLabel(String code) {
@@ -165,130 +174,73 @@ final class TextTranslator {
         }
     }
 
+    /** Lists downloaded in-app offline translation packs stored under nexus_modules/packages/translate/. */
     static Set<String> listDownloadedMlKitPacks() {
-        Set<String> cached = cachedMlKitPacks;
-        if (cached != null && (System.currentTimeMillis() - cachedMlKitPacksAt) < MLKIT_PACK_CACHE_TTL_MS) {
-            return new LinkedHashSet<>(cached);
-        }
-        Set<String> out = new LinkedHashSet<>();
-        try {
-            RemoteModelManager mgr = RemoteModelManager.getInstance();
-            Set<TranslateRemoteModel> models = Tasks.await(mgr.getDownloadedModels(TranslateRemoteModel.class), 1500, TimeUnit.MILLISECONDS);
-            if (models != null) {
-                for (TranslateRemoteModel m : models) {
-                    if (m.getLanguage() != null) out.add(m.getLanguage());
-                }
-            }
-            cachedMlKitPacks = Collections.unmodifiableSet(new LinkedHashSet<>(out));
-            cachedMlKitPacksAt = System.currentTimeMillis();
-        } catch (Throwable t) {
-            Log.w(TAG, "listDownloadedMlKitPacks failed: " + t.getMessage());
-        }
-        return out;
+        if (App.app == null) return new LinkedHashSet<>();
+        return OnDemandModules.listInstalledTranslationPacks(App.app);
     }
 
     static boolean isMlKitPackDownloaded(String langTag) {
-        if (langTag == null || langTag.isEmpty() || "auto".equalsIgnoreCase(langTag)) return false;
-        String ml = TranslateLanguage.fromLanguageTag(langTag.toLowerCase(Locale.ROOT));
-        if (ml == null) return false;
-        return listDownloadedMlKitPacks().contains(ml);
+        if (App.app == null || langTag == null || langTag.trim().isEmpty()) return false;
+        return OnDemandModules.hasTranslationPack(App.app, langTag.trim());
     }
 
     static void downloadMlKitPack(String langTag, Consumer<Boolean> onDone) {
-        String ml = langTag == null ? null : TranslateLanguage.fromLanguageTag(langTag.toLowerCase(Locale.ROOT));
-        if (ml == null) {
+        if (App.app == null || langTag == null || langTag.trim().isEmpty()) {
             if (onDone != null) onDone.accept(false);
             return;
         }
         App.io.execute(() -> {
-            boolean ok = false;
-            try {
-                RemoteModelManager mgr = RemoteModelManager.getInstance();
-                TranslateRemoteModel model = new TranslateRemoteModel.Builder(ml).build();
-                DownloadConditions cond = new DownloadConditions.Builder().build();
-                Tasks.await(mgr.download(model, cond), 120, TimeUnit.SECONDS);
-                ok = true;
-                invalidateMlKitPackCache();
-            } catch (Throwable t) {
-                Log.w(TAG, "downloadMlKitPack failed for " + ml + ": " + t.getMessage());
-            }
-            if (onDone != null) onDone.accept(ok);
+            OnDemandModules.InstallResult res = OnDemandModules.installTranslationPack(App.app, langTag.trim(), null);
+            if (onDone != null) App.main.post(() -> onDone.accept(res.success));
         });
     }
 
     static void downloadCoreMangaPacks(String srcScript, Consumer<Boolean> onDone) {
-        App.io.execute(() -> {
-            Set<String> toDl = new LinkedHashSet<>();
-            toDl.add(deviceTargetLang());
-            toDl.add(TranslateLanguage.ENGLISH);
-            if ("ja".equalsIgnoreCase(srcScript) || "auto".equalsIgnoreCase(srcScript)) toDl.add(TranslateLanguage.JAPANESE);
-            if ("ko".equalsIgnoreCase(srcScript) || "auto".equalsIgnoreCase(srcScript)) toDl.add(TranslateLanguage.KOREAN);
-            if ("zh".equalsIgnoreCase(srcScript)) toDl.add(TranslateLanguage.CHINESE);
-
-            boolean allOk = true;
-            RemoteModelManager mgr = RemoteModelManager.getInstance();
-            DownloadConditions cond = new DownloadConditions.Builder().build();
-            for (String lang : toDl) {
-                try {
-                    TranslateRemoteModel model = new TranslateRemoteModel.Builder(lang).build();
-                    boolean exists = Boolean.TRUE.equals(Tasks.await(mgr.isModelDownloaded(model), 1, TimeUnit.SECONDS));
-                    if (!exists) {
-                        Tasks.await(mgr.download(model, cond), 120, TimeUnit.SECONDS);
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "downloadCoreMangaPacks failed for " + lang + ": " + t.getMessage());
-                    allOk = false;
-                }
-            }
-            invalidateMlKitPackCache();
-            if (onDone != null) onDone.accept(allOk);
-        });
+        downloadMlKitPack(deviceTargetLang(), onDone);
     }
 
     static void deleteMlKitPack(String langTag, Runnable onDone) {
-        String ml = langTag == null ? null : TranslateLanguage.fromLanguageTag(langTag.toLowerCase(Locale.ROOT));
-        if (ml == null) {
-            if (onDone != null) onDone.run();
-            return;
+        if (App.app != null && langTag != null) {
+            OnDemandModules.deleteTranslationPack(App.app, langTag.trim());
         }
-        App.io.execute(() -> {
-            try {
-                RemoteModelManager mgr = RemoteModelManager.getInstance();
-                Tasks.await(mgr.deleteDownloadedModel(new TranslateRemoteModel.Builder(ml).build()), 15, TimeUnit.SECONDS);
-                invalidateMlKitPackCache();
-            } catch (Throwable t) {
-                Log.w(TAG, "deleteMlKitPack failed: " + t.getMessage());
-            }
-            if (onDone != null) onDone.run();
-        });
+        if (onDone != null) onDone.run();
     }
 
     static List<String> missingPacksFor(String srcScript, String targetLang) {
-        Set<String> installed = listDownloadedMlKitPacks();
-        List<String> missing = new ArrayList<>();
-        String tgt = targetLang == null || targetLang.isEmpty() ? deviceTargetLang() : targetLang;
-        if (!installed.contains(tgt)) missing.add(tgt);
-        if (srcScript != null && !srcScript.isEmpty() && !"auto".equalsIgnoreCase(srcScript)) {
-            String mlSrc = TranslateLanguage.fromLanguageTag(srcScript.toLowerCase(Locale.ROOT));
-            if (mlSrc != null && !mlSrc.equals(tgt) && !installed.contains(mlSrc)) {
-                missing.add(mlSrc);
+        return new ArrayList<>();
+    }
+
+    static synchronized void loadPackJsonIntoMem(String tgt, File packFile) {
+        if (packFile == null || !packFile.isFile()) return;
+        try (FileInputStream fis = new FileInputStream(packFile)) {
+            String raw = Sites.readAll(fis);
+            JSONObject obj = new JSONObject(raw);
+            JSONObject entries = obj.optJSONObject("entries");
+            JSONObject map = entries != null ? entries : obj;
+            java.util.Iterator<String> keys = map.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                String v = map.optString(k, "");
+                if (!v.isEmpty()) {
+                    if (k.contains("|")) {
+                        MEM.putIfAbsent(k, v);
+                    } else {
+                        MEM.putIfAbsent(cacheKey("en", tgt, k), v);
+                        MEM.putIfAbsent(cacheKey("es", tgt, k), v);
+                        MEM.putIfAbsent(cacheKey("auto", tgt, k), v);
+                    }
+                }
             }
-        } else {
-            // In auto mode ensure at least English or Japanese pack is ready alongside target
-            if (!"en".equals(tgt) && !installed.contains("en") && !installed.contains("ja") && !installed.contains("ko")) {
-                missing.add("en");
-                missing.add("ja");
-            }
-        }
-        return missing;
+        } catch (Exception ignored) { }
     }
 
     static String detectSourceLang(String text, String overrideSrc) {
         if (overrideSrc != null && !overrideSrc.isEmpty() && !"auto".equalsIgnoreCase(overrideSrc)) {
-            String tag = TranslateLanguage.fromLanguageTag(overrideSrc.toLowerCase(Locale.ROOT));
+            String tag = normalizeLangTag(overrideSrc);
             if (tag != null) return tag;
         }
-        if (text == null || text.isEmpty()) return TranslateLanguage.ENGLISH;
+        if (text == null || text.isEmpty()) return "en";
         int jaKana = 0, ko = 0, cjk = 0, cyr = 0, arab = 0, lat = 0;
         for (int i = 0; i < text.length(); i++) {
             char ch = text.charAt(i);
@@ -299,27 +251,27 @@ final class TextTranslator {
             else if (ch >= 0x0600 && ch <= 0x06FF) arab++;
             else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) lat++;
         }
-        if (jaKana > 0) return TranslateLanguage.JAPANESE;
-        if (ko > 0) return TranslateLanguage.KOREAN;
+        if (jaKana > 0) return "ja";
+        if (ko > 0) return "ko";
         if (cjk > 0) {
-            if ("ja".equalsIgnoreCase(overrideSrc)) return TranslateLanguage.JAPANESE;
-            return TranslateLanguage.CHINESE;
+            if ("ja".equalsIgnoreCase(overrideSrc)) return "ja";
+            return "zh";
         }
-        if (cyr > 1) return TranslateLanguage.RUSSIAN;
-        if (arab > 1) return TranslateLanguage.ARABIC;
+        if (cyr > 1) return "ru";
+        if (arab > 1) return "ar";
         if (lat > 0) {
             String low = " " + text.toLowerCase(Locale.ROOT) + " ";
             if (low.contains("ã") || low.contains("õ") || low.contains(" não ") || low.contains(" você ") || low.contains(" também ")) {
-                return TranslateLanguage.PORTUGUESE;
+                return "pt";
             }
             if (low.contains("ñ") || low.contains("¿") || low.contains("¡") || low.contains(" que ") || low.contains(" los ") || low.contains(" pero ") || low.contains(" está ")) {
-                return TranslateLanguage.SPANISH;
+                return "es";
             }
             if (low.contains("ê") || low.contains("è") || low.contains(" dans ") || low.contains(" avec ") || low.contains(" pour ") || low.contains(" pas ") || (low.contains("ç") && low.contains("é"))) {
-                return TranslateLanguage.FRENCH;
+                return "fr";
             }
         }
-        return TranslateLanguage.ENGLISH;
+        return "en";
     }
 
     private static boolean isCjkChar(char ch) {
@@ -861,49 +813,11 @@ final class TextTranslator {
     }
 
     private static String tryMlKitDirect(String text, String src, String tgt) {
-        if (src == null || src.equals(tgt) || "auto".equals(src)) return null;
-        try {
-            String sTag = TranslateLanguage.fromLanguageTag(src);
-            String tTag = TranslateLanguage.fromLanguageTag(tgt);
-            if (sTag == null || tTag == null) return null;
-            Translator tr = clientFor(sTag, tTag);
-            if (tr == null) return null;
-            return Tasks.await(tr.translate(text), 8, TimeUnit.SECONDS);
-        } catch (Throwable t) {
-            Log.w(TAG, "ML Kit direct translate failed: " + t.getMessage());
-            return null;
-        }
+        return null;
     }
 
     private static String tryMlKitIfReady(String text, String src, String tgt) {
-        if (src == null || src.equals(tgt) || "auto".equals(src)) return null;
-        try {
-            String sTag = TranslateLanguage.fromLanguageTag(src);
-            String tTag = TranslateLanguage.fromLanguageTag(tgt);
-            if (sTag == null || tTag == null) return null;
-            Set<String> installed = listDownloadedMlKitPacks();
-            if (!installed.contains(sTag) || !installed.contains(tTag)) return null;
-            Translator tr = clientFor(sTag, tTag);
-            if (tr == null) return null;
-            return Tasks.await(tr.translate(text), 6, TimeUnit.SECONDS);
-        } catch (Throwable t) {
-            Log.w(TAG, "ML Kit quick translate failed: " + t.getMessage());
-            return null;
-        }
-    }
-
-    private static synchronized Translator clientFor(String sTag, String tTag) {
-        String key = sTag + "->" + tTag;
-        Translator hit = CLIENTS.get(key);
-        if (hit == null) {
-            TranslatorOptions opts = new TranslatorOptions.Builder()
-                .setSourceLanguage(sTag)
-                .setTargetLanguage(tTag)
-                .build();
-            hit = Translation.getClient(opts);
-            CLIENTS.put(key, hit);
-        }
-        return hit;
+        return null;
     }
 
     private static boolean isMostlyAscii(String s) {
@@ -927,6 +841,10 @@ final class TextTranslator {
     private static synchronized void ensureCacheLoaded(String tgt) {
         if (tgt.equals(loadedCacheLang) || App.app == null) return;
         loadedCacheLang = tgt;
+        File packFile = OnDemandModules.translationPackFile(App.app, tgt);
+        if (packFile != null && packFile.isFile()) {
+            loadPackJsonIntoMem(tgt, packFile);
+        }
         File f = cacheFile(tgt);
         if (!f.exists()) return;
         try (FileInputStream fis = new FileInputStream(f)) {

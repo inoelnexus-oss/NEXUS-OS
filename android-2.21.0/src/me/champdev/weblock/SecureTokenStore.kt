@@ -13,10 +13,15 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Almacenamiento seguro de tokens de sesión Nhost (access_token, refresh_token, expires_at).
- * - Cifra los valores con AES-256-GCM usando una clave protegida por Android Keystore.
- * - Utiliza commit() síncrono para evitar pérdida de tokens rotados al cerrar la app de golpe.
- * - Incluye respaldo seguro cuando AndroidKeyStore no está disponible (ej. tests JVM Robolectric).
+ * Persistent Nhost session token store using fixed keys:
+ * - "nhost_access_token"
+ * - "nhost_refresh_token"
+ * - "nhost_token_expiry"
+ * - "nhost_user_id"
+ *
+ * Uses AES-256-GCM via Android Keystore when available (with safe private-prefs fallback
+ * if Keystore is unavailable or fails transiently) and synchronous commit() so rotated
+ * tokens are never lost on abrupt app exit or process death.
  */
 internal object SecureTokenStore {
 
@@ -30,17 +35,22 @@ internal object SecureTokenStore {
     private const val ENC_PREFIX = "enc1:"
     private const val RAW_PREFIX = "raw1:"
 
-    private const val KEY_ACCESS = "sec_access_token"
-    private const val KEY_REFRESH = "sec_refresh_token"
-    private const val KEY_EXPIRES_AT = "sec_access_expires_at_ms"
+    // Required fixed persistence keys
+    const val KEY_ACCESS = "nhost_access_token"
+    const val KEY_REFRESH = "nhost_refresh_token"
+    const val KEY_EXPIRES_AT = "nhost_token_expiry"
+    const val KEY_USER_ID = "nhost_user_id"
 
-    private const val LEGACY_ACCESS = "nhost_access_token"
-    private const val LEGACY_REFRESH = "nhost_refresh_token"
+    // Legacy encrypted keys migrated transparently on first read
+    private const val OLD_SEC_ACCESS = "sec_access_token"
+    private const val OLD_SEC_REFRESH = "sec_refresh_token"
+    private const val OLD_SEC_EXPIRES_AT = "sec_access_expires_at_ms"
 
     data class TokenBundle(
         val accessToken: String,
         val refreshToken: String,
-        val expiresAtMs: Long
+        val expiresAtMs: Long,
+        val userId: String = ""
     )
 
     private fun securePrefs(context: Context): SharedPreferences =
@@ -50,46 +60,92 @@ internal object SecureTokenStore {
         context.applicationContext.getSharedPreferences(PREFS_LEGACY, Context.MODE_PRIVATE)
 
     @Synchronized
-    fun save(context: Context, accessToken: String, refreshToken: String, expiresAtMs: Long) {
+    fun save(
+        context: Context,
+        accessToken: String,
+        refreshToken: String,
+        expiresAtMs: Long,
+        userId: String = ""
+    ) {
         val sp = securePrefs(context)
         val editor = sp.edit()
-        editor.putString(KEY_ACCESS, encrypt(accessToken.trim()))
-        if (refreshToken.isNotBlank()) {
-            editor.putString(KEY_REFRESH, encrypt(refreshToken.trim()))
+        val cleanAccess = accessToken.trim()
+        val cleanRefresh = refreshToken.trim()
+        val cleanUserId = userId.trim()
+
+        if (cleanAccess.isNotBlank()) {
+            editor.putString(KEY_ACCESS, encrypt(cleanAccess))
         }
-        editor.putLong(KEY_EXPIRES_AT, expiresAtMs)
+        if (cleanRefresh.isNotBlank()) {
+            editor.putString(KEY_REFRESH, encrypt(cleanRefresh))
+        }
+        if (expiresAtMs > 0L) {
+            editor.putLong(KEY_EXPIRES_AT, expiresAtMs)
+        }
+        if (cleanUserId.isNotBlank()) {
+            editor.putString(KEY_USER_ID, cleanUserId)
+        }
         editor.commit()
 
-        // Elimina copias en texto plano antiguas si existían tras migrar
+        // Mirror userId in main Nhost prefs for fast synchronous lookups
         val lp = legacyPrefs(context)
-        if (lp.contains(LEGACY_ACCESS) || lp.contains(LEGACY_REFRESH)) {
-            lp.edit()
-                .remove(LEGACY_ACCESS)
-                .remove(LEGACY_REFRESH)
-                .commit()
+        val lpEdit = lp.edit()
+        if (cleanUserId.isNotBlank()) {
+            lpEdit.putString(KEY_USER_ID, cleanUserId)
         }
+        // Clean legacy plaintext token copies only after secure commit succeeded
+        if (lp.contains(KEY_ACCESS) || lp.contains(KEY_REFRESH)) {
+            lpEdit.remove(KEY_ACCESS).remove(KEY_REFRESH)
+        }
+        lpEdit.commit()
+    }
+
+    @Synchronized
+    fun saveUserId(context: Context, userId: String) {
+        val clean = userId.trim()
+        if (clean.isEmpty()) return
+        securePrefs(context).edit().putString(KEY_USER_ID, clean).commit()
+        legacyPrefs(context).edit().putString(KEY_USER_ID, clean).commit()
     }
 
     @Synchronized
     fun read(context: Context): TokenBundle {
         val sp = securePrefs(context)
-        val secAccess = decrypt(sp.getString(KEY_ACCESS, "").orEmpty())
-        val secRefresh = decrypt(sp.getString(KEY_REFRESH, "").orEmpty())
-        val exp = sp.getLong(KEY_EXPIRES_AT, 0L)
-
-        if (secAccess.isNotBlank() || secRefresh.isNotBlank()) {
-            return TokenBundle(secAccess, secRefresh, exp)
-        }
-
-        // Migración transparente desde preferencias antiguas en texto plano
         val lp = legacyPrefs(context)
-        val oldAccess = lp.getString(LEGACY_ACCESS, "").orEmpty().trim()
-        val oldRefresh = lp.getString(LEGACY_REFRESH, "").orEmpty().trim()
-        if (oldAccess.isNotBlank() || oldRefresh.isNotBlank()) {
-            save(context, oldAccess, oldRefresh, exp)
-            return TokenBundle(oldAccess, oldRefresh, exp)
+
+        val access = decrypt(sp.getString(KEY_ACCESS, "").orEmpty())
+        val refresh = decrypt(sp.getString(KEY_REFRESH, "").orEmpty())
+        val exp = sp.getLong(KEY_EXPIRES_AT, 0L)
+        val uid = sp.getString(KEY_USER_ID, "").orEmpty()
+            .ifBlank { lp.getString(KEY_USER_ID, "").orEmpty() }
+            .trim()
+
+        if (access.isNotBlank() || refresh.isNotBlank()) {
+            return TokenBundle(access, refresh, exp, uid)
         }
-        return TokenBundle("", "", 0L)
+
+        // Transparent migration from previous sec_* keys
+        val oldSecAccess = decrypt(sp.getString(OLD_SEC_ACCESS, "").orEmpty())
+        val oldSecRefresh = decrypt(sp.getString(OLD_SEC_REFRESH, "").orEmpty())
+        val oldSecExp = sp.getLong(OLD_SEC_EXPIRES_AT, 0L)
+        if (oldSecAccess.isNotBlank() || oldSecRefresh.isNotBlank()) {
+            save(context, oldSecAccess, oldSecRefresh, oldSecExp, uid)
+            sp.edit()
+                .remove(OLD_SEC_ACCESS)
+                .remove(OLD_SEC_REFRESH)
+                .remove(OLD_SEC_EXPIRES_AT)
+                .commit()
+            return TokenBundle(oldSecAccess, oldSecRefresh, oldSecExp, uid)
+        }
+
+        // Transparent migration from legacy plaintext keys
+        val oldAccess = lp.getString(KEY_ACCESS, "").orEmpty().trim()
+        val oldRefresh = lp.getString(KEY_REFRESH, "").orEmpty().trim()
+        if (oldAccess.isNotBlank() || oldRefresh.isNotBlank()) {
+            save(context, oldAccess, oldRefresh, exp, uid)
+            return TokenBundle(oldAccess, oldRefresh, exp, uid)
+        }
+        return TokenBundle("", "", 0L, uid)
     }
 
     @Synchronized
@@ -98,10 +154,16 @@ internal object SecureTokenStore {
             .remove(KEY_ACCESS)
             .remove(KEY_REFRESH)
             .remove(KEY_EXPIRES_AT)
+            .remove(KEY_USER_ID)
+            .remove(OLD_SEC_ACCESS)
+            .remove(OLD_SEC_REFRESH)
+            .remove(OLD_SEC_EXPIRES_AT)
             .commit()
         legacyPrefs(context).edit()
-            .remove(LEGACY_ACCESS)
-            .remove(LEGACY_REFRESH)
+            .remove(KEY_ACCESS)
+            .remove(KEY_REFRESH)
+            .remove(KEY_EXPIRES_AT)
+            .remove(KEY_USER_ID)
             .commit()
     }
 
@@ -141,7 +203,7 @@ internal object SecureTokenStore {
                 System.arraycopy(ct, 0, packed, iv.size, ct.size)
                 return ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP)
             } catch (_: Throwable) {
-                // Fallback seguro en memoria / prefs privadas del app si Keystore falla en un equipo
+                // Safe private-prefs fallback if Keystore fails on a device
             }
         }
         return RAW_PREFIX + Base64.encodeToString(plain.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)

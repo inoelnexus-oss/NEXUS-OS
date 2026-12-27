@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">首页</string>
+    <string name="home_tab_movies">电影</string>
+    <string name="home_tab_tv">剧集</string>
+    <string name="home_tab_sports">体育</string>
+    <string name="home_tab_anime">动漫</string>
+    <string name="home_tab_iptv">直播</string>
+    <string name="home_tab_settings">设置</string>
+    <string name="home_continue_watching">继续观看</string>
+    <string name="home_favorites_heart">"♥  收藏"</string>
+    <string name="home_new">最新</string>
+    <string name="home_popular">热门</string>
+    <string name="home_more">更多</string>
+    <string name="home_search">搜索</string>
+    <string name="home_loading">加载中…</string>
+    <string name="home_sites">站点</string>
+    <string name="home_new_anime">新番动漫</string>
+    <string name="home_popular_animation">热门动漫</string>
+    <string name="home_load_more">加载更多</string>
+    <string name="home_favorites">收藏</string>
+    <string name="home_categories">分类</string>
+    <string name="home_save">保存</string>
+    <string name="home_add">添加</string>
+    <string name="home_connection">连接</string>
+    <string name="home_region">地区</string>
+    <string name="home_region_all">全部国家/地区</string>
+    <string name="home_close">关闭</string>
+    <string name="home_on">开</string>
+    <string name="home_off">关</string>
+    <string name="home_clear">清除</string>
+    <string name="home_your_data">您的数据</string>
+</resources>

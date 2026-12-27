@@ -67,10 +67,12 @@ public class SourcesActivity extends Home {
             boolean on = Sources.isAdded(s.url), loading = busy.contains(s.url);
             TextView value = new TextView(this);
             String name = s.name.isEmpty() ? App.t(R.string.sources_title_links) : s.name;
-            String kind = App.t(s.type.equals(Sources.SITES) ? R.string.sources_type_sites : s.type.equals(Sources.PLAYLIST) ? R.string.sources_type_playlist : R.string.sources_type_deeplinks);
+            String kind = s.type.equals(Sources.EVENTS)
+                ? "Eventos deportivos"
+                : App.t(s.type.equals(Sources.SITES) ? R.string.sources_type_sites : s.type.equals(Sources.PLAYLIST) ? R.string.sources_type_playlist : R.string.sources_type_deeplinks);
             String about = !s.known() ? App.t(R.string.sources_newer) : (kind.equals(name) ? "" : kind) + (s.adult ? " · 18+" : "") + (s.description.isEmpty() ? "" : " · " + s.description);
             about = about.replaceFirst("^ · ", "");
-            int icon = s.type.equals(Sources.PLAYLIST) ? R.drawable.ic_live : s.type.equals(Sources.SITES) ? R.drawable.ic_language : R.drawable.ic_movie;
+            int icon = s.type.equals(Sources.EVENTS) ? R.drawable.ic_trophy : s.type.equals(Sources.PLAYLIST) ? R.drawable.ic_live : s.type.equals(Sources.SITES) ? R.drawable.ic_language : R.drawable.ic_movie;
             secBox.addView(settingRow(icon, name, about, value, v -> {
                 if (!s.known() || busy.contains(s.url)) return;
                 if (Sources.isAdded(s.url)) { Sources.remove(s.url); build(); }

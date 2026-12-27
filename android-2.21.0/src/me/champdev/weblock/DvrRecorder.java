@@ -260,8 +260,7 @@ final class DvrRecorder {
             .setItems(labels, (d, i) -> {
                 File f = recs.get(i);
                 a.startActivity(PlayerActivity.open(a, Uri.fromFile(f).toString(), false, new java.util.HashMap<>(), new ArrayList<>(), f.getName())
-                    .putExtra("localFile", true)
-                    .putExtra("useVlc", true));
+                    .putExtra("localFile", true));
             })
             .setNegativeButton(R.string.home_close, null)
             .show();

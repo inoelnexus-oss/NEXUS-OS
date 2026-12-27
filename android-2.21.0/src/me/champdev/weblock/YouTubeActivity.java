@@ -14,6 +14,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -25,50 +26,47 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
- * NEXUS Tube · YouTube Sin Anuncios accesible desde la Barra Deslizable Multifunciones y el Rail TV:
- * - Para Ti, Tendencias y Últimos Videos Subidos por categoría y región
- * - Suscripciones, Canales con vista de perfil y botón Suscribirse, Historial y Ver Más Tarde
- * - Reproducción nativa 100% sin anuncios + Subtítulos VTT + SponsorBlock Auto-Skip
- * - Descarga directa en 1080p/720p/360p MP4, HLS o Solo Audio M4A a Movies/NEXUS
- * - Inicio de sesión con cuenta Google/YouTube y addons preconfigurados (YouTubio ElfHosted, Kodi, Piped, Invidious)
+ * NEXUS YouTube: dark mobile YouTube UI matching the reference flow with
+ * vector SVG icons (zero emojis), skeleton loaders, 2x2 Shorts grid,
+ * edge-to-edge 16:9 cards, in-app Watch overlay + floating mini-player,
+ * fixed 4-tab bottom navigation, "Tú" account hub, and Channel Detail view.
  */
 public class YouTubeActivity extends Home {
 
     private static final int REQ_YT_AUTH = 945;
     private static final int DEBOUNCE_MS = 450;
 
+    static final int YT_BG = YouTubeWatchOverlay.YT_BG;
+    static final int YT_SURFACE = YouTubeWatchOverlay.YT_SURFACE;
+    static final int YT_CHIP = YouTubeWatchOverlay.YT_CHIP;
+    static final int YT_CHIP_HI = YouTubeWatchOverlay.YT_CHIP_HI;
+    static final int YT_TEXT = YouTubeWatchOverlay.YT_TEXT;
+    static final int YT_MUTED = YouTubeWatchOverlay.YT_MUTED;
+    static final int YT_RED = YouTubeWatchOverlay.YT_RED;
+
     static Intent openTab(android.content.Context ctx, String tab) {
         return new Intent(ctx, YouTubeActivity.class).putExtra("tab", tab);
     }
 
-    private static final String[][] MAIN_TABS = {
-        {"for_you", "Para Ti"},
-        {"recent", "Más Recientes"},
+    private static final String[][] NAV_TABS = {
+        {"for_you", "Inicio"},
         {"shorts", "Shorts"},
-        {"posts", "Publicaciones"},
         {"subscriptions", "Suscripciones"},
-        {"watch_later", "Ver Más Tarde"},
-        {"channels", "Canales"},
-        {"history", "Historial"},
-        {"account", "Mi Cuenta"}
+        {"account", "Tú"}
     };
 
-    private static final String[][] CATEGORIES = {
-        {"all", "Todo"},
+    private static final String[][] FILTER_CHIPS = {
+        {"principal", "Principal"},
+        {"subscriptions", "Suscripciones"},
         {"music", "Música"},
-        {"gaming", "Gaming"},
-        {"movies", "Cine / Trailers"},
-        {"news", "Noticias"},
-        {"live", "En Vivo"}
+        {"live", "En tiempo real"},
+        {"podcasts", "Podcasts"},
+        {"more", "Más"}
     };
 
     private static final String[][] REGIONS = {
@@ -83,23 +81,39 @@ public class YouTubeActivity extends Home {
 
     private static final String[][] SEARCH_FILTERS = {
         {"all", "Todos"},
-        {"recent", "Subidos Recientes"},
+        {"recent", "Recientes"},
         {"shorts", "Shorts"},
         {"channels", "Canales"},
-        {"live", "En Vivo"}
+        {"live", "En vivo"}
     };
 
-    private String activeTab = "recent";
+    private String activeTab = "for_you";
+    private String activeChip = "principal";
     private String activeCat = "all";
     private String activeRegion = "LOCAL";
     private String searchQuery = "";
     private String searchFilter = "all";
-    private boolean historySubWatchLater = false;
+    private boolean searchOpen = false;
     private String openChannelId = "";
-    private String channelSubTab = "videos";
+    private String channelSubTab = "principal";
 
+    // Dark YouTube shell views
+    private FrameLayout ytRoot;
+    private LinearLayout topBar;
+    private LinearLayout searchBarWrap;
     private EditText searchBox;
+    private ImageView searchClearBtn;
+    private LinearLayout vpnBannerWrap;
+    private HorizontalScrollView chipScroll;
+    private LinearLayout chipRow;
+    private ScrollView feedScroll;
     private LinearLayout resultsWrap;
+    private LinearLayout bottomNav;
+    private final LinearLayout[] navItems = new LinearLayout[4];
+    private final ImageView[] navIcons = new ImageView[4];
+    private final TextView[] navLabels = new TextView[4];
+    private YouTubeWatchOverlay watchOverlay;
+
     private int gen = 0;
     private YouTubeEngine.AccountInfo account = new YouTubeEngine.AccountInfo();
     private YouTubeEngine.VideoItem pendingAuthVideo;
@@ -108,7 +122,7 @@ public class YouTubeActivity extends Home {
 
     private final Runnable runSearch = () -> {
         openChannelId = "";
-        channelSubTab = "videos";
+        channelSubTab = "principal";
         loadFeedOrSearch("");
     };
 
@@ -121,20 +135,69 @@ public class YouTubeActivity extends Home {
         account = YouTubeEngine.cachedAccount();
         String initialTab = getIntent() != null ? getIntent().getStringExtra("tab") : null;
         if (initialTab != null && !initialTab.isEmpty()) {
-            for (String[] t : MAIN_TABS) {
-                if (t[0].equals(initialTab)) {
+            switch (initialTab) {
+                case "shorts":
+                    activeTab = "shorts";
+                    break;
+                case "subscriptions":
+                    activeTab = "subscriptions";
+                    activeChip = "subscriptions";
+                    break;
+                case "account":
+                case "history":
+                case "watch_later":
+                    activeTab = "account";
+                    break;
+                case "recent":
+                case "for_you":
+                    activeTab = "for_you";
+                    activeChip = "principal";
+                    break;
+                case "posts":
+                case "channels":
                     activeTab = initialTab;
                     break;
-                }
+                default:
+                    activeTab = "for_you";
+                    break;
             }
         }
         super.onCreate(savedInstanceState);
+        buildYtShell();
+        setContentView(ytRoot);
+        build();
         refreshAccountAsync();
+    }
+
+    static boolean isAnyVpnActive(android.content.Context ctx) {
+        if (ctx == null) return false;
+        try {
+            android.net.ConnectivityManager cm =
+                (android.net.ConnectivityManager) ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.Network active = cm.getActiveNetwork();
+            if (active != null) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(active);
+                if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return true;
+            }
+            for (android.net.Network net : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+                if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    @Override
+    protected void onPause() {
+        if (watchOverlay != null) watchOverlay.onPause();
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         App.main.removeCallbacks(runSearch);
+        if (watchOverlay != null) watchOverlay.onDestroy();
         super.onDestroy();
     }
 
@@ -181,15 +244,17 @@ public class YouTubeActivity extends Home {
 
     @Override
     public void onBackPressed() {
-        if (!openChannelId.isEmpty()) {
-            openChannelId = "";
-            channelSubTab = "videos";
-            build();
+        if (watchOverlay != null && watchOverlay.isExpanded()) {
+            watchOverlay.minimize();
             return;
         }
-        if (searchQuery != null && !searchQuery.isEmpty()) {
-            searchQuery = "";
-            if (searchBox != null) searchBox.setText("");
+        if (searchOpen || (searchQuery != null && !searchQuery.isEmpty())) {
+            closeSearchBar();
+            return;
+        }
+        if (!openChannelId.isEmpty()) {
+            openChannelId = "";
+            channelSubTab = "principal";
             build();
             return;
         }
@@ -203,238 +268,539 @@ public class YouTubeActivity extends Home {
                 if (isFinishing() || isDestroyed()) return;
                 boolean changed = fresh.loggedIn != account.loggedIn || !fresh.name.equals(account.name);
                 account = fresh;
-                if (changed) build();
+                if (changed && ytRoot != null) build();
             });
         });
     }
 
-    @Override
-    void build() {
-        col.removeAllViews();
-        firstCard = null;
-        nextPage = null;
-        gen++;
-        account = YouTubeEngine.cachedAccount();
+    // ---- Shell Construction (Pure Dark YouTube Mobile UI) ----
 
-        // 1) Top Header
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(10));
+    private void buildYtShell() {
+        ytRoot = new FrameLayout(this);
+        ytRoot.setBackgroundColor(YT_BG);
+        ytRoot.setFitsSystemWindows(true);
+
+        LinearLayout mainCol = new LinearLayout(this);
+        mainCol.setOrientation(LinearLayout.VERTICAL);
+        mainCol.setBackgroundColor(YT_BG);
+
+        // 1) Fixed Top App Bar
+        topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(YT_BG);
+        topBar.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         if (!App.tv) {
-            ImageView back = iconButton(R.drawable.ic_p_back, App.t(R.string.home_close), v -> {
-                if (!openChannelId.isEmpty()) {
-                    openChannelId = "";
-                    build();
-                } else {
-                    finish();
-                }
-            });
-            LinearLayout.LayoutParams bp = (LinearLayout.LayoutParams) back.getLayoutParams();
-            bp.rightMargin = dp(8);
-            header.addView(back);
+            ImageView backBtn = ytIconBtn(R.drawable.ic_p_back, App.t(R.string.home_close), v -> onBackPressed());
+            topBar.addView(backBtn);
         }
 
-        ImageView ytIcon = new ImageView(this);
-        ytIcon.setImageResource(R.drawable.ic_youtube);
-        ytIcon.setColorFilter(0xFFFF2D55);
-        ytIcon.setContentDescription("YouTube");
-        LinearLayout.LayoutParams yilp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        yilp.rightMargin = dp(8);
-        header.addView(ytIcon, yilp);
+        ImageView logoBadge = new ImageView(this);
+        logoBadge.setImageResource(R.drawable.ic_yt_logo_badge);
+        logoBadge.setContentDescription("YouTube");
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(28), dp(20));
+        lbLp.leftMargin = dp(4);
+        lbLp.rightMargin = dp(6);
+        topBar.addView(logoBadge, lbLp);
 
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text(App.t(R.string.yt_hub_title), sp(22, 18), TEXT, true);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(title);
-        String ytSubBadge = "⚡ NEXUS Video · Sin anuncios · "
-            + (NexusVipEntitlements.isVipUnlocked(this) ? "12 hilos VIP" : "Canal opcional");
-        TextView sub = text(ytSubBadge, 11f, 0xFF38BDF8, true);
-        sub.setMaxLines(1);
-        sub.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(sub);
-        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView brandTv = new TextView(this);
+        brandTv.setText("YouTube");
+        brandTv.setTextColor(YT_TEXT);
+        brandTv.setTextSize(19f);
+        brandTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        brandTv.setLetterSpacing(-0.02f);
+        topBar.addView(brandTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView acctBtn = chip(v -> {
-            if (account.loggedIn) {
-                openChannelId = "";
-                activeTab = "account";
-                build();
-            } else {
-                startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH);
-            }
-        });
-        acctBtn.setText(account.loggedIn ? ("✓ " + shortName(account.name, 14)) : "👤 " + App.t(R.string.yt_login_btn));
-        acctBtn.setTextColor(0xFFFFFFFF);
-        acctBtn.setBackground(roundedCard(account.loggedIn ? 0x2622C55E : 0x28FF2D55,
-            account.loggedIn ? 0x664ADE80 : 0x66FF2D55, dp(18)));
-        focusable(acctBtn, dp(18));
-        header.addView(acctBtn);
+        topBar.addView(ytIconBtn(R.drawable.ic_yt_bell, "Notificaciones", v -> {
+            openChannelId = "";
+            closeSearchBarQuiet();
+            activeTab = "subscriptions";
+            activeChip = "subscriptions";
+            build();
+        }));
+        topBar.addView(ytIconBtn(R.drawable.ic_search, "Buscar", v -> openSearchBar()));
+        topBar.addView(ytIconBtn(R.drawable.ic_download, App.t(R.string.player_downloads),
+            v -> startActivity(new Intent(this, DownloadsActivity.class))));
 
-        TextView dlShortcut = chip(v -> startActivity(new Intent(this, DownloadsActivity.class)));
-        dlShortcut.setText("⬇");
-        dlShortcut.setContentDescription(App.t(R.string.player_downloads));
-        dlShortcut.setTextColor(TEXT);
-        dlShortcut.setBackground(roundedCard(CARD_HI, BORDER, dp(18)));
-        focusable(dlShortcut, dp(18));
-        header.addView(dlShortcut);
+        mainCol.addView(topBar, new LinearLayout.LayoutParams(-1, dp(52)));
 
-        col.addView(header);
+        // 2) Expandable Inline Search Bar
+        searchBarWrap = new LinearLayout(this);
+        searchBarWrap.setOrientation(LinearLayout.HORIZONTAL);
+        searchBarWrap.setGravity(Gravity.CENTER_VERTICAL);
+        searchBarWrap.setBackgroundColor(YT_BG);
+        searchBarWrap.setPadding(dp(4), dp(4), dp(6), dp(6));
+        searchBarWrap.setVisibility(View.GONE);
 
-        // 2) Search Bar (Videos, Channels, Live)
-        searchBox = WebActivity.field(this, App.t(R.string.yt_search_hint), InputType.TYPE_CLASS_TEXT);
+        searchBarWrap.addView(ytIconBtn(R.drawable.ic_p_back, "Cerrar búsqueda", v -> closeSearchBar()));
+
+        LinearLayout fieldPill = new LinearLayout(this);
+        fieldPill.setOrientation(LinearLayout.HORIZONTAL);
+        fieldPill.setGravity(Gravity.CENTER_VERTICAL);
+        fieldPill.setBackground(roundBg(YT_CHIP, dp(22)));
+        fieldPill.setPadding(dp(14), 0, dp(4), 0);
+
+        searchBox = new EditText(this);
+        searchBox.setHint(App.t(R.string.yt_search_hint));
+        searchBox.setHintTextColor(YT_MUTED);
+        searchBox.setTextColor(YT_TEXT);
+        searchBox.setTextSize(15f);
         searchBox.setSingleLine(true);
-        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchBox.setTextColor(TEXT);
-        searchBox.setHintTextColor(MUTED);
-        searchBox.setTextSize(sp(16, 14));
         searchBox.setBackground(null);
-        searchBox.setPadding(dp(12), dp(10), dp(4), dp(10));
-        iconize(searchBox, R.drawable.ic_search, 0xFFFF2D55);
-        searchBox.setTextColor(TEXT);
-        searchBox.setText(searchQuery);
-        searchBox.setSelection(searchQuery.length());
+        searchBox.setInputType(InputType.TYPE_CLASS_TEXT);
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setPadding(0, dp(10), dp(4), dp(10));
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable e) {
                 String next = e.toString();
+                if (searchClearBtn != null) {
+                    searchClearBtn.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 if (next.equals(searchQuery)) return;
                 searchQuery = next;
                 App.main.removeCallbacks(runSearch);
-                App.main.postDelayed(runSearch, DEBOUNCE_MS);
+                if (next.trim().length() >= 2) {
+                    App.main.postDelayed(runSearch, DEBOUNCE_MS);
+                }
             }
         });
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
             App.main.removeCallbacks(runSearch);
             openChannelId = "";
             loadFeedOrSearch("");
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+            hideKeyboard();
             return true;
         });
+        fieldPill.addView(searchBox, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(roundedCard(CARD, 0x44FF2D55, dp(14)));
-        searchBar.setPadding(0, 0, dp(6), 0);
-        searchBar.addView(searchBox, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!searchQuery.isEmpty()) {
-            ImageView clear = iconButton(R.drawable.ic_p_close, App.t(R.string.home_clear), v -> {
-                searchQuery = "";
-                searchBox.setText("");
-                openChannelId = "";
-                build();
-            });
-            searchBar.addView(clear);
-        }
-        ImageView mic = iconButton(R.drawable.ic_mic, App.t(R.string.search_voice), v -> listen(said -> {
+        searchClearBtn = ytIconBtn(R.drawable.ic_p_close, App.t(R.string.home_clear), v -> {
+            searchQuery = "";
+            searchBox.setText("");
+            searchClearBtn.setVisibility(View.GONE);
+            openChannelId = "";
+            loadFeedOrSearch("");
+        });
+        searchClearBtn.setVisibility(View.GONE);
+        fieldPill.addView(searchClearBtn);
+
+        searchBarWrap.addView(fieldPill, new LinearLayout.LayoutParams(0, dp(48), 1f));
+
+        ImageView micBtn = ytIconBtn(R.drawable.ic_mic, App.t(R.string.search_voice), v -> listen(said -> {
             searchQuery = said;
             searchBox.setText(said);
             searchBox.setSelection(said.length());
             openChannelId = "";
             loadFeedOrSearch("");
         }));
-        searchBar.addView(mic);
-        LinearLayout.LayoutParams sbl = new LinearLayout.LayoutParams(-1, -2);
-        sbl.bottomMargin = dp(8);
-        col.addView(searchBar, sbl);
+        micBtn.setBackground(circleBg(YT_CHIP));
+        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        micLp.leftMargin = dp(6);
+        searchBarWrap.addView(micBtn, micLp);
 
-        // 3) Main Tabs Strip
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setPadding(0, dp(2), 0, dp(8));
-        for (String[] t : MAIN_TABS) {
-            final boolean on = openChannelId.isEmpty() && t[0].equals(activeTab) && searchQuery.trim().length() < 2;
-            TextView pill = chip(v -> {
-                openChannelId = "";
-                searchQuery = "";
-                if (searchBox != null) searchBox.setText("");
-                activeTab = t[0];
-                build();
-            });
-            pill.setText(t[1]);
-            pill.setTextColor(on ? 0xFFFFFFFF : MUTED);
-            pill.setBackground(roundedCard(on ? 0x38FF2D55 : CARD, on ? 0xFFFF2D55 : 0x22FFFFFF, dp(18)));
-            focusable(pill, dp(18));
-            tabRow.addView(pill);
-            if (firstCard == null && on) firstCard = pill;
-        }
+        mainCol.addView(searchBarWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        // Quick Web YouTube button on same row
-        TextView webYt = chip(v -> startActivity(WebActivity.open(this, "YouTube Web",
-            "https://m.youtube.com/", "https://m.youtube.com/").putExtra("showUrlBar", true)));
-        webYt.setText("🌐 Web YouTube");
-        webYt.setTextColor(0xFF38BDF8);
-        webYt.setBackground(roundedCard(CARD_HI, 0x4438BDF8, dp(18)));
-        focusable(webYt, dp(18));
-        tabRow.addView(webYt);
+        // 3) Slim VPN Warning Banner (only shown if a VPN is detected)
+        vpnBannerWrap = new LinearLayout(this);
+        vpnBannerWrap.setOrientation(LinearLayout.HORIZONTAL);
+        vpnBannerWrap.setGravity(Gravity.CENTER_VERTICAL);
+        vpnBannerWrap.setPadding(dp(12), dp(6), dp(10), dp(6));
+        vpnBannerWrap.setBackgroundColor(0xFF2B200B);
+        vpnBannerWrap.setVisibility(View.GONE);
+        ImageView vi = new ImageView(this);
+        vi.setImageResource(R.drawable.ic_shield);
+        vi.setColorFilter(0xFFFBBF24);
+        vi.setContentDescription("VPN");
+        LinearLayout.LayoutParams viLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        viLp.rightMargin = dp(8);
+        vpnBannerWrap.addView(vi, viLp);
+        TextView vt = new TextView(this);
+        vt.setText("Desactiva cualquier VPN para reproducir YouTube");
+        vt.setTextColor(0xFFFDE68A);
+        vt.setTextSize(12f);
+        vt.setTypeface(Typeface.DEFAULT_BOLD);
+        vpnBannerWrap.addView(vt, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView vBtn = new TextView(this);
+        vBtn.setText("Ajustes");
+        vBtn.setTextColor(0xFF0F0F0F);
+        vBtn.setTextSize(11.5f);
+        vBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        vBtn.setGravity(Gravity.CENTER);
+        vBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        vBtn.setMinHeight(dp(48));
+        vBtn.setBackground(roundBg(0xFFFBBF24, dp(16)));
+        vBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));
+            } catch (Throwable ignored) {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)); } catch (Throwable ignored2) { }
+            }
+        });
+        vpnBannerWrap.addView(vBtn);
+        mainCol.addView(vpnBannerWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        tabScroll.addView(tabRow);
-        col.addView(tabScroll);
+        // 4) Horizontal Filter Chips Row
+        chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setBackgroundColor(YT_BG);
+        chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER_VERTICAL);
+        chipRow.setPadding(dp(12), dp(6), dp(12), dp(10));
+        chipScroll.addView(chipRow);
+        mainCol.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
 
-        // 4) Contextual Sub-filters
-        if (searchQuery.trim().length() >= 2 && openChannelId.isEmpty()) {
-            addFilterRow(SEARCH_FILTERS, searchFilter, key -> {
-                searchFilter = key;
-                loadFeedOrSearch("");
-            });
-        } else if (openChannelId.isEmpty() && "recent".equals(activeTab)) {
-            addFilterRow(CATEGORIES, activeCat, key -> {
-                activeCat = key;
-                build();
-            });
-            addFilterRow(REGIONS, activeRegion, key -> {
-                activeRegion = key;
-                build();
-            });
-        } else if (openChannelId.isEmpty() && "history".equals(activeTab)) {
-            addFilterRow(new String[][]{{"hist", "Historial Visto"}, {"wl", "Ver Más Tarde"}},
-                historySubWatchLater ? "wl" : "hist",
-                key -> {
-                    historySubWatchLater = "wl".equals(key);
-                    build();
-                });
-        }
-
+        // 5) Scrollable Feed Container
+        feedScroll = new ScrollView(this);
+        feedScroll.setBackgroundColor(YT_BG);
+        feedScroll.setFillViewport(true);
         resultsWrap = new LinearLayout(this);
         resultsWrap.setOrientation(LinearLayout.VERTICAL);
-        col.addView(resultsWrap, new LinearLayout.LayoutParams(-1, -2));
+        resultsWrap.setBackgroundColor(YT_BG);
+        resultsWrap.setPadding(0, 0, 0, dp(24));
+        feedScroll.addView(resultsWrap);
+        mainCol.addView(feedScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
+        // 6) Fixed Bottom Navigation Bar (4 SVG Tabs)
+        View navDivider = new View(this);
+        navDivider.setBackgroundColor(0x1FFFFFFF);
+        mainCol.addView(navDivider, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setGravity(Gravity.CENTER_VERTICAL);
+        bottomNav.setBackgroundColor(YT_BG);
+        int[] navIconRes = {
+            R.drawable.ic_yt_home,
+            R.drawable.ic_yt_shorts,
+            R.drawable.ic_yt_subs,
+            R.drawable.ic_yt_account
+        };
+        for (int i = 0; i < NAV_TABS.length; i++) {
+            final String key = NAV_TABS[i][0];
+            final String lbl = NAV_TABS[i][1];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setMinimumHeight(dp(56));
+            item.setPadding(0, dp(6), 0, dp(6));
+
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(navIconRes[i]);
+            iv.setContentDescription(lbl);
+            item.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+            TextView tv = new TextView(this);
+            tv.setText(lbl);
+            tv.setTextSize(10.5f);
+            tv.setPadding(0, dp(3), 0, 0);
+            item.addView(tv);
+
+            item.setOnClickListener(v -> {
+                openChannelId = "";
+                channelSubTab = "principal";
+                closeSearchBarQuiet();
+                activeTab = key;
+                if ("for_you".equals(key)) {
+                    activeChip = "principal";
+                    activeCat = "all";
+                } else if ("subscriptions".equals(key)) {
+                    activeChip = "subscriptions";
+                }
+                build();
+            });
+            focusable(item, dp(8));
+            navItems[i] = item;
+            navIcons[i] = iv;
+            navLabels[i] = tv;
+            bottomNav.addView(item, new LinearLayout.LayoutParams(0, dp(58), 1f));
+        }
+        mainCol.addView(bottomNav, new LinearLayout.LayoutParams(-1, dp(58)));
+
+        ytRoot.addView(mainCol, new FrameLayout.LayoutParams(-1, -1));
+
+        // 7) Full Watch Overlay + Persistent Bottom-Right Floating Mini-Player
+        watchOverlay = new YouTubeWatchOverlay(this, ytRoot, new YouTubeWatchOverlay.Host() {
+            @Override public void onDownload(YouTubeEngine.VideoItem v) {
+                downloadVideoDialog(v);
+            }
+            @Override public void onOpenChannel(String channelId) {
+                if (channelId == null || channelId.isEmpty()) return;
+                openChannelId = channelId;
+                channelSubTab = "principal";
+                build();
+            }
+            @Override public void onRequireLogin(String reason, Runnable onAuthed) {
+                requireLoginForAction(reason, onAuthed);
+            }
+            @Override public void onLoadImage(ImageView iv, String url, int maxPx) {
+                loadImageNow(iv, url, null, maxPx);
+            }
+            @Override public void onMinimizeStateChanged(boolean minimized) {
+                // Keep bottom nav visible and accessible while mini-player floats above it
+                if (bottomNav != null) bottomNav.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private void openSearchBar() {
+        searchOpen = true;
+        topBar.setVisibility(View.GONE);
+        searchBarWrap.setVisibility(View.VISIBLE);
+        if (searchBox != null) {
+            searchBox.setText(searchQuery);
+            searchBox.setSelection(searchQuery.length());
+            searchBox.requestFocus();
+            searchBox.postDelayed(() -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT);
+            }, 80);
+        }
+        renderFilterChips();
+    }
+
+    private void closeSearchBarQuiet() {
+        searchOpen = false;
+        searchQuery = "";
+        if (searchBox != null) searchBox.setText("");
+        if (searchClearBtn != null) searchClearBtn.setVisibility(View.GONE);
+        if (searchBarWrap != null) searchBarWrap.setVisibility(View.GONE);
+        if (topBar != null) topBar.setVisibility(View.VISIBLE);
+        hideKeyboard();
+    }
+
+    private void closeSearchBar() {
+        closeSearchBarQuiet();
+        build();
+    }
+
+    private void hideKeyboard() {
+        if (searchBox == null) return;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+    }
+
+    @Override
+    void build() {
+        if (ytRoot == null || resultsWrap == null) return;
+        firstCard = null;
+        nextPage = null;
+        gen++;
+        account = YouTubeEngine.cachedAccount();
+
+        vpnBannerWrap.setVisibility(isAnyVpnActive(this) ? View.VISIBLE : View.GONE);
+        renderBottomNavState();
+        renderFilterChips();
+
+        boolean showChips = openChannelId.isEmpty()
+            && ((searchQuery != null && searchQuery.trim().length() >= 2)
+            || "for_you".equals(activeTab)
+            || "subscriptions".equals(activeTab)
+            || "posts".equals(activeTab)
+            || "channels".equals(activeTab));
+        chipScroll.setVisibility(showChips ? View.VISIBLE : View.GONE);
+
+        feedScroll.scrollTo(0, 0);
         if (!openChannelId.isEmpty()) {
             loadChannelDetailView(openChannelId);
-        } else if ("account".equals(activeTab) && searchQuery.trim().length() < 2) {
-            renderAccountAndAddonsTab();
+        } else if ("account".equals(activeTab) && (searchQuery == null || searchQuery.trim().length() < 2)) {
+            renderYouTab();
         } else {
             loadFeedOrSearch("");
         }
+    }
 
-        if (App.tv && firstCard != null && !skipFocus && !firstCard.requestFocus()) {
-            col.post(firstCard::requestFocus);
+    private void renderBottomNavState() {
+        for (int i = 0; i < NAV_TABS.length; i++) {
+            String key = NAV_TABS[i][0];
+            boolean on = openChannelId.isEmpty() && key.equals(activeTab);
+            if ("posts".equals(activeTab) || "channels".equals(activeTab)) {
+                on = "for_you".equals(key);
+            }
+            int col = on ? YT_TEXT : YT_MUTED;
+            if (navIcons[i] != null) navIcons[i].setColorFilter(col);
+            if (navLabels[i] != null) {
+                navLabels[i].setTextColor(col);
+                navLabels[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            }
         }
     }
 
-    private void addFilterRow(String[][] opts, String selected, java.util.function.Consumer<String> onPick) {
-        if (onPick == null) return;
-        HorizontalScrollView sv = new HorizontalScrollView(this);
-        sv.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setPadding(0, dp(1), 0, dp(6));
-        for (String[] o : opts) {
-            final boolean on = o[0].equals(selected);
-            TextView pill = chip(v -> onPick.accept(o[0]));
-            pill.setText(o[1]);
-            pill.setTextSize(12f);
-            pill.setTextColor(on ? 0xFFFFFFFF : MUTED);
-            pill.setBackground(roundedCard(on ? 0x2B38BDF8 : CARD, on ? 0xFF38BDF8 : 0x1EFFFFFF, dp(16)));
-            focusable(pill, dp(16));
-            row.addView(pill);
+    private void renderFilterChips() {
+        if (chipRow == null) return;
+        chipRow.removeAllViews();
+
+        if (searchQuery != null && searchQuery.trim().length() >= 2 && openChannelId.isEmpty()) {
+            for (String[] o : SEARCH_FILTERS) {
+                boolean on = o[0].equals(searchFilter);
+                TextView p = ytChipPill(o[1], on, v -> {
+                    searchFilter = o[0];
+                    renderFilterChips();
+                    loadFeedOrSearch("");
+                });
+                chipRow.addView(p);
+            }
+            return;
         }
-        sv.addView(row);
-        col.addView(sv);
+
+        for (String[] c : FILTER_CHIPS) {
+            final String key = c[0];
+            boolean on = key.equals(activeChip)
+                || ("subscriptions".equals(key) && "subscriptions".equals(activeTab));
+            TextView pill = ytChipPill(c[1], on, v -> onFilterChipClick(key));
+            chipRow.addView(pill);
+            if (firstCard == null && on) firstCard = pill;
+        }
+    }
+
+    private void onFilterChipClick(String key) {
+        if ("more".equals(key)) {
+            showMoreFiltersDialog();
+            return;
+        }
+        openChannelId = "";
+        channelSubTab = "principal";
+        closeSearchBarQuiet();
+        activeChip = key;
+        switch (key) {
+            case "principal":
+                activeTab = "for_you";
+                activeCat = "all";
+                break;
+            case "subscriptions":
+                activeTab = "subscriptions";
+                activeCat = "all";
+                break;
+            case "music":
+                activeTab = "for_you";
+                activeCat = "music";
+                break;
+            case "live":
+                activeTab = "for_you";
+                activeCat = "live";
+                break;
+            case "podcasts":
+                activeTab = "for_you";
+                activeCat = "podcasts";
+                break;
+            default:
+                activeTab = "for_you";
+                activeCat = "all";
+                break;
+        }
+        build();
+    }
+
+    private void showMoreFiltersDialog() {
+        String[] opts = {
+            "Gaming",
+            "Cine / Trailers",
+            "Noticias",
+            "Publicaciones de la comunidad",
+            "Canales",
+            "Región: " + regionLabel(activeRegion),
+            "Abrir YouTube Web"
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("Explorar más")
+            .setItems(opts, (d, which) -> {
+                switch (which) {
+                    case 0: activeChip = "more"; activeTab = "for_you"; activeCat = "gaming"; build(); break;
+                    case 1: activeChip = "more"; activeTab = "for_you"; activeCat = "movies"; build(); break;
+                    case 2: activeChip = "more"; activeTab = "for_you"; activeCat = "news"; build(); break;
+                    case 3: activeChip = "more"; activeTab = "posts"; activeCat = "all"; build(); break;
+                    case 4: activeChip = "more"; activeTab = "channels"; activeCat = "all"; build(); break;
+                    case 5: showRegionDialog(); break;
+                    case 6:
+                        startActivity(WebActivity.open(this, "YouTube Web",
+                            "https://m.youtube.com/", "https://m.youtube.com/").putExtra("showUrlBar", true));
+                        break;
+                }
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
+    }
+
+    private void showRegionDialog() {
+        String[] labels = new String[REGIONS.length];
+        for (int i = 0; i < REGIONS.length; i++) labels[i] = REGIONS[i][1];
+        new AlertDialog.Builder(this)
+            .setTitle("Región de contenido")
+            .setItems(labels, (d, w) -> {
+                activeRegion = REGIONS[w][0];
+                build();
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
+    }
+
+    private String regionLabel(String code) {
+        for (String[] r : REGIONS) if (r[0].equals(code)) return r[1];
+        return code;
+    }
+
+    // ---- Skeleton Loading Placeholders (00:01–00:23 in reference video) ----
+
+    private void renderFeedSkeleton() {
+        resultsWrap.removeAllViews();
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int thumbH = Math.round(screenW * 9f / 16f);
+        int count = "shorts".equals(activeTab) ? 1 : 3;
+        if ("shorts".equals(activeTab)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(12), dp(6), dp(12), dp(10));
+            for (int r = 0; r < 2; r++) {
+                LinearLayout pair = new LinearLayout(this);
+                pair.setOrientation(LinearLayout.HORIZONTAL);
+                pair.setPadding(dp(12), dp(4), dp(12), dp(8));
+                for (int c = 0; c < 2; c++) {
+                    View card = new View(this);
+                    card.setBackground(roundBg(YT_CHIP, dp(12)));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(260), 1f);
+                    if (c == 0) lp.rightMargin = dp(8);
+                    pair.addView(card, lp);
+                }
+                resultsWrap.addView(pair);
+            }
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            LinearLayout sk = new LinearLayout(this);
+            sk.setOrientation(LinearLayout.VERTICAL);
+            sk.setPadding(0, 0, 0, dp(16));
+
+            View thumb = new View(this);
+            thumb.setBackgroundColor(YT_CHIP);
+            sk.addView(thumb, new LinearLayout.LayoutParams(-1, thumbH));
+
+            LinearLayout meta = new LinearLayout(this);
+            meta.setOrientation(LinearLayout.HORIZONTAL);
+            meta.setPadding(dp(12), dp(10), dp(12), 0);
+
+            View av = new View(this);
+            av.setBackground(circleBg(YT_CHIP));
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            alp.rightMargin = dp(12);
+            meta.addView(av, alp);
+
+            LinearLayout bars = new LinearLayout(this);
+            bars.setOrientation(LinearLayout.VERTICAL);
+            View b1 = new View(this);
+            b1.setBackground(roundBg(YT_CHIP, dp(4)));
+            bars.addView(b1, new LinearLayout.LayoutParams(-1, dp(14)));
+            View b2 = new View(this);
+            b2.setBackground(roundBg(YT_CHIP, dp(4)));
+            LinearLayout.LayoutParams b2lp = new LinearLayout.LayoutParams(dp(180), dp(12));
+            b2lp.topMargin = dp(8);
+            bars.addView(b2, b2lp);
+            meta.addView(bars, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            sk.addView(meta);
+            resultsWrap.addView(sk);
+        }
     }
 
     // ---- Feed & Search ----
@@ -444,7 +810,7 @@ public class YouTubeActivity extends Home {
         final int runId = ++gen;
         final String q = searchQuery == null ? "" : searchQuery.trim();
         final boolean isSearch = q.length() >= 2;
-        final String tabKey = "history".equals(activeTab) && historySubWatchLater ? "watch_later" : activeTab;
+        final String tabKey = activeTab;
         final String catKey = activeCat;
         final String regKey = "LOCAL".equals(activeRegion) ? YouTubeEngine.defaultRegionCode() : activeRegion;
         final String filterKey = searchFilter;
@@ -452,37 +818,27 @@ public class YouTubeActivity extends Home {
 
         if (!appending) {
             nextPage = null;
-            resultsWrap.removeAllViews();
-            if ("subscriptions".equals(tabKey) && !isSearch && !account.loggedIn) {
-                renderLoginPromptCard("Enlaza tu cuenta de YouTube para ver aquí las últimas subidas de tus suscripciones reales.");
-            }
-            LinearLayout spinRow = new LinearLayout(this);
-            spinRow.setGravity(Gravity.CENTER_VERTICAL);
-            spinRow.setPadding(0, dp(16), 0, dp(16));
-            ProgressBar pb = new ProgressBar(this);
-            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFFF2D55));
-            spinRow.addView(pb, new LinearLayout.LayoutParams(dp(24), dp(24)));
-            TextView lt = text(isSearch ? ("Buscando \"" + q + "\"…") : "Cargando videos…", 13.5f, MUTED, false);
-            lt.setPadding(dp(10), 0, 0, 0);
-            spinRow.addView(lt);
-            resultsWrap.addView(spinRow);
+            renderFeedSkeleton();
         }
 
         App.io.execute(() -> {
-            YouTubeEngine.FeedResult res = isSearch
-                ? YouTubeEngine.search(q, filterKey, continuation)
-                : YouTubeEngine.fetchFeed(tabKey, catKey, regKey, continuation);
+            YouTubeEngine.FeedResult res;
+            if (isSearch) {
+                res = YouTubeEngine.search(q, filterKey, continuation);
+            } else if ("podcasts".equals(catKey)) {
+                res = YouTubeEngine.search("podcast español", "all", continuation);
+            } else if (!"all".equals(catKey) && "for_you".equals(tabKey)) {
+                res = YouTubeEngine.fetchFeed("recent", catKey, regKey, continuation);
+            } else {
+                res = YouTubeEngine.fetchFeed(tabKey, catKey, regKey, continuation);
+            }
+
             runOnUiThread(() -> {
                 if (runId != gen || isFinishing() || isDestroyed()) return;
                 if (!appending) {
                     resultsWrap.removeAllViews();
                     if ("subscriptions".equals(tabKey) && !isSearch && !account.loggedIn) {
-                        renderLoginPromptCard("Enlaza tu cuenta de YouTube para sincronizar todas tus suscripciones y recibir los últimos videos al instante.");
-                    }
-                    if (!res.sourceLabel.isEmpty()) {
-                        TextView src = text("Fuente activa: " + res.sourceLabel + "  ·  0 Anuncios + SponsorBlock", 11.5f, ACCENT_LIGHT, false);
-                        src.setPadding(0, dp(2), 0, dp(8));
-                        resultsWrap.addView(src);
+                        renderLoginPromptCard("Enlaza tu cuenta de YouTube para ver las últimas subidas de tus suscripciones reales.");
                     }
                 }
 
@@ -491,16 +847,21 @@ public class YouTubeActivity extends Home {
                         : (isSearch ? ("Sin resultados para \"" + q + "\".")
                         : "posts".equals(tabKey) ? "Aún no hay publicaciones recientes de la comunidad."
                         : "No hay elementos disponibles aquí todavía.");
-                    TextView empty = text(msg, 13.5f, MUTED, false);
-                    empty.setPadding(dp(14), dp(14), dp(14), dp(14));
-                    empty.setBackground(roundedCard(CARD, BORDER, dp(12)));
+                    TextView empty = new TextView(this);
+                    empty.setText(msg);
+                    empty.setTextColor(YT_MUTED);
+                    empty.setTextSize(13.5f);
+                    empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+                    empty.setBackground(roundBg(YT_SURFACE, dp(12)));
+                    LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+                    elp.setMargins(dp(12), dp(8), dp(12), dp(8));
                     empty.setOnClickListener(v -> loadFeedOrSearch(""));
-                    resultsWrap.addView(empty);
+                    resultsWrap.addView(empty, elp);
                     return;
                 }
 
+                // Channels strip/list
                 if (!res.channels.isEmpty() && (!appending || "channels".equals(tabKey) || "channels".equals(filterKey))) {
-                    if (!appending) resultsWrap.addView(heading("Canales", res.channels.size() + " canales"));
                     if ("channels".equals(tabKey) || "channels".equals(filterKey)) {
                         for (YouTubeEngine.ChannelItem ch : res.channels) {
                             resultsWrap.addView(channelCard(ch));
@@ -509,7 +870,7 @@ public class YouTubeActivity extends Home {
                         HorizontalScrollView csv = new HorizontalScrollView(this);
                         csv.setHorizontalScrollBarEnabled(false);
                         LinearLayout crow = new LinearLayout(this);
-                        crow.setPadding(0, dp(2), 0, dp(10));
+                        crow.setPadding(dp(12), dp(4), dp(12), dp(10));
                         for (YouTubeEngine.ChannelItem ch : res.channels) {
                             crow.addView(channelPillCard(ch));
                         }
@@ -518,76 +879,271 @@ public class YouTubeActivity extends Home {
                     }
                 }
 
+                // Community posts
                 if (!res.posts.isEmpty()) {
-                    if (!appending) {
-                        resultsWrap.addView(heading("Publicaciones", res.posts.size() + " publicaciones"));
-                    }
                     renderPostsIntoResults(resultsWrap, res.posts);
                 }
 
+                // Separate Shorts vs standard 16:9 videos
                 if (!res.videos.isEmpty()) {
-                    if (!appending && (!res.channels.isEmpty() || !res.posts.isEmpty())) {
-                        resultsWrap.addView(heading("shorts".equals(tabKey) ? "YouTube Shorts" : "Últimos Videos",
-                            res.videos.size() + " videos"));
+                    if ("shorts".equals(tabKey) && !isSearch) {
+                        renderShortsGrid(resultsWrap, res.videos, 0);
+                    } else if (!appending && "for_you".equals(tabKey) && "all".equals(catKey) && !isSearch) {
+                        List<YouTubeEngine.VideoItem> shorts = new ArrayList<>();
+                        List<YouTubeEngine.VideoItem> longs = new ArrayList<>();
+                        for (YouTubeEngine.VideoItem vi : res.videos) {
+                            if (vi.isShort) shorts.add(vi);
+                            else longs.add(vi);
+                        }
+                        if (!shorts.isEmpty()) {
+                            addShortsSectionHeader();
+                            renderShortsGrid(resultsWrap, shorts, 4);
+                        }
+                        renderEdgeToEdgeVideos(resultsWrap, longs);
+                    } else {
+                        renderEdgeToEdgeVideos(resultsWrap, res.videos);
                     }
-                    renderVideosIntoResults(resultsWrap, res.videos);
                 }
 
                 if (!res.continuation.isEmpty()) {
                     final String nextCont = res.continuation;
-                    TextView more = chip(v -> {
+                    TextView more = new TextView(this);
+                    more.setText("Cargar más videos");
+                    more.setGravity(Gravity.CENTER);
+                    more.setTextColor(YT_TEXT);
+                    more.setTextSize(13.5f);
+                    more.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    more.setBackground(roundBg(YT_CHIP, dp(22)));
+                    more.setMinimumHeight(dp(48));
+                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, dp(48));
+                    mlp.setMargins(dp(12), dp(6), dp(12), dp(16));
+                    more.setLayoutParams(mlp);
+                    more.setOnClickListener(v -> {
                         if (v.getParent() instanceof LinearLayout) ((LinearLayout) v.getParent()).removeView(v);
                         loadFeedOrSearch(nextCont);
                     });
-                    more.setText("Cargar más videos ▾");
-                    more.setGravity(Gravity.CENTER);
-                    more.setTextColor(0xFFFFFFFF);
-                    more.setBackground(roundedCard(CARD_HI, 0x66FF2D55, dp(14)));
-                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, dp(48));
-                    mlp.topMargin = dp(8);
-                    mlp.bottomMargin = dp(12);
-                    more.setLayoutParams(mlp);
-                    focusable(more, dp(14));
+                    focusable(more, dp(22));
                     resultsWrap.addView(more);
                 }
             });
         });
     }
 
-    private void renderVideosIntoResults(LinearLayout target, List<YouTubeEngine.VideoItem> videos) {
-        if (target == null) return;
-        int cols = App.tv ? 3 : (getResources().getDisplayMetrics().widthPixels >= dp(700) ? 2 : 1);
-        if (cols == 1) {
-            for (YouTubeEngine.VideoItem v : videos) {
-                target.addView(videoCard(v));
-            }
-            return;
-        }
+    private void addShortsSectionHeader() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(6), dp(12), dp(8));
+
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.ic_yt_shorts);
+        ic.setColorFilter(YT_RED);
+        ic.setContentDescription("Shorts");
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        ilp.rightMargin = dp(8);
+        row.addView(ic, ilp);
+
+        TextView t = new TextView(this);
+        t.setText("Shorts");
+        t.setTextColor(YT_TEXT);
+        t.setTextSize(17f);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        row.addView(t);
+        resultsWrap.addView(row);
+    }
+
+    /** 2x2 Shorts grid (or full 2-column grid when limit == 0) matching the reference video. */
+    private void renderShortsGrid(LinearLayout target, List<YouTubeEngine.VideoItem> shorts, int limit) {
+        if (target == null || shorts.isEmpty()) return;
+        int n = (limit > 0 && shorts.size() > limit) ? limit : shorts.size();
         LinearLayout row = null;
-        for (int i = 0; i < videos.size(); i++) {
-            if (i % cols == 0) {
+        for (int i = 0; i < n; i++) {
+            if (i % 2 == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(dp(12), 0, dp(12), dp(10));
                 target.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
-            View card = videoCard(videos.get(i));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            lp.setMargins(dp(4), 0, dp(4), dp(10));
+            View card = shortGridCard(shorts.get(i));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(264), 1f);
+            if (i % 2 == 0) lp.rightMargin = dp(8);
             row.addView(card, lp);
         }
-        if (row != null) {
-            int rem = videos.size() % cols;
-            if (rem != 0) {
-                for (int k = rem; k < cols; k++) {
-                    LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 1, 1f);
-                    sp.setMargins(dp(4), 0, dp(4), 0);
-                    row.addView(new View(this), sp);
-                }
-            }
+        if (row != null && n % 2 == 1) {
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         }
     }
 
-    // ---- Channel Detail View ----
+    private View shortGridCard(YouTubeEngine.VideoItem v) {
+        FrameLayout card = new FrameLayout(this);
+        card.setBackground(roundBg(YT_CHIP, dp(12)));
+        card.setClipToOutline(true);
+        card.setContentDescription(v.title);
+
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setBackgroundColor(0xFF181818);
+        card.addView(thumb, new FrameLayout.LayoutParams(-1, -1));
+        loadImageNow(thumb, v.bestThumb(), null, 420);
+
+        // Subtle bottom gradient scrim for readable title
+        View scrim = new View(this);
+        GradientDrawable grad = new GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            new int[]{0xDD000000, 0x00000000});
+        scrim.setBackground(grad);
+        card.addView(scrim, new FrameLayout.LayoutParams(-1, dp(96), Gravity.BOTTOM));
+
+        // 3-dot SVG menu top-right
+        ImageView more = new ImageView(this);
+        more.setImageResource(R.drawable.ic_yt_more_vert);
+        more.setColorFilter(Color.WHITE);
+        more.setPadding(dp(12), dp(12), dp(12), dp(12));
+        more.setContentDescription("Más opciones");
+        more.setMinimumWidth(dp(48));
+        more.setMinimumHeight(dp(48));
+        more.setOnClickListener(x -> showVideoActionSheet(v));
+        card.addView(more, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END));
+
+        // Bottom-left title + views
+        LinearLayout txtCol = new LinearLayout(this);
+        txtCol.setOrientation(LinearLayout.VERTICAL);
+        txtCol.setPadding(dp(10), dp(4), dp(10), dp(10));
+        TextView title = new TextView(this);
+        title.setText(v.title);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(13f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        txtCol.addView(title);
+        if (!v.viewsText.isEmpty()) {
+            TextView vw = new TextView(this);
+            vw.setText(v.viewsText);
+            vw.setTextColor(0xFFDDDDDD);
+            vw.setTextSize(11f);
+            vw.setPadding(0, dp(2), 0, 0);
+            txtCol.addView(vw);
+        }
+        card.addView(txtCol, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        card.setOnClickListener(x -> playVideo(v));
+        card.setOnLongClickListener(x -> { showVideoActionSheet(v); return true; });
+        focusable(card, dp(12));
+        return card;
+    }
+
+    private void renderEdgeToEdgeVideos(LinearLayout target, List<YouTubeEngine.VideoItem> videos) {
+        if (target == null) return;
+        for (YouTubeEngine.VideoItem v : videos) {
+            target.addView(buildCompactFeedCard(v, x -> playVideo(v)));
+        }
+    }
+
+    /**
+     * Edge-to-edge 16:9 video card matching the reference mobile YouTube UI:
+     * duration badge bottom-right, circular avatar left, 2-line white title,
+     * metadata line, and 3-dot SVG menu right (no cluttered emoji action row).
+     * Package-private so YouTubeWatchOverlay reuses it for related videos.
+     */
+    View buildCompactFeedCard(YouTubeEngine.VideoItem v, View.OnClickListener onOpen) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(YT_BG);
+        card.setPadding(0, 0, 0, dp(16));
+        card.setContentDescription(v.title);
+
+        FrameLayout thumbBox = new FrameLayout(this);
+        int vw = getResources().getDisplayMetrics().widthPixels;
+        int vh = Math.round(vw * 9f / 16f);
+
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setBackgroundColor(0xFF181818);
+        thumb.setContentDescription(v.title);
+        thumbBox.addView(thumb, new FrameLayout.LayoutParams(-1, vh));
+        loadImageNow(thumb, v.bestThumb(), null, 640);
+
+        if (v.isLive || !v.durationText.isEmpty()) {
+            TextView dur = new TextView(this);
+            dur.setText(v.isLive ? "EN VIVO" : v.durationText);
+            dur.setTextColor(Color.WHITE);
+            dur.setTextSize(11f);
+            dur.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            dur.setPadding(dp(6), dp(2), dp(6), dp(2));
+            dur.setBackground(roundBg(v.isLive ? YT_RED : 0xCC000000, dp(4)));
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            dlp.setMargins(dp(8), dp(8), dp(8), dp(8));
+            thumbBox.addView(dur, dlp);
+        }
+        card.addView(thumbBox, new LinearLayout.LayoutParams(-1, vh));
+
+        LinearLayout infoRow = new LinearLayout(this);
+        infoRow.setOrientation(LinearLayout.HORIZONTAL);
+        infoRow.setGravity(Gravity.TOP);
+        infoRow.setPadding(dp(12), dp(10), dp(4), 0);
+
+        ImageView av = new ImageView(this);
+        av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        av.setBackground(circleBg(YT_CHIP));
+        av.setClipToOutline(true);
+        av.setContentDescription(v.channelName);
+        if (!v.channelAvatar.isEmpty()) {
+            loadImageNow(av, v.channelAvatar, null, 96);
+        }
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        alp.rightMargin = dp(12);
+        av.setOnClickListener(x -> {
+            if (!v.channelId.isEmpty()) {
+                openChannelId = v.channelId;
+                channelSubTab = "principal";
+                build();
+            }
+        });
+        infoRow.addView(av, alp);
+
+        LinearLayout txtCol = new LinearLayout(this);
+        txtCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(v.title);
+        titleTv.setTextColor(YT_TEXT);
+        titleTv.setTextSize(15f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleTv.setMaxLines(2);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleTv.setLineSpacing(dp(1), 1f);
+        txtCol.addView(titleTv);
+
+        StringBuilder metaSb = new StringBuilder();
+        if (!v.channelName.isEmpty()) metaSb.append(v.channelName);
+        if (!v.viewsText.isEmpty()) metaSb.append(metaSb.length() > 0 ? " · " : "").append(v.viewsText);
+        if (!v.publishedText.isEmpty()) metaSb.append(metaSb.length() > 0 ? " · " : "").append(v.publishedText);
+        if (metaSb.length() > 0) {
+            TextView metaTv = new TextView(this);
+            metaTv.setText(metaSb.toString());
+            metaTv.setTextColor(YT_MUTED);
+            metaTv.setTextSize(12f);
+            metaTv.setMaxLines(2);
+            metaTv.setEllipsize(TextUtils.TruncateAt.END);
+            metaTv.setPadding(0, dp(2), 0, 0);
+            txtCol.addView(metaTv);
+        }
+        infoRow.addView(txtCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        ImageView moreBtn = ytIconBtn(R.drawable.ic_yt_more_vert, "Opciones del video", x -> showVideoActionSheet(v));
+        moreBtn.setColorFilter(YT_MUTED);
+        infoRow.addView(moreBtn);
+
+        card.addView(infoRow);
+        card.setOnClickListener(onOpen);
+        card.setOnLongClickListener(x -> { showVideoActionSheet(v); return true; });
+        focusable(card, 0);
+        if (firstCard == null && App.tv) firstCard = card;
+        return card;
+    }
+
+    // ---- Channel Detail View (03:41–04:00 in reference video) ----
 
     private void loadChannelDetailView(String channelId) {
         if (resultsWrap == null || isFinishing()) return;
@@ -596,12 +1152,15 @@ public class YouTubeActivity extends Home {
 
         LinearLayout spinRow = new LinearLayout(this);
         spinRow.setGravity(Gravity.CENTER_VERTICAL);
-        spinRow.setPadding(0, dp(16), 0, dp(16));
+        spinRow.setPadding(dp(16), dp(20), dp(16), dp(20));
         ProgressBar pb = new ProgressBar(this);
-        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFFF2D55));
+        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(YT_TEXT));
         spinRow.addView(pb, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        TextView lt = text("Cargando canal y últimos videos subidos…", 13.5f, MUTED, false);
-        lt.setPadding(dp(10), 0, 0, 0);
+        TextView lt = new TextView(this);
+        lt.setText("Cargando canal...");
+        lt.setTextColor(YT_MUTED);
+        lt.setTextSize(13.5f);
+        lt.setPadding(dp(12), 0, 0, 0);
         spinRow.addView(lt);
         resultsWrap.addView(spinRow);
 
@@ -611,62 +1170,79 @@ public class YouTubeActivity extends Home {
                 if (runId != gen || isFinishing() || isDestroyed()) return;
                 resultsWrap.removeAllViews();
 
-                // Back to list pill
-                TextView backPill = chip(v -> {
-                    openChannelId = "";
-                    channelSubTab = "videos";
-                    build();
-                });
-                backPill.setText("← Volver a YouTube");
-                backPill.setTextColor(TEXT);
-                backPill.setBackground(roundedCard(CARD_HI, BORDER, dp(16)));
-                LinearLayout.LayoutParams bplp = new LinearLayout.LayoutParams(-2, dp(48));
-                bplp.bottomMargin = dp(8);
-                backPill.setLayoutParams(bplp);
-                focusable(backPill, dp(16));
-                resultsWrap.addView(backPill);
-
-                // Channel Header Card
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setBackground(roundedCard(CARD_HI, 0x55FF2D55, dp(16)));
-                card.setPadding(dp(14), dp(14), dp(14), dp(14));
-
+                // Banner
                 if (!cd.info.bannerUrl.isEmpty()) {
                     ImageView banner = new ImageView(this);
                     banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    banner.setBackgroundColor(YT_SURFACE);
                     banner.setContentDescription(cd.info.name);
-                    LinearLayout.LayoutParams bnLp = new LinearLayout.LayoutParams(-1, dp(96));
-                    bnLp.bottomMargin = dp(10);
-                    card.addView(banner, bnLp);
+                    resultsWrap.addView(banner, new LinearLayout.LayoutParams(-1, dp(104)));
                     loadImageNow(banner, cd.info.bannerUrl, null, 720);
                 }
 
-                LinearLayout topRow = new LinearLayout(this);
-                topRow.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout head = new LinearLayout(this);
+                head.setOrientation(LinearLayout.VERTICAL);
+                head.setPadding(dp(16), dp(14), dp(16), dp(10));
+
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+
                 ImageView av = new ImageView(this);
                 av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                av.setBackground(circleBg(YT_CHIP));
+                av.setClipToOutline(true);
                 av.setContentDescription(cd.info.name);
-                av.setBackground(rounded(CARD, dp(28)));
-                topRow.addView(av, new LinearLayout.LayoutParams(dp(56), dp(56)));
+                row.addView(av, new LinearLayout.LayoutParams(dp(64), dp(64)));
                 if (!cd.info.avatarUrl.isEmpty()) loadImageNow(av, cd.info.avatarUrl, null, 180);
 
                 LinearLayout meta = new LinearLayout(this);
                 meta.setOrientation(LinearLayout.VERTICAL);
-                meta.setPadding(dp(12), 0, dp(8), 0);
-                meta.addView(text(cd.info.name.isEmpty() ? channelId : cd.info.name, 17f, TEXT, true));
-                String subLine = (!cd.info.handle.isEmpty() ? cd.info.handle + " · " : "")
-                    + (cd.info.subscribersText.isEmpty() ? "Canal de YouTube" : cd.info.subscribersText);
-                meta.addView(text(subLine, 12f, MUTED, false));
-                topRow.addView(meta, new LinearLayout.LayoutParams(0, -2, 1));
+                meta.setPadding(dp(14), 0, 0, 0);
+                TextView nameTv = new TextView(this);
+                nameTv.setText(cd.info.name.isEmpty() ? channelId : cd.info.name);
+                nameTv.setTextColor(YT_TEXT);
+                nameTv.setTextSize(20f);
+                nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                meta.addView(nameTv);
+                if (!cd.info.handle.isEmpty()) {
+                    TextView hTv = new TextView(this);
+                    hTv.setText(cd.info.handle);
+                    hTv.setTextColor(YT_TEXT);
+                    hTv.setTextSize(12.5f);
+                    meta.addView(hTv);
+                }
+                if (!cd.info.subscribersText.isEmpty()) {
+                    TextView sTv = new TextView(this);
+                    sTv.setText(cd.info.subscribersText);
+                    sTv.setTextColor(YT_MUTED);
+                    sTv.setTextSize(12f);
+                    meta.addView(sTv);
+                }
+                row.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
+                head.addView(row);
 
+                if (!cd.info.description.isEmpty()) {
+                    TextView desc = new TextView(this);
+                    desc.setText(cd.info.description);
+                    desc.setTextColor(YT_MUTED);
+                    desc.setTextSize(12.5f);
+                    desc.setMaxLines(2);
+                    desc.setEllipsize(TextUtils.TruncateAt.END);
+                    desc.setPadding(0, dp(10), 0, dp(10));
+                    head.addView(desc);
+                }
+
+                // Full-width white Subscribe pill (matching reference video)
                 final boolean[] isSub = {cd.info.subscribed};
-                TextView subBtn = chip(null);
+                TextView subBtn = new TextView(this);
+                subBtn.setGravity(Gravity.CENTER);
+                subBtn.setTextSize(13.5f);
+                subBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                subBtn.setMinimumHeight(dp(44));
                 Runnable styleSub = () -> {
-                    subBtn.setText(isSub[0] ? "✓ Suscrito" : "Suscribirse");
-                    subBtn.setTextColor(Color.WHITE);
-                    subBtn.setBackground(roundedCard(isSub[0] ? 0x2622C55E : 0xFFFF2D55,
-                        isSub[0] ? 0xFF4ADE80 : 0xFFFF2D55, dp(18)));
+                    subBtn.setText(isSub[0] ? "Suscrito" : "Suscribirse");
+                    subBtn.setTextColor(isSub[0] ? YT_TEXT : 0xFF0F0F0F);
+                    subBtn.setBackground(roundBg(isSub[0] ? YT_CHIP : YT_TEXT, dp(22)));
                 };
                 styleSub.run();
                 subBtn.setOnClickListener(v -> requireLoginForAction("suscribirte a este canal", () -> {
@@ -677,529 +1253,438 @@ public class YouTubeActivity extends Home {
                         boolean ok = YouTubeEngine.toggleSubscribeChannel(cd.info, next);
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
-                            if (ok) toast(next ? "✓ Suscrito en tu cuenta YouTube" : "Suscripción cancelada");
-                            else toast(next ? "✓ Seguido localmente (reintenta si la API falló)" : "Suscripción quitada");
+                            toast(ok ? (next ? "Suscrito al canal" : "Suscripción cancelada") : "Estado actualizado");
                         });
                     });
                 }));
-                focusable(subBtn, dp(18));
-                topRow.addView(subBtn);
-                card.addView(topRow);
+                LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, dp(48));
+                sblp.topMargin = dp(4);
+                head.addView(subBtn, sblp);
+                resultsWrap.addView(head);
 
-                if (!cd.info.description.isEmpty()) {
-                    TextView desc = text(cd.info.description, 12f, MUTED, false);
-                    desc.setMaxLines(3);
-                    desc.setEllipsize(TextUtils.TruncateAt.END);
-                    desc.setPadding(0, dp(8), 0, 0);
-                    card.addView(desc);
-                }
-
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-                clp.bottomMargin = dp(10);
-                resultsWrap.addView(card, clp);
-
-                // Sub-tabs: Videos | Shorts | Publicaciones
-                LinearLayout subTabRow = new LinearLayout(this);
-                subTabRow.setPadding(0, 0, 0, dp(10));
+                // Channel Tabs: Principal | Videos | Shorts | Comunidad
                 String[][] chTabs = {
-                    {"videos", "Videos (" + cd.latest.size() + ")"},
-                    {"shorts", "Shorts (" + cd.shorts.size() + ")"},
-                    {"posts", "Publicaciones (" + cd.posts.size() + ")"}
+                    {"principal", "Principal"},
+                    {"videos", "Videos"},
+                    {"shorts", "Shorts"},
+                    {"posts", "Comunidad"}
                 };
+                LinearLayout tabRow = new LinearLayout(this);
+                tabRow.setOrientation(LinearLayout.HORIZONTAL);
+                tabRow.setPadding(dp(8), 0, dp(8), 0);
+                View div = new View(this);
+                div.setBackgroundColor(0x22FFFFFF);
+
                 LinearLayout bodySlot = new LinearLayout(this);
                 bodySlot.setOrientation(LinearLayout.VERTICAL);
+                bodySlot.setPadding(0, dp(8), 0, dp(16));
 
                 Runnable renderSubTab = new Runnable() {
                     @Override public void run() {
-                        subTabRow.removeAllViews();
+                        tabRow.removeAllViews();
                         for (String[] ct : chTabs) {
                             boolean sel = ct[0].equals(channelSubTab);
-                            TextView p = chip(v -> {
+                            LinearLayout tabCell = new LinearLayout(YouTubeActivity.this);
+                            tabCell.setOrientation(LinearLayout.VERTICAL);
+                            tabCell.setGravity(Gravity.CENTER);
+                            tabCell.setMinimumHeight(dp(48));
+                            TextView lbl = new TextView(YouTubeActivity.this);
+                            lbl.setText(ct[1]);
+                            lbl.setTextSize(13.5f);
+                            lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                            lbl.setTextColor(sel ? YT_TEXT : YT_MUTED);
+                            lbl.setPadding(dp(12), dp(12), dp(12), dp(10));
+                            tabCell.addView(lbl);
+                            View ind = new View(YouTubeActivity.this);
+                            ind.setBackgroundColor(sel ? YT_TEXT : Color.TRANSPARENT);
+                            tabCell.addView(ind, new LinearLayout.LayoutParams(-1, dp(2)));
+                            tabCell.setOnClickListener(v -> {
                                 channelSubTab = ct[0];
                                 run();
                             });
-                            p.setText(ct[1]);
-                            p.setTextSize(12f);
-                            p.setTextColor(sel ? Color.WHITE : MUTED);
-                            p.setBackground(roundedCard(sel ? 0x38FF2D55 : CARD, sel ? 0xFFFF2D55 : BORDER, dp(16)));
-                            focusable(p, dp(16));
-                            subTabRow.addView(p);
+                            tabRow.addView(tabCell, new LinearLayout.LayoutParams(0, -2, 1f));
                         }
                         bodySlot.removeAllViews();
                         if ("shorts".equals(channelSubTab)) {
-                            if (cd.shorts.isEmpty()) {
-                                bodySlot.addView(text("Este canal no tiene Shorts recientes.", 13f, MUTED, false));
-                            } else {
-                                renderVideosIntoResults(bodySlot, cd.shorts);
-                            }
+                            if (cd.shorts.isEmpty()) bodySlot.addView(emptyLine("Este canal no tiene Shorts recientes."));
+                            else renderShortsGrid(bodySlot, cd.shorts, 0);
                         } else if ("posts".equals(channelSubTab)) {
-                            if (cd.posts.isEmpty()) {
-                                bodySlot.addView(text("Este canal no tiene publicaciones de comunidad visibles.", 13f, MUTED, false));
-                            } else {
-                                renderPostsIntoResults(bodySlot, cd.posts);
-                            }
+                            if (cd.posts.isEmpty()) bodySlot.addView(emptyLine("Este canal no tiene publicaciones visibles."));
+                            else renderPostsIntoResults(bodySlot, cd.posts);
                         } else {
-                            if (cd.latest.isEmpty()) {
-                                bodySlot.addView(text("No se encontraron videos públicos recientes en este canal.", 13f, MUTED, false));
-                            } else {
-                                renderVideosIntoResults(bodySlot, cd.latest);
-                            }
+                            if (cd.latest.isEmpty()) bodySlot.addView(emptyLine("No se encontraron videos públicos recientes."));
+                            else renderEdgeToEdgeVideos(bodySlot, cd.latest);
                         }
                     }
                 };
-                resultsWrap.addView(subTabRow);
+                resultsWrap.addView(tabRow);
+                resultsWrap.addView(div, new LinearLayout.LayoutParams(-1, dp(1)));
                 resultsWrap.addView(bodySlot, new LinearLayout.LayoutParams(-1, -2));
                 renderSubTab.run();
             });
         });
     }
 
-    // ---- Account & Pre-configured YouTube Addons Tab ----
+    private TextView emptyLine(String msg) {
+        TextView t = new TextView(this);
+        t.setText(msg);
+        t.setTextColor(YT_MUTED);
+        t.setTextSize(13f);
+        t.setPadding(dp(16), dp(16), dp(16), dp(16));
+        return t;
+    }
 
-    private void renderAccountAndAddonsTab() {
+    // ---- "Tú" Tab (03:06–03:35 in reference video) ----
+
+    private void renderYouTab() {
         resultsWrap.removeAllViews();
 
-        // 1) Account Card
-        LinearLayout acctCard = new LinearLayout(this);
-        acctCard.setOrientation(LinearLayout.VERTICAL);
-        acctCard.setPadding(dp(16), dp(14), dp(16), dp(14));
-        acctCard.setBackground(roundedCard(CARD_HI, account.loggedIn ? 0x664ADE80 : 0x66FF2D55, dp(16)));
+        // 1) Profile Header
+        LinearLayout profRow = new LinearLayout(this);
+        profRow.setOrientation(LinearLayout.HORIZONTAL);
+        profRow.setGravity(Gravity.CENTER_VERTICAL);
+        profRow.setPadding(dp(16), dp(14), dp(16), dp(10));
 
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView av = new ImageView(this);
+        av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        av.setBackground(circleBg(YT_CHIP));
+        av.setClipToOutline(true);
+        av.setContentDescription(account.loggedIn ? account.name : "Cuenta");
         if (!account.avatarUrl.isEmpty()) {
-            ImageView av = new ImageView(this);
-            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            av.setContentDescription(account.name);
-            top.addView(av, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            loadImageNow(av, account.avatarUrl, null, 140);
+            loadImageNow(av, account.avatarUrl, null, 160);
+        } else {
+            av.setImageResource(R.drawable.ic_yt_account);
+            av.setColorFilter(YT_MUTED);
+            av.setPadding(dp(14), dp(14), dp(14), dp(14));
         }
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        alp.rightMargin = dp(14);
+        profRow.addView(av, alp);
+
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
-        infoCol.setPadding(account.avatarUrl.isEmpty() ? 0 : dp(12), 0, 0, 0);
-        infoCol.addView(text(account.loggedIn ? ("Cuenta enlazada: " + account.name) : "Enlazar Cuenta de YouTube", 16f, TEXT, true));
-        infoCol.addView(text(account.loggedIn
-            ? ((account.handle.isEmpty() ? "Sesión activa vía cookies Google/YouTube" : account.handle) + " · Suscripciones, Historial, Likes y Comentarios activos")
-            : "Inicia sesión para comentar, dar Me gusta, guardar videos en Ver Más Tarde, gestionar suscripciones y administrar tu cuenta de YouTube.",
-            12f, MUTED, false));
-        top.addView(infoCol, new LinearLayout.LayoutParams(0, -2, 1));
-        acctCard.addView(top);
+        TextView nm = new TextView(this);
+        nm.setText(account.loggedIn ? account.name : "Tu cuenta de YouTube");
+        nm.setTextColor(YT_TEXT);
+        nm.setTextSize(20f);
+        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        infoCol.addView(nm);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setPadding(0, dp(12), 0, 0);
+        TextView sub = new TextView(this);
+        sub.setText(account.loggedIn
+            ? (account.handle.isEmpty() ? "Sesión activa · Ver canal" : account.handle + " · Ver canal")
+            : "Inicia sesión para likes, comentarios y suscripciones");
+        sub.setTextColor(YT_MUTED);
+        sub.setTextSize(12.5f);
+        infoCol.addView(sub);
+        profRow.addView(infoCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        resultsWrap.addView(profRow);
 
-        TextView loginBtn = chip(v -> startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH));
-        loginBtn.setText(account.loggedIn ? "Cambiar / Re-enlazar" : "Iniciar Sesión YouTube");
-        loginBtn.setTextColor(Color.WHITE);
-        loginBtn.setBackground(roundedCard(0xFFFF2D55, 0xFFFF2D55, dp(16)));
-        focusable(loginBtn, dp(16));
-        if (firstCard == null) firstCard = loginBtn;
-        btnRow.addView(loginBtn);
+        // Quick action pills row
+        HorizontalScrollView actSv = new HorizontalScrollView(this);
+        actSv.setHorizontalScrollBarEnabled(false);
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setPadding(dp(16), dp(2), dp(16), dp(14));
+
+        actRow.addView(youActionPill(R.drawable.ic_yt_account,
+            account.loggedIn ? "Ver canal" : "Iniciar sesión",
+            v -> {
+                if (account.loggedIn) {
+                    startActivity(WebActivity.open(this, "Mi canal",
+                        "https://m.youtube.com/feed/you", "https://m.youtube.com/feed/you").putExtra("showUrlBar", true));
+                } else {
+                    startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH);
+                }
+            }));
 
         if (account.loggedIn) {
-            TextView unlinkBtn = chip(v -> {
+            actRow.addView(youActionPill(R.drawable.ic_refresh, "Cambiar cuenta",
+                v -> startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH)));
+            actRow.addView(youActionPill(R.drawable.ic_p_close, App.t(R.string.yt_login_unlink), v -> {
                 YouTubeEngine.signOut();
                 toast(App.t(R.string.yt_login_unlink));
                 build();
-            });
-            unlinkBtn.setText(R.string.yt_login_unlink);
-            unlinkBtn.setTextColor(0xFFFCA5A5);
-            unlinkBtn.setBackground(roundedCard(CARD, 0x55EF4444, dp(16)));
-            focusable(unlinkBtn, dp(16));
-            btnRow.addView(unlinkBtn);
+            }));
         }
-        acctCard.addView(btnRow);
-
-        // Export cookies.txt + YouTubio ElfHosted 1-click config
-        LinearLayout ytubioRow = new LinearLayout(this);
-        ytubioRow.setOrientation(LinearLayout.HORIZONTAL);
-        ytubioRow.setPadding(0, dp(8), 0, 0);
-
-        TextView openYtubio = chip(v -> {
+        actRow.addView(youActionPill(R.drawable.ic_settings, "YouTubio", v -> {
             String cookiesTxt = YouTubeEngine.exportNetscapeCookies();
             if (!cookiesTxt.isEmpty()) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("youtube_cookies.txt", cookiesTxt));
-                toast("✓ cookies.txt copiado al portapapeles — pégalo en YouTubio si deseas sincronizar Stremio");
+                toast("cookies.txt copiado al portapapeles");
             }
             startActivity(WebActivity.open(this, "YouTubio ElfHosted",
                 "https://youtubio.elfhosted.com/", "https://youtubio.elfhosted.com/").putExtra("showUrlBar", true));
+        }));
+        actSv.addView(actRow);
+        resultsWrap.addView(actSv);
+
+        // 2) Historial horizontal strip (loaded asynchronously)
+        addSectionHeaderWithChevron(R.drawable.ic_yt_history, "Historial", () -> {
+            activeTab = "history";
+            build();
         });
-        openYtubio.setText("⚙ Configurar YouTubio ElfHosted");
-        openYtubio.setTextColor(0xFF38BDF8);
-        openYtubio.setBackground(roundedCard(CARD, 0x5538BDF8, dp(16)));
-        focusable(openYtubio, dp(16));
-        ytubioRow.addView(openYtubio);
-        acctCard.addView(ytubioRow);
+        LinearLayout histStripHost = new LinearLayout(this);
+        histStripHost.setOrientation(LinearLayout.VERTICAL);
+        resultsWrap.addView(histStripHost);
 
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
-        alp.bottomMargin = dp(12);
-        resultsWrap.addView(acctCard, alp);
+        // 3) Ver más tarde / Biblioteca section
+        addSectionHeaderWithChevron(R.drawable.ic_yt_playlist, "Ver más tarde", () -> {
+            activeTab = "watch_later";
+            build();
+        });
+        LinearLayout wlHost = new LinearLayout(this);
+        wlHost.setOrientation(LinearLayout.VERTICAL);
+        resultsWrap.addView(wlHost);
 
-        // 1b) Full YouTube Account & Studio Management Portals
-        resultsWrap.addView(heading("Administrar mi cuenta de YouTube", "Como en la app oficial, con tu sesión actual"));
+        final int runId = gen;
+        App.io.execute(() -> {
+            YouTubeEngine.FeedResult hist = YouTubeEngine.fetchFeed("history", "all", YouTubeEngine.defaultRegionCode(), "");
+            YouTubeEngine.FeedResult wl = YouTubeEngine.fetchFeed("watch_later", "all", YouTubeEngine.defaultRegionCode(), "");
+            runOnUiThread(() -> {
+                if (runId != gen || isFinishing() || isDestroyed()) return;
+                renderMiniHorizontalStrip(histStripHost, hist.videos, "Sin videos en tu historial todavía.");
+                renderMiniHorizontalStrip(wlHost, wl.videos, "Aún no guardaste videos en Ver más tarde.");
+            });
+        });
+
+        // 4) Account & Studio Portals (clean list with SVG chevrons)
+        View d1 = new View(this);
+        d1.setBackgroundColor(0x1FFFFFFF);
+        LinearLayout.LayoutParams d1lp = new LinearLayout.LayoutParams(-1, dp(1));
+        d1lp.setMargins(0, dp(10), 0, dp(6));
+        resultsWrap.addView(d1, d1lp);
+
         String[][] portals = {
-            {"Mi cuenta Google", "Seguridad, datos y privacidad de tu cuenta", "https://myaccount.google.com/"},
-            {"Mi canal / Tú", "Perfil, actividad y accesos rápidos de YouTube", "https://m.youtube.com/feed/you"},
-            {"YouTube Studio", "Videos, estadísticas, comentarios y monetización", "https://studio.youtube.com/"},
-            {"Mis suscripciones", "Administra los canales que sigues y notificaciones", "https://m.youtube.com/feed/subscriptions"},
-            {"Playlists y Ver Más Tarde", "Listas de reproducción guardadas y creadas", "https://m.youtube.com/feed/library"},
-            {"Historial", "Administra o pausa tu historial de reproducción", "https://m.youtube.com/feed/history"},
-            {"Videos que me gustaron", "Tu colección completa de Me gusta", "https://m.youtube.com/playlist?list=LL"},
-            {"YouTube completo", "Abre la versión web completa con tu cuenta", "https://m.youtube.com/"}
+            {"Mi cuenta Google", "https://myaccount.google.com/"},
+            {"YouTube Studio", "https://studio.youtube.com/"},
+            {"Mis suscripciones", "https://m.youtube.com/feed/subscriptions"},
+            {"Videos que me gustaron", "https://m.youtube.com/playlist?list=LL"},
+            {"YouTube completo", "https://m.youtube.com/"}
         };
         for (String[] portal : portals) {
             final String pTitle = portal[0];
-            final String pSub = portal[1];
-            final String pUrl = portal[2];
-            addAddonStatusRow(pTitle, pSub, true, () ->
-                startActivity(WebActivity.open(this, pTitle, pUrl, pUrl).putExtra("showUrlBar", true)), "ABRIR →");
+            final String pUrl = portal[1];
+            addSimpleNavRow(R.drawable.ic_language, pTitle, "", () ->
+                startActivity(WebActivity.open(this, pTitle, pUrl, pUrl).putExtra("showUrlBar", true)));
         }
 
-        // 2) SponsorBlock Auto-Skip Setting
+        // 5) SponsorBlock Toggle
         final boolean[] sbOn = {App.prefs.getBoolean("ytSponsorBlock", true)};
-        LinearLayout sbCard = new LinearLayout(this);
-        sbCard.setGravity(Gravity.CENTER_VERTICAL);
-        sbCard.setPadding(dp(14), dp(12), dp(14), dp(12));
-        sbCard.setBackground(roundedCard(CARD, BORDER, dp(14)));
-        sbCard.setMinimumHeight(dp(56));
-        LinearLayout sbInfo = new LinearLayout(this);
-        sbInfo.setOrientation(LinearLayout.VERTICAL);
-        sbInfo.addView(text("SponsorBlock · Auto-Saltar Patrocinios", 14f, TEXT, true));
-        sbInfo.addView(text("Omite segmentos patrocinados, intros y rellenos automáticamente al reproducir", 11.5f, MUTED, false));
-        sbCard.addView(sbInfo, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView sbBadge = text(sbOn[0] ? "ACTIVO" : "MANUAL", 11.5f, sbOn[0] ? 0xFF4ADE80 : MUTED, true);
-        sbCard.addView(sbBadge);
-        sbCard.setOnClickListener(v -> {
+        LinearLayout sbRow = addSimpleNavRow(R.drawable.ic_shield_check, "SponsorBlock Auto-Skip",
+            sbOn[0] ? "ACTIVO" : "MANUAL", null);
+        TextView badge = (TextView) sbRow.getChildAt(2);
+        badge.setTextColor(sbOn[0] ? 0xFF4ADE80 : YT_MUTED);
+        sbRow.setOnClickListener(v -> {
             sbOn[0] = !sbOn[0];
             App.prefs.edit().putBoolean("ytSponsorBlock", sbOn[0]).apply();
-            sbBadge.setText(sbOn[0] ? "ACTIVO" : "MANUAL");
-            sbBadge.setTextColor(sbOn[0] ? 0xFF4ADE80 : MUTED);
-            toast(sbOn[0] ? "⚡ SponsorBlock auto-skip activado" : "SponsorBlock en modo botón manual");
+            badge.setText(sbOn[0] ? "ACTIVO" : "MANUAL");
+            badge.setTextColor(sbOn[0] ? 0xFF4ADE80 : YT_MUTED);
+            toast(sbOn[0] ? "SponsorBlock auto-skip activado" : "SponsorBlock en modo manual");
         });
-        focusable(sbCard, dp(14));
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, -2);
-        sblp.bottomMargin = dp(12);
-        resultsWrap.addView(sbCard, sblp);
 
-        // 3) Pre-configured & Active YouTube Engines & Addons Status
-        resultsWrap.addView(heading("Motor NEXUS Video & Addons de YouTube", "NEXUS Video · Stremio · Seanime · Kodi · CloudStream"));
-        addAddonStatusRow(
-            "NEXUS Video · Extractor Nativo HD/4K",
-            "Motor principal para reproducción HD/4K, HLS y descargas MP4/M4A (con failover multicliente)",
-            true,
-            () -> toast("✓ Motor Nativo NEXUS Video activo en YouTube")
-        );
-
-        for (StremioAddons.Addon a : StremioAddons.list()) {
-            String low = (a.id + " " + a.name + " " + a.manifestUrl).toLowerCase(java.util.Locale.ROOT);
-            if (!low.contains("youtub")) continue;
-            addAddonStatusRow(a.name, "Stremio · " + a.manifestUrl, a.enabled, () -> {
-                StremioAddons.setEnabled(a.manifestUrl, !a.enabled);
-                build();
-            });
-        }
-
-        for (SeanimeExtensions.Extension ext : SeanimeExtensions.list()) {
-            if (!"nexus-youtube-adfree".equals(ext.id)) continue;
-            addAddonStatusRow(ext.name, "Seanime Provider · " + ext.typeLabel(), ext.enabled, () -> {
-                SeanimeExtensions.setEnabled(ext.id, !ext.enabled);
-                build();
-            });
-        }
-
-        for (AddonRepos.PlatformItem bm : AddonRepos.savedExternalBookmarks()) {
-            String low = (bm.id + " " + bm.name + " " + bm.sourceUrl).toLowerCase(java.util.Locale.ROOT);
-            if (!low.contains("youtub") && !low.contains("invidious") && !low.contains("tubed")) continue;
-            addAddonStatusRow(bm.name, bm.platform.toUpperCase(java.util.Locale.ROOT) + " · " + bm.repoName, true, this::openAddons);
-        }
-
-        TextView manageAll = chip(v -> openAddons());
-        manageAll.setText("Abrir Centro Completo de Addons →");
-        manageAll.setGravity(Gravity.CENTER);
-        manageAll.setTextColor(0xFFFFFFFF);
-        manageAll.setBackground(roundedCard(ACCENT, 0xFF38BDF8, dp(14)));
-        LinearLayout.LayoutParams malp = new LinearLayout.LayoutParams(-1, dp(48));
-        malp.topMargin = dp(10);
-        manageAll.setLayoutParams(malp);
-        focusable(manageAll, dp(14));
-        resultsWrap.addView(manageAll);
+        // 6) Addons shortcut
+        addSimpleNavRow(R.drawable.ic_extension, "Centro de Addons de YouTube", "ABRIR", this::openAddons);
     }
 
-    private void addAddonStatusRow(String name, String sub, boolean enabled, Runnable onClick) {
-        addAddonStatusRow(name, sub, enabled, onClick, enabled ? "ACTIVO" : "PAUSADO");
-    }
-
-    private void addAddonStatusRow(String name, String sub, boolean enabled, Runnable onClick, String badgeText) {
+    private void renderMiniHorizontalStrip(LinearLayout host, List<YouTubeEngine.VideoItem> list, String emptyMsg) {
+        host.removeAllViews();
+        if (list == null || list.isEmpty()) {
+            host.addView(emptyLine(emptyMsg));
+            return;
+        }
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(this);
+        row.setPadding(dp(16), dp(2), dp(16), dp(10));
+        int max = Math.min(list.size(), 10);
+        for (int i = 0; i < max; i++) {
+            YouTubeEngine.VideoItem v = list.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(156), -2);
+            lp.rightMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            FrameLayout tBox = new FrameLayout(this);
+            tBox.setBackground(roundBg(YT_CHIP, dp(8)));
+            tBox.setClipToOutline(true);
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            tBox.addView(iv, new FrameLayout.LayoutParams(-1, dp(88)));
+            loadImageNow(iv, v.bestThumb(), null, 320);
+            if (!v.durationText.isEmpty()) {
+                TextView dur = new TextView(this);
+                dur.setText(v.durationText);
+                dur.setTextColor(Color.WHITE);
+                dur.setTextSize(10f);
+                dur.setPadding(dp(5), dp(1), dp(5), dp(1));
+                dur.setBackground(roundBg(0xCC000000, dp(3)));
+                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+                dlp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                tBox.addView(dur, dlp);
+            }
+            card.addView(tBox, new LinearLayout.LayoutParams(-1, dp(88)));
+
+            TextView t = new TextView(this);
+            t.setText(v.title);
+            t.setTextColor(YT_TEXT);
+            t.setTextSize(12.5f);
+            t.setMaxLines(2);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setPadding(0, dp(6), 0, 0);
+            card.addView(t);
+
+            if (!v.channelName.isEmpty()) {
+                TextView ch = new TextView(this);
+                ch.setText(v.channelName);
+                ch.setTextColor(YT_MUTED);
+                ch.setTextSize(11f);
+                ch.setMaxLines(1);
+                ch.setEllipsize(TextUtils.TruncateAt.END);
+                card.addView(ch);
+            }
+            card.setOnClickListener(x -> playVideo(v));
+            row.addView(card);
+        }
+        hsv.addView(row);
+        host.addView(hsv);
+    }
+
+    private void addSectionHeaderWithChevron(int iconRes, String title, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        row.setMinimumHeight(dp(54));
-        row.setBackground(roundedCard(CARD, enabled ? 0x444ADE80 : BORDER, dp(12)));
-        LinearLayout colInfo = new LinearLayout(this);
-        colInfo.setOrientation(LinearLayout.VERTICAL);
-        colInfo.addView(text(name, 13.5f, TEXT, true));
-        TextView sTv = text(sub, 11f, MUTED, false);
-        sTv.setMaxLines(1);
-        sTv.setEllipsize(TextUtils.TruncateAt.END);
-        colInfo.addView(sTv);
-        row.addView(colInfo, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setPadding(dp(16), dp(10), dp(12), dp(6));
+        row.setMinimumHeight(dp(48));
 
-        TextView st = text(badgeText, 11f, enabled ? 0xFF4ADE80 : MUTED, true);
-        row.addView(st);
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(iconRes);
+        ic.setColorFilter(YT_TEXT);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        ilp.rightMargin = dp(10);
+        row.addView(ic, ilp);
+
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(YT_TEXT);
+        tv.setTextSize(17f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        ImageView ch = new ImageView(this);
+        ch.setImageResource(R.drawable.ic_yt_chevron_right);
+        ch.setColorFilter(YT_MUTED);
+        row.addView(ch, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
         row.setOnClickListener(v -> onClick.run());
-        focusable(row, dp(12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(6);
-        resultsWrap.addView(row, lp);
+        resultsWrap.addView(row);
     }
 
-    // ---- Cards ----
+    private LinearLayout addSimpleNavRow(int iconRes, String title, String badgeText, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setMinimumHeight(dp(52));
 
-    private View videoCard(YouTubeEngine.VideoItem v) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedCard(CARD, v.isPromotedCreator ? 0x88FBBF24 : BORDER, dp(14)));
-        card.setPadding(0, 0, 0, dp(10));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
-        cardLp.bottomMargin = dp(10);
-        card.setLayoutParams(cardLp);
-        card.setContentDescription(v.title);
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(iconRes);
+        ic.setColorFilter(YT_TEXT);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        ilp.rightMargin = dp(16);
+        row.addView(ic, ilp);
 
-        // 16:9 (or taller Shorts) Thumbnail box + Badges + Duration/LIVE overlay
-        FrameLayout thumbBox = new FrameLayout(this);
-        ImageView thumb = new ImageView(this);
-        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.setContentDescription(v.title);
-        thumb.setBackgroundColor(0xFF0F172A);
-        int thumbH = v.isShort ? (App.tv ? dp(210) : dp(248)) : (App.tv ? dp(156) : dp(196));
-        thumbBox.addView(thumb, new FrameLayout.LayoutParams(-1, thumbH));
-        loadImage(thumb, v.bestThumb(), null, 540);
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(YT_TEXT);
+        tv.setTextSize(14.5f);
+        row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        if (v.isPromotedCreator) {
-            TextView promo = text("⭐ @InoelNexus", 10.5f, 0xFF0F172A, true);
-            promo.setPadding(dp(8), dp(3), dp(8), dp(3));
-            promo.setBackground(rounded(0xFFFBBF24, dp(8)));
-            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-            plp.setMargins(dp(8), dp(8), dp(8), dp(8));
-            thumbBox.addView(promo, plp);
-        }
+        TextView b = new TextView(this);
+        b.setText(badgeText);
+        b.setTextColor(YT_MUTED);
+        b.setTextSize(11.5f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(b);
 
-        if (v.isShort) {
-            TextView shBadge = text("⚡ SHORT", 10.5f, Color.WHITE, true);
-            shBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
-            shBadge.setBackground(rounded(0xDDFF2D55, dp(8)));
-            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-            slp.setMargins(dp(8), dp(8), dp(8), dp(8));
-            thumbBox.addView(shBadge, slp);
-        }
-
-        if (!v.durationText.isEmpty()) {
-            TextView dur = text(v.durationText, 11f, Color.WHITE, true);
-            dur.setPadding(dp(7), dp(3), dp(7), dp(3));
-            dur.setBackground(rounded(v.isLive ? 0xDDE11D48 : 0xCC000000, dp(6)));
-            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-            dlp.setMargins(dp(8), dp(8), dp(8), dp(8));
-            thumbBox.addView(dur, dlp);
-        }
-        card.addView(thumbBox, new LinearLayout.LayoutParams(-1, thumbH));
-
-        // Title + Channel Meta
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.HORIZONTAL);
-        body.setPadding(dp(12), dp(10), dp(12), dp(6));
-
-        if (!v.channelAvatar.isEmpty()) {
-            ImageView cav = new ImageView(this);
-            cav.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cav.setContentDescription(v.channelName);
-            cav.setBackground(rounded(CARD_HI, dp(18)));
-            LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(dp(36), dp(36));
-            calp.rightMargin = dp(10);
-            body.addView(cav, calp);
-            loadImage(cav, v.channelAvatar, null, 96);
-        }
-
-        LinearLayout txtCol = new LinearLayout(this);
-        txtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView tvTitle = text(v.title, 14.5f, TEXT, true);
-        tvTitle.setMaxLines(2);
-        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-        txtCol.addView(tvTitle);
-
-        StringBuilder metaSb = new StringBuilder();
-        if (!v.channelName.isEmpty()) metaSb.append(v.channelName);
-        if (!v.viewsText.isEmpty()) metaSb.append(metaSb.length() > 0 ? " · " : "").append(v.viewsText);
-        if (!v.publishedText.isEmpty()) metaSb.append(metaSb.length() > 0 ? " · " : "").append(v.publishedText);
-        if (metaSb.length() > 0) {
-            TextView tvMeta = text(metaSb.toString(), 11.5f, MUTED, false);
-            tvMeta.setMaxLines(1);
-            tvMeta.setEllipsize(TextUtils.TruncateAt.END);
-            tvMeta.setPadding(0, dp(3), 0, 0);
-            txtCol.addView(tvMeta);
-        }
-        body.addView(txtCol, new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(body);
-
-        // Quick Actions Row (Play, Info & Comments, TV Cast, Download, Channel, Watch Later)
-        HorizontalScrollView actScroll = new HorizontalScrollView(this);
-        actScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout acts = new LinearLayout(this);
-        acts.setGravity(Gravity.CENTER_VERTICAL);
-        acts.setPadding(dp(10), dp(2), dp(10), 0);
-
-        TextView playBtn = miniAction("▶ Ver", 0xFFFF2D55, true, btn -> playVideo(v));
-        acts.addView(playBtn);
-
-        TextView infoBtn = miniAction("Info / Comentar", 0xFF34D399, false, btn -> showVideoDetailDialog(v));
-        infoBtn.setContentDescription("Descripción, likes y comentarios");
-        acts.addView(infoBtn);
-
-        final boolean[] cardLiked = {false};
-        LinearLayout likeQuick = makeThumbButton(R.drawable.ic_thumb_up_outline, "", TEXT, null);
-        likeQuick.setContentDescription("Me gusta");
-        likeQuick.setOnClickListener(btn -> requireLoginForAction("dar Me gusta", () -> {
-            cardLiked[0] = !cardLiked[0];
-            String action = cardLiked[0] ? "LIKE" : "INDIFFERENT";
-            updateThumbButton(likeQuick, cardLiked[0] ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline,
-                "", cardLiked[0] ? 0xFF4ADE80 : TEXT, cardLiked[0] ? 0x2622C55E : CARD_HI, cardLiked[0] ? 0xFF4ADE80 : BORDER);
-            App.io.execute(() -> {
-                boolean ok = YouTubeEngine.likeVideo(v.videoId, action);
-                runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) {
-                        toast(ok ? (cardLiked[0] ? "Me gusta guardado en YouTube" : "Me gusta quitado") : "No se pudo actualizar Me gusta");
-                    }
-                });
-            });
-        }));
-        acts.addView(likeQuick);
-
-        TextView tvBtn = miniAction("📺 TV", 0xFF818CF8, false, btn -> castVideo(v));
-        tvBtn.setContentDescription("Transmitir a la TV");
-        acts.addView(tvBtn);
-
-        TextView dlBtn = miniAction("⬇", 0xFF38BDF8, false, btn -> downloadVideoDialog(v));
-        dlBtn.setContentDescription("Descargar video");
-        acts.addView(dlBtn);
-
-        if (!v.channelId.isEmpty()) {
-            TextView chBtn = miniAction("Canal", TEXT, false, btn -> {
-                openChannelId = v.channelId;
-                channelSubTab = "videos";
-                build();
-            });
-            acts.addView(chBtn);
-        }
-
-        final boolean[] inWl = {YouTubeEngine.isInWatchLater(v.videoId)};
-        TextView wlBtn = miniAction(inWl[0] ? "✓ Guardado" : "+ Lista", inWl[0] ? 0xFF4ADE80 : MUTED, false, btn -> {
-            inWl[0] = YouTubeEngine.toggleWatchLater(v);
-            ((TextView) btn).setText(inWl[0] ? "✓ Guardado" : "+ Lista");
-            ((TextView) btn).setTextColor(inWl[0] ? 0xFF4ADE80 : MUTED);
-            toast(inWl[0] ? "Guardado en Ver Más Tarde" : "Quitado de Ver Más Tarde");
-        });
-        wlBtn.setContentDescription("Guardar en Ver más tarde");
-        acts.addView(wlBtn);
-
-        actScroll.addView(acts);
-        card.addView(actScroll);
-
-        card.setOnClickListener(view -> playVideo(v));
-        card.setOnLongClickListener(view -> {
-            showVideoActionSheet(v);
-            return true;
-        });
-        focusable(card, dp(14));
-        if (firstCard == null && App.tv) firstCard = card;
-        return card;
+        if (onClick != null) row.setOnClickListener(v -> onClick.run());
+        resultsWrap.addView(row);
+        return row;
     }
 
-    private TextView miniAction(String label, int color, boolean filled, View.OnClickListener click) {
-        TextView t = text(label, 12f, filled ? Color.WHITE : color, true);
-        t.setGravity(Gravity.CENTER);
-        t.setMinHeight(dp(48));
-        t.setMinWidth(dp(48));
-        t.setPadding(dp(10), dp(6), dp(10), dp(6));
-        t.setBackground(roundedCard(filled ? color : CARD_HI, filled ? color : BORDER, dp(12)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.rightMargin = dp(6);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(click);
-        focusable(t, dp(12));
-        return t;
-    }
-
-    private LinearLayout makeThumbButton(int iconRes, String label, int color, View.OnClickListener click) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER);
-        box.setMinimumHeight(dp(48));
-        box.setMinimumWidth(dp(48));
-        box.setPadding(dp(12), dp(6), dp(12), dp(6));
-        box.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.rightMargin = dp(6);
-        box.setLayoutParams(lp);
+    private LinearLayout youActionPill(int iconRes, String label, View.OnClickListener click) {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.HORIZONTAL);
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        p.setBackground(roundBg(YT_CHIP, dp(20)));
+        p.setPadding(dp(12), dp(8), dp(14), dp(8));
+        p.setMinimumHeight(dp(48));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
+        lp.rightMargin = dp(8);
+        p.setLayoutParams(lp);
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
-        iv.setColorFilter(color);
-        iv.setContentDescription(label.isEmpty() ? "Valoración" : label);
-        box.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView tv = text(label, 12f, color, true);
-        tv.setPadding(label.isEmpty() ? 0 : dp(6), 0, 0, 0);
-        tv.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
-        box.addView(tv);
-        if (click != null) box.setOnClickListener(click);
-        focusable(box, dp(12));
-        return box;
+        iv.setColorFilter(YT_TEXT);
+        p.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(YT_TEXT);
+        tv.setTextSize(12.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setPadding(dp(6), 0, 0, 0);
+        p.addView(tv);
+        p.setOnClickListener(click);
+        return p;
     }
 
-    private void updateThumbButton(LinearLayout box, int iconRes, String label, int tintColor, int bgColor, int strokeColor) {
-        if (box == null || box.getChildCount() < 2) return;
-        ImageView iv = (ImageView) box.getChildAt(0);
-        TextView tv = (TextView) box.getChildAt(1);
-        iv.setImageResource(iconRes);
-        iv.setColorFilter(tintColor);
-        tv.setText(label);
-        tv.setTextColor(tintColor);
-        tv.setPadding(label.isEmpty() ? 0 : dp(6), 0, 0, 0);
-        tv.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
-        box.setBackground(roundedCard(bgColor, strokeColor, dp(12)));
-    }
+    // ---- Channels & Community Posts ----
 
     private View channelCard(YouTubeEngine.ChannelItem c) {
         LinearLayout card = new LinearLayout(this);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(12), dp(10), dp(12), dp(10));
-        card.setBackground(roundedCard(CARD, BORDER, dp(14)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-        clp.bottomMargin = dp(8);
-        card.setLayoutParams(clp);
+        card.setPadding(dp(16), dp(10), dp(16), dp(10));
+        card.setBackgroundColor(YT_BG);
 
         ImageView av = new ImageView(this);
         av.setScaleType(ImageView.ScaleType.CENTER_CROP);
         av.setContentDescription(c.name);
-        av.setBackground(rounded(CARD_HI, dp(24)));
-        card.addView(av, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        if (!c.avatarUrl.isEmpty()) loadImage(av, c.avatarUrl, null, 128);
+        av.setBackground(circleBg(YT_CHIP));
+        av.setClipToOutline(true);
+        card.addView(av, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        if (!c.avatarUrl.isEmpty()) loadImageNow(av, c.avatarUrl, null, 128);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(12), 0, dp(8), 0);
-        info.addView(text(c.name, 14.5f, TEXT, true));
+        info.setPadding(dp(14), 0, dp(8), 0);
+        TextView n = new TextView(this);
+        n.setText(c.name);
+        n.setTextColor(YT_TEXT);
+        n.setTextSize(15f);
+        n.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        info.addView(n);
         String sub = (!c.subscribersText.isEmpty() ? c.subscribersText : c.handle)
             + (!c.videoCountText.isEmpty() ? " · " + c.videoCountText : "");
-        if (!sub.isEmpty()) info.addView(text(sub, 11.5f, MUTED, false));
-        card.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextColor(YT_MUTED);
+            s.setTextSize(12f);
+            info.addView(s);
+        }
+        card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView openBtn = text("Ver Canal →", 12f, 0xFFFF2D55, true);
-        card.addView(openBtn);
+        ImageView ch = new ImageView(this);
+        ch.setImageResource(R.drawable.ic_yt_chevron_right);
+        ch.setColorFilter(YT_MUTED);
+        card.addView(ch, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
         card.setOnClickListener(v -> {
             openChannelId = c.channelId;
+            channelSubTab = "principal";
             build();
         });
-        focusable(card, dp(14));
+        focusable(card, 0);
         return card;
     }
 
@@ -1207,61 +1692,241 @@ public class YouTubeActivity extends Home {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(10), dp(8), dp(10), dp(8));
-        card.setBackground(roundedCard(CARD_HI, BORDER, dp(14)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), -2);
-        lp.rightMargin = dp(8);
+        card.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(76), -2);
+        lp.rightMargin = dp(4);
         card.setLayoutParams(lp);
 
         ImageView av = new ImageView(this);
         av.setScaleType(ImageView.ScaleType.CENTER_CROP);
         av.setContentDescription(c.name);
-        av.setBackground(rounded(CARD, dp(22)));
-        card.addView(av, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        if (!c.avatarUrl.isEmpty()) loadImage(av, c.avatarUrl, null, 128);
+        av.setBackground(circleBg(YT_CHIP));
+        av.setClipToOutline(true);
+        card.addView(av, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        if (!c.avatarUrl.isEmpty()) loadImageNow(av, c.avatarUrl, null, 128);
 
-        TextView nm = text(c.name, 11.5f, TEXT, true);
+        TextView nm = new TextView(this);
+        nm.setText(c.name);
+        nm.setTextColor(YT_MUTED);
+        nm.setTextSize(11f);
         nm.setGravity(Gravity.CENTER);
         nm.setMaxLines(1);
         nm.setEllipsize(TextUtils.TruncateAt.END);
-        nm.setPadding(0, dp(6), 0, 0);
+        nm.setPadding(0, dp(4), 0, 0);
         card.addView(nm);
 
         card.setOnClickListener(v -> {
             openChannelId = c.channelId;
+            channelSubTab = "principal";
             build();
         });
-        focusable(card, dp(14));
         return card;
     }
 
-    // ---- Playback & Multi-Quality Downloads ----
+    private void renderPostsIntoResults(LinearLayout target, List<YouTubeEngine.CommunityPost> posts) {
+        if (target == null) return;
+        for (YouTubeEngine.CommunityPost p : posts) {
+            target.addView(postCard(p));
+        }
+    }
+
+    private View postCard(YouTubeEngine.CommunityPost p) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(YT_BG);
+        card.setPadding(dp(12), dp(12), dp(12), dp(14));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        if (!p.channelAvatar.isEmpty()) {
+            ImageView av = new ImageView(this);
+            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            av.setContentDescription(p.channelName);
+            av.setBackground(circleBg(YT_CHIP));
+            av.setClipToOutline(true);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            alp.rightMargin = dp(10);
+            top.addView(av, alp);
+            loadImageNow(av, p.channelAvatar, null, 96);
+        }
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+        TextView cn = new TextView(this);
+        cn.setText(p.channelName.isEmpty() ? "Comunidad" : p.channelName);
+        cn.setTextColor(YT_TEXT);
+        cn.setTextSize(14f);
+        cn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        meta.addView(cn);
+        if (!p.publishedText.isEmpty()) {
+            TextView pt = new TextView(this);
+            pt.setText(p.publishedText);
+            pt.setTextColor(YT_MUTED);
+            pt.setTextSize(11.5f);
+            meta.addView(pt);
+        }
+        top.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
+        card.addView(top);
+
+        if (!p.text.isEmpty()) {
+            TextView body = new TextView(this);
+            body.setText(p.text);
+            body.setTextColor(YT_TEXT);
+            body.setTextSize(14f);
+            body.setPadding(0, dp(8), 0, dp(8));
+            card.addView(body);
+        }
+        if (!p.imageUrl.isEmpty()) {
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setBackground(roundBg(YT_CHIP, dp(10)));
+            img.setClipToOutline(true);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, dp(220));
+            ilp.bottomMargin = dp(8);
+            card.addView(img, ilp);
+            loadImageNow(img, p.imageUrl, null, 720);
+        }
+        if (!p.pollChoices.isEmpty()) {
+            LinearLayout pollBox = new LinearLayout(this);
+            pollBox.setOrientation(LinearLayout.VERTICAL);
+            pollBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+            pollBox.setBackground(roundBg(YT_SURFACE, dp(12)));
+            Runnable[] redraw = new Runnable[1];
+            redraw[0] = () -> {
+                pollBox.removeAllViews();
+                for (YouTubeEngine.PollChoice c : p.pollChoices) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(dp(48));
+                    row.setPadding(dp(12), dp(6), dp(12), dp(6));
+                    row.setBackground(roundBg(c.selected ? YT_CHIP_HI : YT_CHIP, dp(8)));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = dp(6);
+                    row.setLayoutParams(rlp);
+                    TextView ct = new TextView(this);
+                    ct.setText(c.text);
+                    ct.setTextColor(YT_TEXT);
+                    ct.setTextSize(13f);
+                    row.addView(ct, new LinearLayout.LayoutParams(0, -2, 1f));
+                    if (!c.voteRatio.isEmpty()) {
+                        TextView vr = new TextView(this);
+                        vr.setText(c.voteRatio);
+                        vr.setTextColor(YT_MUTED);
+                        vr.setTextSize(12f);
+                        row.addView(vr);
+                    }
+                    row.setOnClickListener(v -> requireLoginForAction("votar en esta encuesta", () -> {
+                        for (YouTubeEngine.PollChoice o : p.pollChoices) o.selected = false;
+                        c.selected = true;
+                        redraw[0].run();
+                        App.io.execute(() -> YouTubeEngine.voteCommunityPoll(c.voteParams));
+                    }));
+                    pollBox.addView(row);
+                }
+            };
+            redraw[0].run();
+            card.addView(pollBox);
+        }
+
+        LinearLayout foot = new LinearLayout(this);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(0, dp(8), 0, 0);
+        ImageView tu = new ImageView(this);
+        tu.setImageResource(R.drawable.ic_thumb_up_outline);
+        tu.setColorFilter(YT_MUTED);
+        foot.addView(tu, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView lk = new TextView(this);
+        lk.setText(p.likesText.isEmpty() ? "" : ("  " + p.likesText));
+        lk.setTextColor(YT_MUTED);
+        lk.setTextSize(12f);
+        foot.addView(lk, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        ImageView cm = new ImageView(this);
+        cm.setImageResource(R.drawable.ic_yt_comment);
+        cm.setColorFilter(YT_MUTED);
+        foot.addView(cm, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView ct = new TextView(this);
+        ct.setText(p.commentsCountText.isEmpty() ? "  Comentar" : ("  " + p.commentsCountText));
+        ct.setTextColor(YT_MUTED);
+        ct.setTextSize(12f);
+        foot.addView(ct);
+        card.addView(foot);
+
+        View sep = new View(this);
+        sep.setBackgroundColor(0x18FFFFFF);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(4));
+        slp.topMargin = dp(12);
+        card.addView(sep, slp);
+        return card;
+    }
+
+    // ---- Playback Routing (Inline Watch Overlay + Pro Player Handoff) ----
+
+    private void playVideo(YouTubeEngine.VideoItem v) {
+        if (v == null || v.videoId.isEmpty()) return;
+        if (YouTubeEngine.requiresLoginForOpenVideo()) {
+            requireLoginThen(v, "play", () -> playVideo(v));
+            return;
+        }
+        if (watchOverlay != null) {
+            watchOverlay.openVideo(v);
+        } else {
+            playVideoInProPlayer(v);
+        }
+    }
+
+    /** Called by YouTubeWatchOverlay when switching to fullscreen/advanced Nexus Player. */
+    void playVideoInProPlayer(YouTubeEngine.VideoItem v) {
+        if (v == null || v.videoId.isEmpty()) return;
+        if (YouTubeEngine.requiresLoginForOpenVideo()) {
+            requireLoginThen(v, "play", () -> playVideoInProPlayer(v));
+            return;
+        }
+        YouTubeEngine.recordLocalHistory(v);
+        resolveWithProgress(v.videoId, "Preparando reproductor avanzado...", bundle -> {
+            if (bundle.bestPlayUrl.isEmpty()) {
+                new AlertDialog.Builder(this)
+                    .setTitle(v.title)
+                    .setMessage(bundle.error.isEmpty() ? "No se pudo extraer el video directo." : bundle.error)
+                    .setPositiveButton("Abrir en YouTube Web", (d, w) -> startActivity(
+                        WebActivity.open(this, "YouTube",
+                            "https://m.youtube.com/watch?v=" + v.videoId,
+                            "https://m.youtube.com/watch?v=" + v.videoId)))
+                    .setNegativeButton(R.string.home_close, null)
+                    .show();
+                return;
+            }
+            startActivity(buildPlayIntent(this, v, bundle));
+        });
+    }
 
     private void showVideoActionSheet(YouTubeEngine.VideoItem v) {
         List<String> opts = new ArrayList<>();
-        opts.add("▶ Reproducir Sin Anuncios");
-        opts.add("💬 Ver Descripción y Comentarios");
-        opts.add("📡 Transmitir a la TV");
-        opts.add("⬇ Descargar Video / Audio");
-        if (!v.channelId.isEmpty()) opts.add("📺 Ver Canal (" + v.channelName + ")");
-        opts.add(YouTubeEngine.isInWatchLater(v.videoId) ? "✓ Quitar de Ver Más Tarde" : "⏰ Guardar para Ver Más Tarde");
-        opts.add("🌐 Abrir en Web Sin Anuncios");
+        opts.add("Reproducir");
+        opts.add("Abrir en Nexus Player");
+        opts.add("Transmitir a la TV");
+        opts.add("Descargar video o audio");
+        if (!v.channelId.isEmpty()) opts.add("Ver canal (" + v.channelName + ")");
+        opts.add(YouTubeEngine.isInWatchLater(v.videoId) ? "Quitar de Ver más tarde" : "Guardar en Ver más tarde");
+        opts.add("Abrir en Web YouTube");
         new AlertDialog.Builder(this)
             .setTitle(v.title)
             .setItems(opts.toArray(new String[0]), (d, which) -> {
                 String sel = opts.get(which);
-                if (sel.startsWith("▶")) playVideo(v);
-                else if (sel.startsWith("💬")) showVideoDetailDialog(v);
-                else if (sel.startsWith("📡")) castVideo(v);
-                else if (sel.startsWith("⬇")) downloadVideoDialog(v);
-                else if (sel.startsWith("📺")) { openChannelId = v.channelId; channelSubTab = "videos"; build(); }
-                else if (sel.startsWith("🌐")) {
+                if ("Reproducir".equals(sel)) playVideo(v);
+                else if ("Abrir en Nexus Player".equals(sel)) playVideoInProPlayer(v);
+                else if ("Transmitir a la TV".equals(sel)) castVideo(v);
+                else if ("Descargar video o audio".equals(sel)) downloadVideoDialog(v);
+                else if (sel.startsWith("Ver canal")) {
+                    openChannelId = v.channelId;
+                    channelSubTab = "principal";
+                    build();
+                } else if ("Abrir en Web YouTube".equals(sel)) {
                     startActivity(WebActivity.open(this, "YouTube",
                         "https://m.youtube.com/watch?v=" + v.videoId,
                         "https://m.youtube.com/watch?v=" + v.videoId));
                 } else {
                     boolean added = YouTubeEngine.toggleWatchLater(v);
-                    toast(added ? "Guardado en Ver Más Tarde" : "Quitado de Ver Más Tarde");
+                    toast(added ? "Guardado en Ver más tarde" : "Quitado de Ver más tarde");
                 }
             })
             .setNegativeButton(R.string.home_close, null)
@@ -1277,7 +1942,7 @@ public class YouTubeActivity extends Home {
             if (onAuthed != null) pendingPostAuthQueue.add(onAuthed);
         }
         new AlertDialog.Builder(this)
-            .setTitle("🔐 Inicia sesión en YouTube")
+            .setTitle("Inicia sesión en YouTube")
             .setMessage("Para " + reason + ", primero inicia sesión con tu cuenta de Google/YouTube.")
             .setPositiveButton("Iniciar sesión", (d, w) ->
                 startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH))
@@ -1298,8 +1963,8 @@ public class YouTubeActivity extends Home {
         pendingAuthVideo = v;
         pendingAuthAction = action;
         new AlertDialog.Builder(this)
-            .setTitle("🔐 Inicio de sesión obligatorio")
-            .setMessage("Para abrir videos de YouTube sin bloqueos ni errores, primero inicia sesión con tu cuenta de Google/YouTube. Tu sesión quedará guardada para siempre.")
+            .setTitle("Inicio de sesión requerido")
+            .setMessage("Para abrir videos de YouTube sin bloqueos ni errores, inicia sesión con tu cuenta de Google/YouTube. Tu sesión quedará guardada.")
             .setPositiveButton("Iniciar sesión en YouTube", (d, w) ->
                 startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH))
             .setNegativeButton(R.string.home_close, (d, w) -> {
@@ -1321,34 +1986,10 @@ public class YouTubeActivity extends Home {
             return;
         }
         YouTubeEngine.recordLocalHistory(v);
-        resolveWithProgress(v.videoId, "Preparando transmisión a TV…", bundle -> {
+        resolveWithProgress(v.videoId, "Preparando transmisión a TV...", bundle -> {
             String title = !bundle.title.isEmpty() ? bundle.title : v.title;
             String playUrl = !bundle.bestPlayUrl.isEmpty() ? bundle.bestPlayUrl : "";
             Cast.castDirect(this, title, playUrl, "{}", false, null, null);
-        });
-    }
-
-    private void playVideo(YouTubeEngine.VideoItem v) {
-        if (v == null || v.videoId.isEmpty()) return;
-        if (YouTubeEngine.requiresLoginForOpenVideo()) {
-            requireLoginThen(v, "play", () -> playVideo(v));
-            return;
-        }
-        YouTubeEngine.recordLocalHistory(v);
-        resolveWithProgress(v.videoId, "Preparando stream sin anuncios…", bundle -> {
-            if (bundle.bestPlayUrl.isEmpty()) {
-                new AlertDialog.Builder(this)
-                    .setTitle(v.title)
-                    .setMessage(bundle.error.isEmpty() ? "No se pudo extraer el video directo." : bundle.error)
-                    .setPositiveButton("Abrir Web Sin Anuncios", (d, w) -> startActivity(
-                        WebActivity.open(this, "YouTube",
-                            "https://m.youtube.com/watch?v=" + v.videoId,
-                            "https://m.youtube.com/watch?v=" + v.videoId)))
-                    .setNegativeButton(R.string.home_close, null)
-                    .show();
-                return;
-            }
-            startActivity(buildPlayIntent(this, v, bundle));
         });
     }
 
@@ -1445,7 +2086,6 @@ public class YouTubeActivity extends Home {
             }
         }
 
-        // Deduplicated multi-language / auto-dubbed audio tracks for live PlayerActivity audio switching
         java.util.Map<String, YouTubeEngine.AudioTrackOption> distinctAuds = new java.util.LinkedHashMap<>();
         for (YouTubeEngine.AudioTrackOption ao : bundle.audioTracks) {
             if (ao == null || ao.url.isEmpty() || ao.verifiedDead) continue;
@@ -1467,7 +2107,6 @@ public class YouTubeActivity extends Home {
             aLabels.add(ao.label != null && !ao.label.isEmpty() ? ao.label : "Audio");
         }
 
-        // Guard Android Binder limit (~1MB shared across transaction): spill large URL lists in memory
         int totalStrings = subs.size() + aUrls.size();
         int approxChars = 0;
         for (String s : subs) approxChars += s.length();
@@ -1489,13 +2128,15 @@ public class YouTubeActivity extends Home {
         return in;
     }
 
+    // ---- Multi-Quality Downloads ----
+
     private void downloadVideoDialog(YouTubeEngine.VideoItem v) {
         if (v == null || v.videoId.isEmpty()) return;
         if (YouTubeEngine.requiresLoginForOpenVideo()) {
             requireLoginForAction("descargar este video de YouTube", () -> downloadVideoDialog(v));
             return;
         }
-        resolveWithProgress(v.videoId, "Extrayendo calidades, pistas de audio, subtítulos y tamaños…", bundle -> {
+        resolveWithProgress(v.videoId, "Extrayendo calidades, audio y subtítulos...", bundle -> {
             List<YouTubeEngine.StreamOption> videoOpts = YouTubeEngine.filterVideoDownloadOptions(bundle.streams);
             List<YouTubeEngine.StreamOption> audioOpts = YouTubeEngine.filterAudioDownloadOptions(bundle.streams);
             List<YouTubeEngine.SubTrack> subOpts = bundle.subtitles;
@@ -1512,17 +2153,16 @@ public class YouTubeActivity extends Home {
 
             LinearLayout container = new LinearLayout(this);
             container.setOrientation(LinearLayout.VERTICAL);
-            container.setBackgroundColor(BG);
+            container.setBackgroundColor(YT_BG);
             container.setPadding(dp(14), dp(12), dp(14), dp(8));
 
             TextView metaInfo = new TextView(this);
             metaInfo.setText("Fuente: " + srcTag + " · " + maxThreads + " hilos · " + speedLabel);
-            metaInfo.setTextColor(MUTED);
+            metaInfo.setTextColor(YT_MUTED);
             metaInfo.setTextSize(12f);
             metaInfo.setPadding(dp(2), 0, dp(2), dp(10));
             container.addView(metaInfo);
 
-            // Category Tabs: Video | Audio | Subtitulos
             LinearLayout tabRow = new LinearLayout(this);
             tabRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1532,19 +2172,19 @@ public class YouTubeActivity extends Home {
             TextView tabVideo = new TextView(this);
             TextView tabAudio = new TextView(this);
             TextView tabSubs = new TextView(this);
-            tabVideo.setText("🎬 Video (" + videoOpts.size() + ")");
-            tabAudio.setText("🎵 Audio (" + audioOpts.size() + ")");
-            tabSubs.setText("💬 Subs (" + subOpts.size() + ")");
-            TextView[] tabs = new TextView[]{tabVideo, tabAudio, tabSubs};
-            for (int i = 0; i < tabs.length; i++) {
-                TextView tb = tabs[i];
+            tabVideo.setText("Video (" + videoOpts.size() + ")");
+            tabAudio.setText("Audio (" + audioOpts.size() + ")");
+            tabSubs.setText("Subs (" + subOpts.size() + ")");
+            TextView[] dTabs = new TextView[]{tabVideo, tabAudio, tabSubs};
+            for (int i = 0; i < dTabs.length; i++) {
+                TextView tb = dTabs[i];
                 tb.setGravity(Gravity.CENTER);
                 tb.setTextSize(12.5f);
                 tb.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 tb.setPadding(dp(6), dp(10), dp(6), dp(10));
-                tb.setMinimumHeight(dp(44));
+                tb.setMinimumHeight(dp(48));
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (i < tabs.length - 1) tlp.rightMargin = dp(6);
+                if (i < dTabs.length - 1) tlp.rightMargin = dp(6);
                 tabRow.addView(tb, tlp);
                 focusable(tb, dp(10));
             }
@@ -1556,25 +2196,20 @@ public class YouTubeActivity extends Home {
             container.addView(sv, new LinearLayout.LayoutParams(-1, dp(320)));
 
             final AlertDialog[] dlgRef = new AlertDialog[1];
-            final int[] activeCat = new int[]{ !videoOpts.isEmpty() ? 0 : (!audioOpts.isEmpty() ? 1 : 2) };
+            final int[] activeDlCat = new int[]{ !videoOpts.isEmpty() ? 0 : (!audioOpts.isEmpty() ? 1 : 2) };
 
             Runnable renderCategory = new Runnable() {
-                @Override
-                public void run() {
-                    for (int i = 0; i < tabs.length; i++) {
-                        boolean sel = i == activeCat[0];
-                        tabs[i].setBackground(roundedCard(sel ? ACCENT : CARD, sel ? ACCENT_LIGHT : BORDER, dp(10)));
-                        tabs[i].setTextColor(sel ? 0xFFFFFFFF : MUTED);
+                @Override public void run() {
+                    for (int i = 0; i < dTabs.length; i++) {
+                        boolean sel = i == activeDlCat[0];
+                        dTabs[i].setBackground(roundBg(sel ? YT_TEXT : YT_CHIP, dp(10)));
+                        dTabs[i].setTextColor(sel ? 0xFF0F0F0F : YT_TEXT);
                     }
                     listBox.removeAllViews();
 
-                    if (activeCat[0] == 0) {
+                    if (activeDlCat[0] == 0) {
                         if (videoOpts.isEmpty()) {
-                            TextView empty = new TextView(YouTubeActivity.this);
-                            empty.setText("No hay pistas de video directas disponibles.");
-                            empty.setTextColor(MUTED);
-                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
-                            listBox.addView(empty);
+                            listBox.addView(emptyLine("No hay pistas de video directas disponibles."));
                             return;
                         }
                         for (YouTubeEngine.StreamOption opt : videoOpts) {
@@ -1586,7 +2221,7 @@ public class YouTubeActivity extends Home {
                                 + (opt.fps >= 50 ? (" · " + opt.fps + "fps") : "")
                                 + (!opt.audioUrl.isEmpty() ? " · Video+Audio" : " · Directo")
                                 + " · " + sizeText
-                                + (locked4k ? " · 👑 VIP 4K" : "");
+                                + (locked4k ? " · VIP 4K" : "");
                             View row = buildDownloadOptionCard(opt.label, subtitle, locked4k, () -> {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
                                 if (NexusVipEntitlements.isQualityRequiresVip(YouTubeActivity.this, opt.height, opt.label)) {
@@ -1606,7 +2241,7 @@ public class YouTubeActivity extends Home {
                                             dLabels[k] = ao.label + sz;
                                         }
                                         new AlertDialog.Builder(YouTubeActivity.this)
-                                            .setTitle("🔊 Pista de audio / Auto-doblaje (" + (opt.height > 0 ? opt.height + "p" : opt.ext) + ")")
+                                            .setTitle("Pista de audio (" + (opt.height > 0 ? opt.height + "p" : opt.ext) + ")")
                                             .setItems(dLabels, (d2, k) -> startStreamDownload(opt, dubs.get(k).url, baseName))
                                             .setNegativeButton(R.string.home_close, null)
                                             .show();
@@ -1617,13 +2252,9 @@ public class YouTubeActivity extends Home {
                             });
                             listBox.addView(row);
                         }
-                    } else if (activeCat[0] == 1) {
+                    } else if (activeDlCat[0] == 1) {
                         if (audioOpts.isEmpty()) {
-                            TextView empty = new TextView(YouTubeActivity.this);
-                            empty.setText("No hay pistas solo-audio disponibles.");
-                            empty.setTextColor(MUTED);
-                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
-                            listBox.addView(empty);
+                            listBox.addView(emptyLine("No hay pistas solo-audio disponibles."));
                             return;
                         }
                         for (YouTubeEngine.StreamOption opt : audioOpts) {
@@ -1641,18 +2272,14 @@ public class YouTubeActivity extends Home {
                         }
                     } else {
                         if (subOpts.isEmpty()) {
-                            TextView empty = new TextView(YouTubeActivity.this);
-                            empty.setText("Este video no incluye pistas de subtítulos.");
-                            empty.setTextColor(MUTED);
-                            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
-                            listBox.addView(empty);
+                            listBox.addView(emptyLine("Este video no incluye pistas de subtítulos."));
                             return;
                         }
                         for (YouTubeEngine.SubTrack st : subOpts) {
                             String sizeText = st.sizeBytes > 0L ? Downloads.formatSize(st.sizeBytes) : "~15 KB";
                             String kind = st.isAutoTranslated ? "Auto-traducido" : (st.isAutoGenerated ? "Auto-generado" : "Manual");
                             String subtitle = kind + " · VTT / SRT · " + sizeText;
-                            View row = buildDownloadOptionCard("💬 " + st.label, subtitle, false, () -> {
+                            View row = buildDownloadOptionCard(st.label, subtitle, false, () -> {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
                                 chooseSubtitleFormatAndDownload(baseName, st);
                             });
@@ -1662,13 +2289,13 @@ public class YouTubeActivity extends Home {
                 }
             };
 
-            tabVideo.setOnClickListener(x -> { activeCat[0] = 0; renderCategory.run(); });
-            tabAudio.setOnClickListener(x -> { activeCat[0] = 1; renderCategory.run(); });
-            tabSubs.setOnClickListener(x -> { activeCat[0] = 2; renderCategory.run(); });
+            tabVideo.setOnClickListener(x -> { activeDlCat[0] = 0; renderCategory.run(); });
+            tabAudio.setOnClickListener(x -> { activeDlCat[0] = 1; renderCategory.run(); });
+            tabSubs.setOnClickListener(x -> { activeDlCat[0] = 2; renderCategory.run(); });
             renderCategory.run();
 
             dlgRef[0] = new AlertDialog.Builder(this)
-                .setTitle("⬇ Descargar · " + shortName(v.title, 28))
+                .setTitle("Descargar · " + shortName(v.title, 28))
                 .setView(container)
                 .setNeutralButton(R.string.player_downloads, (d, w) -> startActivity(new Intent(this, DownloadsActivity.class)))
                 .setNegativeButton(R.string.home_close, null)
@@ -1681,11 +2308,7 @@ public class YouTubeActivity extends Home {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(12), dp(10), dp(12), dp(10));
-        card.setBackground(roundedCard(
-            CARD_HI,
-            highlightVip ? 0x88FBBF24 : BORDER,
-            dp(10)
-        ));
+        card.setBackground(roundedCard(YT_SURFACE, highlightVip ? 0x88FBBF24 : 0x22FFFFFF, dp(10)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(8);
         card.setLayoutParams(lp);
@@ -1693,14 +2316,14 @@ public class YouTubeActivity extends Home {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(title);
-        tvTitle.setTextColor(highlightVip ? 0xFFFDE68A : TEXT);
+        tvTitle.setTextColor(highlightVip ? 0xFFFDE68A : YT_TEXT);
         tvTitle.setTextSize(13.5f);
         tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         card.addView(tvTitle);
 
         TextView tvSub = new TextView(this);
         tvSub.setText(subtitle);
-        tvSub.setTextColor(MUTED);
+        tvSub.setTextColor(YT_MUTED);
         tvSub.setTextSize(11.5f);
         tvSub.setPadding(0, dp(3), 0, 0);
         card.addView(tvSub);
@@ -1713,7 +2336,7 @@ public class YouTubeActivity extends Home {
     private void chooseSubtitleFormatAndDownload(String baseName, YouTubeEngine.SubTrack st) {
         String[] fmts = new String[]{"Formato WebVTT (.vtt)", "Formato SubRip (.srt)"};
         new AlertDialog.Builder(this)
-            .setTitle("💬 " + st.label)
+            .setTitle(st.label)
             .setItems(fmts, (d, idx) -> {
                 String fmt = idx == 1 ? "srt" : "vtt";
                 Downloads.Plan plan = new Downloads.Plan();
@@ -1729,7 +2352,7 @@ public class YouTubeActivity extends Home {
                     App.io.execute(Downloads::save);
                 }
                 toast(dl != null
-                    ? ("⬇ Subtítulo ." + fmt.toUpperCase(Locale.US) + " (" + st.label + ") → " + Downloads.folder())
+                    ? ("Subtítulo ." + fmt.toUpperCase(Locale.US) + " (" + st.label + ") en " + Downloads.folder())
                     : "No se pudo descargar el subtítulo.");
             })
             .setNegativeButton(R.string.home_close, null)
@@ -1770,594 +2393,12 @@ public class YouTubeActivity extends Home {
         }
         if (dl != null) {
             dl.category = Downloads.CAT_YOUTUBE;
-            if (opt.sizeBytes > 0L && dl.total <= 0L) {
-                dl.total = opt.sizeBytes;
-            }
+            if (opt.sizeBytes > 0L && dl.total <= 0L) dl.total = opt.sizeBytes;
             App.io.execute(Downloads::save);
-            toast("⬇ Descargando (" + opt.label + ") → " + Downloads.folder());
+            toast("Descargando (" + opt.label + ") en " + Downloads.folder());
         } else {
             toast("No se pudo iniciar la descarga.");
         }
-    }
-
-    private void downloadSubtitlesPicker(String baseName, List<YouTubeEngine.SubTrack> subs) {
-        String[] labels = new String[subs.size()];
-        for (int i = 0; i < subs.size(); i++) labels[i] = subs.get(i).label;
-        new AlertDialog.Builder(this)
-            .setTitle("💬 Descargar subtítulo (.vtt / .srt)")
-            .setItems(labels, (d, idx) -> chooseSubtitleFormatAndDownload(baseName, subs.get(idx)))
-            .setNegativeButton(R.string.home_close, null)
-            .show();
-    }
-
-    // ---- Community Posts & Interactive Comments / Video Details ----
-
-    private void renderPostsIntoResults(LinearLayout target, List<YouTubeEngine.CommunityPost> posts) {
-        if (target == null) return;
-        for (YouTubeEngine.CommunityPost p : posts) {
-            target.addView(postCard(p));
-        }
-    }
-
-    private View postCard(YouTubeEngine.CommunityPost p) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedCard(CARD, BORDER, dp(14)));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(10);
-        card.setLayoutParams(lp);
-
-        // Header: Avatar + Author + Time
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        if (!p.channelAvatar.isEmpty()) {
-            ImageView av = new ImageView(this);
-            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            av.setContentDescription(p.channelName);
-            av.setBackground(rounded(CARD_HI, dp(18)));
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(36), dp(36));
-            alp.rightMargin = dp(10);
-            top.addView(av, alp);
-            loadImageNow(av, p.channelAvatar, null, 96);
-        }
-        LinearLayout meta = new LinearLayout(this);
-        meta.setOrientation(LinearLayout.VERTICAL);
-        meta.addView(text(p.channelName.isEmpty() ? "Publicación de Comunidad" : p.channelName, 14f, TEXT, true));
-        if (!p.publishedText.isEmpty()) meta.addView(text(p.publishedText, 11.5f, MUTED, false));
-        top.addView(meta, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!p.channelId.isEmpty()) {
-            TextView chBtn = miniAction("Canal", ACCENT_LIGHT, false, btn -> {
-                openChannelId = p.channelId;
-                channelSubTab = "posts";
-                build();
-            });
-            top.addView(chBtn);
-        }
-        card.addView(top);
-
-        if (!p.text.isEmpty()) {
-            TextView body = text(p.text, 13.5f, TEXT, false);
-            body.setPadding(0, dp(8), 0, dp(6));
-            card.addView(body);
-        }
-
-        if (!p.imageUrl.isEmpty()) {
-            ImageView img = new ImageView(this);
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            img.setContentDescription("Imagen de publicación");
-            img.setBackground(rounded(CARD_HI, dp(10)));
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, dp(200));
-            ilp.bottomMargin = dp(8);
-            card.addView(img, ilp);
-            loadImageNow(img, p.imageUrl, null, 720);
-        }
-
-        if (!p.pollChoices.isEmpty()) {
-            LinearLayout pollBox = new LinearLayout(this);
-            pollBox.setOrientation(LinearLayout.VERTICAL);
-            pollBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-            pollBox.setBackground(roundedCard(CARD_HI, 0x3338BDF8, dp(12)));
-            Runnable[] redrawPoll = new Runnable[1];
-            redrawPoll[0] = () -> {
-                pollBox.removeAllViews();
-                pollBox.addView(text("📊 Encuesta de la comunidad", 12f, ACCENT_LIGHT, true));
-                for (YouTubeEngine.PollChoice c : p.pollChoices) {
-                    LinearLayout row = new LinearLayout(this);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setMinimumHeight(dp(48));
-                    row.setPadding(dp(10), dp(6), dp(10), dp(6));
-                    row.setBackground(roundedCard(c.selected ? 0x2622C55E : CARD, c.selected ? 0xFF4ADE80 : BORDER, dp(10)));
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                    rlp.topMargin = dp(6);
-                    row.setLayoutParams(rlp);
-                    row.addView(text((c.selected ? "✓ " : "○ ") + c.text, 13f, TEXT, c.selected),
-                        new LinearLayout.LayoutParams(0, -2, 1));
-                    if (!c.voteRatio.isEmpty()) {
-                        row.addView(text(c.voteRatio, 12f, c.selected ? 0xFF4ADE80 : MUTED, true));
-                    }
-                    row.setOnClickListener(v -> requireLoginForAction("votar en esta encuesta", () -> {
-                        boolean wantVote = !c.selected;
-                        for (YouTubeEngine.PollChoice other : p.pollChoices) other.selected = false;
-                        c.selected = wantVote;
-                        redrawPoll[0].run();
-                        App.io.execute(() -> {
-                            boolean ok = YouTubeEngine.voteCommunityPoll(c.voteParams);
-                            runOnUiThread(() -> {
-                                if (!isFinishing() && !isDestroyed()) {
-                                    toast(ok ? "✓ Voto registrado en YouTube" : "No se pudo enviar el voto");
-                                }
-                            });
-                        });
-                    }));
-                    focusable(row, dp(10));
-                    pollBox.addView(row);
-                }
-            };
-            redrawPoll[0].run();
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-            plp.bottomMargin = dp(8);
-            card.addView(pollBox, plp);
-        }
-
-        LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout likeMeta = new LinearLayout(this);
-        likeMeta.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView pThumb = new ImageView(this);
-        pThumb.setImageResource(R.drawable.ic_thumb_up_outline);
-        pThumb.setColorFilter(MUTED);
-        pThumb.setContentDescription("Me gusta");
-        likeMeta.addView(pThumb, new LinearLayout.LayoutParams(dp(16), dp(16)));
-        TextView likesTv = text(p.likesText.isEmpty() ? "Me gusta" : p.likesText, 12f, MUTED, false);
-        likesTv.setPadding(dp(6), 0, 0, 0);
-        likeMeta.addView(likesTv);
-        foot.addView(likeMeta, new LinearLayout.LayoutParams(0, -2, 1));
-        String cLbl = "Comentarios" + (p.commentsCountText.isEmpty() ? "" : " (" + p.commentsCountText + ")");
-        TextView cBtn = miniAction(cLbl, ACCENT_LIGHT, false, btn ->
-            openCommentsDialog("", p.channelName + " · Publicación", p.commentsContinuation, p.createCommentParams));
-        foot.addView(cBtn);
-        card.addView(foot);
-        return card;
-    }
-
-    private void showVideoDetailDialog(YouTubeEngine.VideoItem v) {
-        if (v == null || v.videoId.isEmpty() || isFinishing() || isDestroyed()) return;
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.setBackgroundColor(BG);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(16));
-        sv.addView(box);
-
-        box.addView(text(v.title, 16.5f, TEXT, true));
-        ProgressBar pb = new ProgressBar(this);
-        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFFF2D55));
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        pblp.topMargin = dp(14);
-        pblp.gravity = Gravity.CENTER_HORIZONTAL;
-        box.addView(pb, pblp);
-
-        AlertDialog dlg = new AlertDialog.Builder(this)
-            .setView(sv)
-            .setNegativeButton(R.string.home_close, null)
-            .create();
-        dlg.show();
-
-        App.io.execute(() -> {
-            YouTubeEngine.VideoDetail detail = YouTubeEngine.fetchVideoDetail(v.videoId);
-            runOnUiThread(() -> {
-                if (!dlg.isShowing() || isFinishing() || isDestroyed()) return;
-                box.removeAllViews();
-
-                String showTitle = detail.title.isEmpty() ? v.title : detail.title;
-                box.addView(text(showTitle, 16.5f, TEXT, true));
-                String statLine = (!detail.viewsText.isEmpty() ? detail.viewsText : v.viewsText)
-                    + (detail.publishedText.isEmpty() ? "" : " · " + detail.publishedText);
-                if (!statLine.isEmpty()) {
-                    TextView stv = text(statLine, 12f, MUTED, false);
-                    stv.setPadding(0, dp(3), 0, dp(8));
-                    box.addView(stv);
-                }
-
-                // Channel + Subscribe Row
-                LinearLayout chRow = new LinearLayout(this);
-                chRow.setGravity(Gravity.CENTER_VERTICAL);
-                chRow.setPadding(dp(10), dp(8), dp(10), dp(8));
-                chRow.setBackground(roundedCard(CARD, BORDER, dp(12)));
-                String chAv = detail.channelAvatar.isEmpty() ? v.channelAvatar : detail.channelAvatar;
-                if (!chAv.isEmpty()) {
-                    ImageView av = new ImageView(this);
-                    av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    av.setContentDescription(detail.channelName);
-                    LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(40), dp(40));
-                    alp.rightMargin = dp(10);
-                    chRow.addView(av, alp);
-                    loadImageNow(av, chAv, null, 110);
-                }
-                LinearLayout chMeta = new LinearLayout(this);
-                chMeta.setOrientation(LinearLayout.VERTICAL);
-                chMeta.addView(text(detail.channelName.isEmpty() ? v.channelName : detail.channelName, 14f, TEXT, true));
-                if (!detail.subscribersText.isEmpty()) chMeta.addView(text(detail.subscribersText, 11.5f, MUTED, false));
-                chRow.addView(chMeta, new LinearLayout.LayoutParams(0, -2, 1));
-
-                final boolean[] subState = {detail.channelSubscribed};
-                TextView subBtn = miniAction(subState[0] ? "✓ Suscrito" : "Suscribirse",
-                    subState[0] ? 0xFF4ADE80 : 0xFFFF2D55, !subState[0], null);
-                subBtn.setOnClickListener(btn -> requireLoginForAction("suscribirte a este canal", () -> {
-                    boolean next = !subState[0];
-                    subState[0] = next;
-                    subBtn.setText(next ? "✓ Suscrito" : "Suscribirse");
-                    subBtn.setBackground(roundedCard(next ? 0x2622C55E : 0xFFFF2D55, next ? 0xFF4ADE80 : 0xFFFF2D55, dp(12)));
-                    YouTubeEngine.ChannelItem ci = new YouTubeEngine.ChannelItem();
-                    ci.channelId = detail.channelId.isEmpty() ? v.channelId : detail.channelId;
-                    ci.name = detail.channelName.isEmpty() ? v.channelName : detail.channelName;
-                    ci.avatarUrl = chAv;
-                    App.io.execute(() -> {
-                        boolean ok = YouTubeEngine.toggleSubscribeChannel(ci, next);
-                        runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed()) {
-                                toast(ok ? (next ? "✓ Suscrito en YouTube" : "Suscripción cancelada") : "Estado actualizado");
-                            }
-                        });
-                    });
-                }));
-                chRow.addView(subBtn);
-                LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
-                crlp.bottomMargin = dp(8);
-                box.addView(chRow, crlp);
-
-                // Like / Dislike / Play / Download Row
-                HorizontalScrollView actScroll = new HorizontalScrollView(this);
-                actScroll.setHorizontalScrollBarEnabled(false);
-                LinearLayout actRow = new LinearLayout(this);
-                actRow.setPadding(0, 0, 0, dp(8));
-
-                final String[] likeSt = {detail.likeStatus.isEmpty() ? "INDIFFERENT" : detail.likeStatus};
-                final String likeLbl = detail.likesText.isEmpty() ? "Me gusta" : detail.likesText;
-                LinearLayout likeBtn = makeThumbButton(R.drawable.ic_thumb_up_outline, likeLbl, TEXT, null);
-                likeBtn.setContentDescription("Me gusta");
-                LinearLayout disBtn = makeThumbButton(R.drawable.ic_thumb_down_outline, "", MUTED, null);
-                disBtn.setContentDescription("No me gusta");
-                Runnable refreshLikes = () -> {
-                    boolean liked = "LIKE".equals(likeSt[0]);
-                    boolean dis = "DISLIKE".equals(likeSt[0]);
-                    updateThumbButton(likeBtn, liked ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline,
-                        likeLbl, liked ? 0xFF4ADE80 : TEXT, liked ? 0x2622C55E : CARD_HI, liked ? 0xFF4ADE80 : BORDER);
-                    updateThumbButton(disBtn, dis ? R.drawable.ic_thumb_down_filled : R.drawable.ic_thumb_down_outline,
-                        "", dis ? 0xFFF87171 : MUTED, dis ? 0x26EF4444 : CARD_HI, dis ? 0xFFF87171 : BORDER);
-                };
-                refreshLikes.run();
-                likeBtn.setOnClickListener(btn -> requireLoginForAction("dar Me gusta", () -> {
-                    String action = "LIKE".equals(likeSt[0]) ? "INDIFFERENT" : "LIKE";
-                    likeSt[0] = action;
-                    refreshLikes.run();
-                    App.io.execute(() -> {
-                        boolean ok = YouTubeEngine.likeVideo(v.videoId, action);
-                        runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed()) {
-                                toast(ok ? ("LIKE".equals(action) ? "Me gusta guardado" : "Me gusta quitado")
-                                    : "No se pudo actualizar Me gusta");
-                            }
-                        });
-                    });
-                }));
-                disBtn.setOnClickListener(btn -> requireLoginForAction("valorar este video", () -> {
-                    String action = "DISLIKE".equals(likeSt[0]) ? "INDIFFERENT" : "DISLIKE";
-                    likeSt[0] = action;
-                    refreshLikes.run();
-                    App.io.execute(() -> {
-                        YouTubeEngine.likeVideo(v.videoId, action);
-                        runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed()) {
-                                toast("DISLIKE".equals(action) ? "No me gusta enviado" : "Valoración quitada");
-                            }
-                        });
-                    });
-                }));
-
-                final boolean[] dInWl = {YouTubeEngine.isInWatchLater(v.videoId)};
-                TextView wlDlgBtn = miniAction(dInWl[0] ? "✓ Guardado" : "+ Ver después", dInWl[0] ? 0xFF4ADE80 : TEXT, false, null);
-                wlDlgBtn.setOnClickListener(btn -> {
-                    dInWl[0] = YouTubeEngine.toggleWatchLater(v);
-                    wlDlgBtn.setText(dInWl[0] ? "✓ Guardado" : "+ Ver después");
-                    wlDlgBtn.setTextColor(dInWl[0] ? 0xFF4ADE80 : TEXT);
-                    toast(dInWl[0] ? "Guardado en Ver Más Tarde" : "Quitado de Ver Más Tarde");
-                });
-
-                actRow.addView(miniAction("▶ Ver", 0xFFFF2D55, true, b -> { dlg.dismiss(); playVideo(v); }));
-                actRow.addView(likeBtn);
-                actRow.addView(disBtn);
-                actRow.addView(wlDlgBtn);
-                actRow.addView(miniAction("⬇ Descargar", 0xFF38BDF8, false, b -> { dlg.dismiss(); downloadVideoDialog(v); }));
-                actScroll.addView(actRow);
-                box.addView(actScroll);
-
-                // Expandable Description with > / ⌄ indicator
-                if (!detail.description.isEmpty()) {
-                    LinearLayout descCard = new LinearLayout(this);
-                    descCard.setOrientation(LinearLayout.VERTICAL);
-                    descCard.setPadding(dp(12), dp(10), dp(12), dp(10));
-                    descCard.setBackground(roundedCard(CARD, BORDER, dp(12)));
-                    LinearLayout dHead = new LinearLayout(this);
-                    dHead.setGravity(Gravity.CENTER_VERTICAL);
-                    dHead.addView(text("Descripción", 12.5f, ACCENT_LIGHT, true), new LinearLayout.LayoutParams(0, -2, 1));
-                    TextView dChev = text("›", 18f, ACCENT_LIGHT, true);
-                    dHead.addView(dChev);
-                    TextView descBody = text(detail.description, 12.5f, TEXT, false);
-                    descBody.setMaxLines(4);
-                    descBody.setEllipsize(TextUtils.TruncateAt.END);
-                    descBody.setPadding(0, dp(4), 0, 0);
-                    final boolean[] expanded = {false};
-                    descCard.setOnClickListener(x -> {
-                        expanded[0] = !expanded[0];
-                        descBody.setMaxLines(expanded[0] ? 500 : 4);
-                        dChev.setText(expanded[0] ? "⌄" : "›");
-                    });
-                    descCard.addView(dHead);
-                    descCard.addView(descBody);
-                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
-                    dlp.bottomMargin = dp(10);
-                    box.addView(descCard, dlp);
-                }
-
-                // Live Comments Section (Pinned + Normal + Post + Replies)
-                buildCommentsSectionUi(box, v.videoId, detail.comments, detail.commentsContinuation, detail.createCommentParams);
-            });
-        });
-    }
-
-    private void openCommentsDialog(String videoId, String titleText, String initialCont, String createParams) {
-        if (isFinishing() || isDestroyed()) return;
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.setBackgroundColor(BG);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(16));
-        sv.addView(box);
-
-        box.addView(text(titleText.isEmpty() ? "Comentarios" : titleText, 15.5f, TEXT, true));
-        ProgressBar pb = new ProgressBar(this);
-        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
-        box.addView(pb, new LinearLayout.LayoutParams(dp(26), dp(26)));
-
-        AlertDialog dlg = new AlertDialog.Builder(this)
-            .setView(sv)
-            .setNegativeButton(R.string.home_close, null)
-            .create();
-        dlg.show();
-
-        App.io.execute(() -> {
-            List<YouTubeEngine.CommentItem> initial = new ArrayList<>();
-            String[] nextCont = {""};
-            if (!initialCont.isEmpty()) {
-                YouTubeEngine.VideoDetail page = YouTubeEngine.fetchCommentsByContinuation(initialCont);
-                initial.addAll(page.comments);
-                nextCont[0] = page.commentsContinuation;
-            } else if (!videoId.isEmpty()) {
-                YouTubeEngine.VideoDetail vd = YouTubeEngine.fetchVideoDetail(videoId);
-                initial.addAll(vd.comments);
-                nextCont[0] = vd.commentsContinuation;
-            }
-            runOnUiThread(() -> {
-                if (!dlg.isShowing() || isFinishing() || isDestroyed()) return;
-                box.removeAllViews();
-                box.addView(text(titleText.isEmpty() ? "Comentarios" : titleText, 15.5f, TEXT, true));
-                buildCommentsSectionUi(box, videoId, initial, nextCont[0], createParams);
-            });
-        });
-    }
-
-    private void buildCommentsSectionUi(LinearLayout parent, String videoId,
-                                        List<YouTubeEngine.CommentItem> initialComments,
-                                        String commentsContinuation, String createCommentParams) {
-        parent.addView(heading("Comentarios", initialComments.size() + " cargados"));
-
-        LinearLayout commentsContainer = new LinearLayout(this);
-        commentsContainer.setOrientation(LinearLayout.VERTICAL);
-
-        // Composer row
-        LinearLayout compRow = new LinearLayout(this);
-        compRow.setGravity(Gravity.CENTER_VERTICAL);
-        compRow.setPadding(dp(10), dp(6), dp(6), dp(6));
-        compRow.setBackground(roundedCard(CARD, 0x4438BDF8, dp(12)));
-        EditText input = WebActivity.field(this, "Escribe un comentario público…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(MUTED);
-        input.setTextSize(13f);
-        input.setBackground(null);
-        compRow.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView sendBtn = miniAction("Enviar", 0xFFFF2D55, true, btn -> {
-            final String txt = input.getText().toString().trim();
-            if (txt.isEmpty()) return;
-            requireLoginForAction("comentar en YouTube", () -> {
-                btn.setEnabled(false);
-                App.io.execute(() -> {
-                    YouTubeEngine.CommentItem posted = YouTubeEngine.postComment(videoId, createCommentParams, txt);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        btn.setEnabled(true);
-                        if (posted != null) {
-                            input.setText("");
-                            commentsContainer.addView(renderCommentCard(posted, videoId), 0);
-                            toast("✓ Comentario publicado en YouTube");
-                        } else {
-                            toast("No se pudo publicar el comentario (verifica tu sesión)");
-                        }
-                    });
-                });
-            });
-        });
-        compRow.addView(sendBtn);
-        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(-1, -2);
-        cplp.bottomMargin = dp(10);
-        parent.addView(compRow, cplp);
-
-        parent.addView(commentsContainer, new LinearLayout.LayoutParams(-1, -2));
-
-        if (initialComments.isEmpty()) {
-            commentsContainer.addView(text("Aún no hay comentarios visibles.", 13f, MUTED, false));
-        } else {
-            for (YouTubeEngine.CommentItem c : initialComments) {
-                commentsContainer.addView(renderCommentCard(c, videoId));
-            }
-        }
-
-        final String[] curCont = {commentsContinuation};
-        if (curCont[0] != null && !curCont[0].isEmpty()) {
-            TextView moreBtn = chip(null);
-            moreBtn.setText("Cargar más comentarios ▾");
-            moreBtn.setGravity(Gravity.CENTER);
-            moreBtn.setTextColor(Color.WHITE);
-            moreBtn.setBackground(roundedCard(CARD_HI, 0x5538BDF8, dp(12)));
-            moreBtn.setOnClickListener(btn -> {
-                moreBtn.setText("Cargando…");
-                App.io.execute(() -> {
-                    YouTubeEngine.VideoDetail page = YouTubeEngine.fetchCommentsByContinuation(curCont[0]);
-                    List<YouTubeEngine.CommentItem> batch = page.comments;
-                    String next = page.commentsContinuation;
-                    curCont[0] = next;
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (batch.isEmpty() || next.isEmpty()) {
-                            moreBtn.setVisibility(View.GONE);
-                        } else {
-                            moreBtn.setText("Cargar más comentarios ▾");
-                        }
-                        for (YouTubeEngine.CommentItem c : batch) {
-                            commentsContainer.addView(renderCommentCard(c, videoId));
-                        }
-                    });
-                });
-            });
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, dp(48));
-            mlp.topMargin = dp(6);
-            moreBtn.setLayoutParams(mlp);
-            parent.addView(moreBtn);
-        }
-    }
-
-    private View renderCommentCard(YouTubeEngine.CommentItem c, String videoId) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedCard(CARD, c.isPinned ? 0x664ADE80 : BORDER, dp(12)));
-        card.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(8);
-        card.setLayoutParams(lp);
-
-        if (c.isPinned) {
-            TextView pin = text("📌 Comentario fijado", 11f, 0xFF4ADE80, true);
-            pin.setPadding(0, 0, 0, dp(4));
-            card.addView(pin);
-        }
-
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        if (!c.authorAvatar.isEmpty()) {
-            ImageView av = new ImageView(this);
-            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            av.setContentDescription(c.authorName);
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(28), dp(28));
-            alp.rightMargin = dp(8);
-            head.addView(av, alp);
-            loadImageNow(av, c.authorAvatar, null, 72);
-        }
-        String authorLine = (c.authorName.isEmpty() ? "Usuario" : c.authorName)
-            + (c.isCreator ? " ✓" : "")
-            + (c.publishedText.isEmpty() ? "" : " · " + c.publishedText);
-        head.addView(text(authorLine, 12f, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
-        if (c.isHearted) {
-            head.addView(text("❤️ Creador", 11f, 0xFFF43F5E, true));
-        }
-        card.addView(head);
-
-        TextView txt = text(c.text, 13f, TEXT, false);
-        txt.setPadding(0, dp(5), 0, dp(6));
-        card.addView(txt);
-
-        LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout cLikeRow = new LinearLayout(this);
-        cLikeRow.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView cThumb = new ImageView(this);
-        cThumb.setImageResource(R.drawable.ic_thumb_up_outline);
-        cThumb.setColorFilter(MUTED);
-        cThumb.setContentDescription("Me gusta");
-        cLikeRow.addView(cThumb, new LinearLayout.LayoutParams(dp(15), dp(15)));
-        TextView cLikeTv = text(c.likesText.isEmpty() ? "0" : c.likesText, 11.5f, MUTED, false);
-        cLikeTv.setPadding(dp(5), 0, 0, 0);
-        cLikeRow.addView(cLikeTv);
-        foot.addView(cLikeRow, new LinearLayout.LayoutParams(0, -2, 1));
-
-        LinearLayout repliesWrap = new LinearLayout(this);
-        repliesWrap.setOrientation(LinearLayout.VERTICAL);
-        repliesWrap.setPadding(dp(12), dp(6), 0, 0);
-        repliesWrap.setVisibility(View.GONE);
-
-        TextView replyBtn = miniAction("Responder", ACCENT_LIGHT, false, btn -> {
-            EditText rInput = WebActivity.field(this, "Responder a " + c.authorName + "…", InputType.TYPE_CLASS_TEXT);
-            rInput.setTextColor(TEXT);
-            rInput.setHintTextColor(MUTED);
-            new AlertDialog.Builder(this)
-                .setTitle("Responder comentario")
-                .setView(rInput)
-                .setPositiveButton("Publicar", (d, w) -> {
-                    String rTxt = rInput.getText().toString().trim();
-                    if (rTxt.isEmpty()) return;
-                    requireLoginForAction("responder a este comentario", () -> App.io.execute(() -> {
-                        YouTubeEngine.CommentItem rep = YouTubeEngine.postCommentReply(c.createReplyParams, rTxt);
-                        runOnUiThread(() -> {
-                            if (isFinishing() || isDestroyed()) return;
-                            if (rep != null) {
-                                repliesWrap.setVisibility(View.VISIBLE);
-                                repliesWrap.addView(renderCommentCard(rep, videoId), 0);
-                                toast("✓ Respuesta publicada");
-                            } else {
-                                toast("No se pudo publicar la respuesta");
-                            }
-                        });
-                    }));
-                })
-                .setNegativeButton(R.string.home_close, null)
-                .show();
-        });
-        foot.addView(replyBtn);
-
-        if (!c.repliesContinuation.isEmpty() || c.replyCount > 0) {
-            String lbl = c.replyCount > 0 ? ("💬 " + c.replyCount) : "💬 Respuestas";
-            TextView showRep = miniAction(lbl, 0xFF38BDF8, false, null);
-            final boolean[] loaded = {false};
-            showRep.setOnClickListener(btn -> {
-                if (repliesWrap.getVisibility() == View.VISIBLE) {
-                    repliesWrap.setVisibility(View.GONE);
-                    return;
-                }
-                repliesWrap.setVisibility(View.VISIBLE);
-                if (loaded[0] || c.repliesContinuation.isEmpty()) return;
-                loaded[0] = true;
-                showRep.setText("Cargando…");
-                App.io.execute(() -> {
-                    List<YouTubeEngine.CommentItem> reps = YouTubeEngine.fetchCommentReplies(c.repliesContinuation);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        showRep.setText(lbl);
-                        if (reps.isEmpty()) {
-                            repliesWrap.addView(text("No se pudieron cargar más respuestas.", 12f, MUTED, false));
-                        } else {
-                            for (YouTubeEngine.CommentItem r : reps) {
-                                repliesWrap.addView(renderCommentCard(r, videoId));
-                            }
-                        }
-                    });
-                });
-            });
-            foot.addView(showRep);
-        }
-
-        card.addView(foot);
-        card.addView(repliesWrap);
-        return card;
     }
 
     private void resolveWithProgress(String videoId, String message, java.util.function.Consumer<YouTubeEngine.PlaybackBundle> onDone) {
@@ -2367,9 +2408,12 @@ public class YouTubeActivity extends Home {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(22), dp(18), dp(22), dp(18));
         ProgressBar pb = new ProgressBar(this);
-        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFFFF2D55));
+        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(YT_RED));
         box.addView(pb, new LinearLayout.LayoutParams(dp(28), dp(28)));
-        TextView msg = text(message, 14f, TEXT, false);
+        TextView msg = new TextView(this);
+        msg.setText(message);
+        msg.setTextColor(YT_TEXT);
+        msg.setTextSize(14f);
         msg.setPadding(dp(14), 0, 0, 0);
         box.addView(msg);
 
@@ -2392,8 +2436,7 @@ public class YouTubeActivity extends Home {
                     onDone.accept(b);
                     return;
                 }
-                // Automatic Stage 2: Native WebView/V8/BotGuard session extraction directly inside YouTubeActivity
-                msg.setText("Extrayendo stream directo con sesión de YouTube…");
+                msg.setText("Extrayendo stream directo con sesión de YouTube...");
                 YouTubeWebResolver.resolve(this, b, null, resolved -> {
                     if (dlg.isShowing()) dlg.dismiss();
                     if (!cancelled[0] && !isFinishing() && !isDestroyed()) onDone.accept(resolved);
@@ -2405,23 +2448,86 @@ public class YouTubeActivity extends Home {
     private void renderLoginPromptCard(String message) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setBackground(roundedCard(0x1FFF2D55, 0x55FF2D55, dp(14)));
-        card.addView(text("Conecta tu cuenta de YouTube", 14.5f, TEXT, true));
-        TextView m = text(message, 12f, MUTED, false);
-        m.setPadding(0, dp(3), 0, dp(8));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(roundBg(YT_SURFACE, dp(12)));
+
+        TextView t = new TextView(this);
+        t.setText("Conecta tu cuenta de YouTube");
+        t.setTextColor(YT_TEXT);
+        t.setTextSize(15f);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        card.addView(t);
+
+        TextView m = new TextView(this);
+        m.setText(message);
+        m.setTextColor(YT_MUTED);
+        m.setTextSize(12.5f);
+        m.setPadding(0, dp(4), 0, dp(10));
         card.addView(m);
 
-        TextView btn = chip(v -> startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH));
+        TextView btn = new TextView(this);
         btn.setText(R.string.yt_login_btn);
-        btn.setTextColor(Color.WHITE);
-        btn.setBackground(roundedCard(0xFFFF2D55, 0xFFFF2D55, dp(16)));
-        focusable(btn, dp(16));
-        card.addView(btn);
+        btn.setTextColor(0xFF0F0F0F);
+        btn.setTextSize(13f);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(roundBg(YT_TEXT, dp(20)));
+        btn.setPadding(dp(18), dp(10), dp(18), dp(10));
+        btn.setMinimumHeight(dp(48));
+        btn.setOnClickListener(v -> startActivityForResult(new Intent(this, YouTubeAuthActivity.class), REQ_YT_AUTH));
+        card.addView(btn, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(10);
+        lp.setMargins(dp(12), dp(8), dp(12), dp(10));
         resultsWrap.addView(card, lp);
+    }
+
+    // ---- Styling Helpers ----
+
+    private ImageView ytIconBtn(int iconRes, String desc, View.OnClickListener click) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(YT_TEXT);
+        iv.setContentDescription(desc);
+        iv.setPadding(dp(12), dp(12), dp(12), dp(12));
+        iv.setMinimumWidth(dp(48));
+        iv.setMinimumHeight(dp(48));
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        iv.setOnClickListener(click);
+        focusable(iv, dp(24));
+        return iv;
+    }
+
+    private TextView ytChipPill(String label, boolean active, View.OnClickListener click) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTextColor(active ? 0xFF0F0F0F : YT_TEXT);
+        tv.setBackground(roundBg(active ? YT_TEXT : YT_CHIP, dp(8)));
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tv.setMinimumHeight(dp(36));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+        lp.rightMargin = dp(8);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(click);
+        focusable(tv, dp(8));
+        return tv;
+    }
+
+    private GradientDrawable roundBg(int color, int radius) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(color);
+        gd.setCornerRadius(radius);
+        return gd;
+    }
+
+    private GradientDrawable circleBg(int color) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(color);
+        return gd;
     }
 
     private static String shortName(String s, int max) {

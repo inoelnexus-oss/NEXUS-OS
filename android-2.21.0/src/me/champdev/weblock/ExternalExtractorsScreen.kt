@@ -80,9 +80,6 @@ fun ExternalExtractorsScreen(
             add(ExternalExtractors.CAT_ANIME to "Anime")
             add(ExternalExtractors.CAT_MANGA to "Manga")
             add(ExternalExtractors.CAT_VIDEO to "Video")
-            if (!state.isKidProfile) {
-                add(ExternalExtractors.CAT_HENTAI to "+18")
-            }
         }
     }
 

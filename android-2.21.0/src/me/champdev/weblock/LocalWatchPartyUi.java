@@ -100,6 +100,57 @@ final class LocalWatchPartyUi implements LocalWatchPartyManager.Listener {
         return panelView != null && panelView.getVisibility() == View.VISIBLE;
     }
 
+    private static LocalWatchPartyUi activeStandalone;
+
+    static void showStandaloneDialog(Activity act) {
+        if (act == null || act.isFinishing()) return;
+        final FrameLayout container = new FrameLayout(act);
+        final AlertDialog dlg = new AlertDialog.Builder(act)
+            .setView(container)
+            .setCancelable(true)
+            .create();
+        final LocalWatchPartyUi ui = new LocalWatchPartyUi(act, container, new HostCallbacks() {
+            @Override public String currentTitle() { return "NEXUS Party"; }
+            @Override public long currentPositionMs() { return 0L; }
+            @Override public boolean isPlayingNow() { return false; }
+            @Override public void onRemoteSync(LocalWatchPartyManager.SyncState state) { }
+        });
+        activeStandalone = ui;
+        ui.ensurePanel();
+        if (ui.panelView != null) {
+            FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.round(460 * act.getResources().getDisplayMetrics().density));
+            fullLp.setMargins(0, 0, 0, 0);
+            ui.panelView.setLayoutParams(fullLp);
+            ui.panelView.setVisibility(View.VISIBLE);
+        }
+        dlg.setOnDismissListener(d -> {
+            ui.destroy();
+            if (activeStandalone == ui) activeStandalone = null;
+        });
+        dlg.show();
+        ui.refreshUi();
+    }
+
+    static boolean handleStandaloneResult(int req, int res, Intent data) {
+        LocalWatchPartyUi ui = activeStandalone;
+        if (ui != null && (req == REQ_PICK_PARTY_IMAGE)) {
+            ui.onActivityResult(req, res, data);
+            return true;
+        }
+        return false;
+    }
+
+    static boolean handleStandalonePermResult(int req, int[] grantResults) {
+        LocalWatchPartyUi ui = activeStandalone;
+        if (ui != null && (req == REQ_PERM_PARTY_AUDIO || req == REQ_PERM_PARTY_BT)) {
+            ui.onRequestPermissionsResult(req, grantResults);
+            return true;
+        }
+        return false;
+    }
+
     void toggle() {
         if (isShowing()) hide();
         else show();

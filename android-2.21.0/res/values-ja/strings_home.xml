@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">ホーム</string>
+    <string name="home_tab_movies">映画</string>
+    <string name="home_tab_tv">ドラマ</string>
+    <string name="home_tab_sports">スポーツ</string>
+    <string name="home_tab_anime">アニメ</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">設定</string>
+    <string name="home_continue_watching">視聴を続ける</string>
+    <string name="home_favorites_heart">"♥  お気に入り"</string>
+    <string name="home_new">新着</string>
+    <string name="home_popular">人気</string>
+    <string name="home_more">もっと見る</string>
+    <string name="home_search">検索</string>
+    <string name="home_loading">読み込み中…</string>
+    <string name="home_sites">サイト</string>
+    <string name="home_new_anime">新作アニメ</string>
+    <string name="home_popular_animation">人気アニメ</string>
+    <string name="home_load_more">さらに読み込む</string>
+    <string name="home_favorites">お気に入り</string>
+    <string name="home_categories">カテゴリー</string>
+    <string name="home_save">保存</string>
+    <string name="home_add">追加</string>
+    <string name="home_connection">接続</string>
+    <string name="home_region">地域</string>
+    <string name="home_region_all">すべての国</string>
+    <string name="home_close">閉じる</string>
+    <string name="home_on">オン</string>
+    <string name="home_off">オフ</string>
+    <string name="home_clear">消去</string>
+    <string name="home_your_data">データ</string>
+</resources>

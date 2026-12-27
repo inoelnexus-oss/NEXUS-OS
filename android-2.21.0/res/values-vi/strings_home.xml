@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">Trang chủ</string>
+    <string name="home_tab_movies">Phim lẻ</string>
+    <string name="home_tab_tv">Phim bộ</string>
+    <string name="home_tab_sports">Thể thao</string>
+    <string name="home_tab_anime">Anime</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">Cài đặt</string>
+    <string name="home_continue_watching">Xem tiếp</string>
+    <string name="home_favorites_heart">"♥  Yêu thích"</string>
+    <string name="home_new">Mới</string>
+    <string name="home_popular">Phổ biến</string>
+    <string name="home_more">Xem thêm</string>
+    <string name="home_search">Tìm kiếm</string>
+    <string name="home_loading">Đang tải…</string>
+    <string name="home_sites">Trang web</string>
+    <string name="home_new_anime">Anime mới</string>
+    <string name="home_popular_animation">Anime phổ biến</string>
+    <string name="home_load_more">Tải thêm</string>
+    <string name="home_favorites">Yêu thích</string>
+    <string name="home_categories">Danh mục</string>
+    <string name="home_save">Lưu</string>
+    <string name="home_add">Thêm</string>
+    <string name="home_connection">Kết nối</string>
+    <string name="home_region">Khu vực</string>
+    <string name="home_region_all">Tất cả quốc gia</string>
+    <string name="home_close">Đóng</string>
+    <string name="home_on">Bật</string>
+    <string name="home_off">Tắt</string>
+    <string name="home_clear">Xóa</string>
+    <string name="home_your_data">Dữ liệu của bạn</string>
+</resources>

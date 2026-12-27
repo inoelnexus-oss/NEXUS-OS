@@ -85,6 +85,10 @@ public class Home extends Activity {
         return dp(this, v);
     }
 
+    @Override protected void attachBaseContext(Context base) {
+        super.attachBaseContext(App.wrapContext(base));
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         GifView.prefetch();   // the loading backdrop's pictures, fetched once
@@ -175,10 +179,14 @@ public class Home extends Activity {
             } else {
                 launchHandled = true;
                 requestMissingPermissions(false);
-                Profiles.Profile curP = Profiles.current();
-                if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
-                else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
-                else page.postDelayed(this::maybeShowSupportPrompt, 2500);
+                if (!NhostVipManager.hasSession(this)) {
+                    Profiles.Profile curP = Profiles.current();
+                    if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
+                    else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+                    else page.postDelayed(this::maybeShowSupportPrompt, 2500);
+                } else {
+                    page.postDelayed(this::maybeShowSupportPrompt, 2500);
+                }
             }
         }
     }
@@ -189,6 +197,7 @@ public class Home extends Activity {
 
     private final NhostVipManager.SessionListener nhostSessionListener = () -> {
         if (!isFinishing() && tabs()) {
+            refreshProfilePill();
             enforceMandatoryNexusAuthIfNeeded();
         }
     };
@@ -230,9 +239,11 @@ public class Home extends Activity {
             pendingInitialPostAuth = false;
             launchHandled = true;
             requestMissingPermissions(false);
-            Profiles.Profile curP = Profiles.current();
-            if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
-            else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+            if (!NhostVipManager.hasSession(this)) {
+                Profiles.Profile curP = Profiles.current();
+                if (Profiles.promptOnLaunch()) page.post(() -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshBottomBar(); rebuild(); }));
+                else if (curP.hasProtection() && !curP.id.equals(verifiedPinProfileId)) page.post(() -> Profiles.requirePin(this, curP, () -> { verifiedPinProfileId = curP.id; refreshBottomBar(); rebuild(); }));
+            }
         }
         if (tabs() && NhostVipManager.hasSession(this)) LocalTasteEngine.syncFromNhostAsync(this, false);
         NexusVipEntitlements.applyThemeToHomeConstants(this);
@@ -250,6 +261,7 @@ public class Home extends Activity {
         build();
         skipFocus = false;
         if (back) restoreFocus(15);
+        refreshProfilePill();
         refreshBottomBar();
         if (tabs() && App.consumeSupportPromptDue()) col.postDelayed(this::showSupportInviteDialog, 450);
         else if (tabs()) col.postDelayed(this::maybePromptSwipeBar, 650);
@@ -392,18 +404,60 @@ public class Home extends Activity {
         // so Down at the end of a page jumped into the rail.) Left and Right cross between the two.
         int k = e.getKeyCode();
         View f = getCurrentFocus();
-        if (App.tv && f != null && (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN) && !(f instanceof EditText)) {
-            android.view.ViewGroup zone = inside(f, page) ? page : railView != null && inside(f, railView) ? (android.view.ViewGroup) railView : null;
-            if (zone != null) {
-                if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-                    View n = android.view.FocusFinder.getInstance().findNextFocus(zone, f, k == android.view.KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN);
-                    if (n != null) n.requestFocus();
-                    else if (zone == page) page.arrowScroll(k == android.view.KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN);   // text past the last card
+        if (App.tv && f != null && !(f instanceof EditText)) {
+            boolean inPage = inside(f, page);
+            boolean inRail = railView != null && inside(f, railView);
+            if (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                android.view.ViewGroup zone = inPage ? page : inRail ? (android.view.ViewGroup) railView : null;
+                if (zone != null) {
+                    if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                        int dir = k == android.view.KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN;
+                        View n = android.view.FocusFinder.getInstance().findNextFocus(zone, f, dir);
+                        if (n != null) n.requestFocus();
+                        else if (zone == page) page.arrowScroll(dir);
+                        else if (zone == railView && railView instanceof ScrollView) ((ScrollView) railView).arrowScroll(dir);
+                    }
+                    return true;
                 }
-                return true;
+            } else if (k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && inRail && page != null) {
+                if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                    View next = firstFocusableIn(page);
+                    if (next != null) {
+                        next.requestFocus();
+                        return true;
+                    }
+                } else {
+                    return true;
+                }
+            } else if (k == android.view.KeyEvent.KEYCODE_DPAD_LEFT && inPage && railView != null) {
+                View insideLeft = android.view.FocusFinder.getInstance().findNextFocus(page, f, View.FOCUS_LEFT);
+                if (insideLeft == null) {
+                    if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                        View target = (tabViews != null && tab >= 0 && tab < tabViews.size()) ? tabViews.get(tab) : firstFocusableIn(railView);
+                        if (target != null) {
+                            target.requestFocus();
+                            return true;
+                        }
+                    } else {
+                        return true;
+                    }
+                }
             }
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    private View firstFocusableIn(View root) {
+        if (root == null || root.getVisibility() != View.VISIBLE) return null;
+        if (root.isFocusable() && root.isShown() && root.getWidth() > 0 && root.getHeight() > 0) return root;
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View found = firstFocusableIn(g.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     @Override public boolean onKeyUp(int k, android.view.KeyEvent e) {
@@ -618,6 +672,9 @@ public class Home extends Activity {
         // Página 1 (Más usados): YouTube · Descargas · Nexus Player · Doramas · Nexus VIP
         items.add(multiBarItem(R.drawable.ic_movie, "YouTube", 0xFFEF4444, v -> {
             AppAudioEngine.playTap(v);
+            if (YouTubeActivity.isAnyVpnActive(this)) {
+                toast("Desactiva cualquier VPN para usar YouTube");
+            }
             startActivity(new Intent(this, YouTubeActivity.class));
         }));
 
@@ -722,11 +779,16 @@ public class Home extends Activity {
             AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_GUIDE));
         }));
 
-        // Página 5 (Extras): Adultos 18+ · Donar · ¿Por qué Nexus?
-        if (!Profiles.isKidActive()) {
-            items.add(multiBarItem(R.drawable.ic_p_lock, "Adultos 18+", 0xFFEF4444, v ->
-                AdultSection.open(this)));
-        }
+        // Página 5 (Extras): Módulos · Salas Party · Donar · ¿Por qué?
+        items.add(multiBarItem(R.drawable.ic_extension, "Módulos", 0xFF22D3EE, v -> {
+            AppAudioEngine.playTap(v);
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES));
+        }));
+
+        items.add(multiBarItem(R.drawable.ic_nearby, "Salas Party", 0xFFA855F7, v -> {
+            AppAudioEngine.playTap(v);
+            LocalWatchPartyUi.showStandaloneDialog(this);
+        }));
 
         items.add(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
             AppAudioEngine.playTap(v);
@@ -813,6 +875,7 @@ public class Home extends Activity {
         row.addView(pill);
 
         row.setOnClickListener(v -> toggle.run());
+        focusable(row, dp(10));
         return row;
     }
 
@@ -836,6 +899,7 @@ public class Home extends Activity {
         t.setLayoutParams(lp);
         AnimUtil.attachPressSpring(t, 0.93f, 1.02f);
         t.setOnClickListener(click);
+        focusable(t, dp(12));
         return t;
     }
 
@@ -1331,6 +1395,7 @@ public class Home extends Activity {
             if (tabs() || this instanceof YouTubeActivity) rebuild();
             return;
         }
+        if (LocalWatchPartyUi.handleStandaloneResult(req, res, data)) return;
         if (DnsShieldManager.handleActivityResult(req, res)) return;
         if (req != REQ_VOICE || res != RESULT_OK || data == null || voiceDone == null) return;
         java.util.ArrayList<String> said = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
@@ -1449,6 +1514,30 @@ public class Home extends Activity {
         r.addView(warpChip);
         updateChips();
         r.addView(profilePill(true));
+        ImageView ytRail = iconButton(R.drawable.ic_yt_logo_badge, "YouTube", v -> {
+            if (YouTubeActivity.isAnyVpnActive(this)) {
+                toast("Desactiva cualquier VPN para usar YouTube");
+            }
+            startActivity(new Intent(this, YouTubeActivity.class));
+        });
+        ytRail.clearColorFilter();
+        ((LinearLayout.LayoutParams) ytRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
+        r.addView(ytRail);
+        ImageView dlRail = iconButton(R.drawable.ic_download, "Descargas", v ->
+            AnimUtil.startWithTransition(this, new Intent(this, DownloadsActivity.class)));
+        dlRail.setColorFilter(0xFF34D399);
+        ((LinearLayout.LayoutParams) dlRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
+        r.addView(dlRail);
+        ImageView modulesRail = iconButton(R.drawable.ic_extension, "Módulos", v ->
+            AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES)));
+        modulesRail.setColorFilter(0xFF38BDF8);
+        ((LinearLayout.LayoutParams) modulesRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
+        r.addView(modulesRail);
+        ImageView partyRail = iconButton(R.drawable.ic_nearby, "Salas Party", v ->
+            LocalWatchPartyUi.showStandaloneDialog(this));
+        partyRail.setColorFilter(0xFFA78BFA);
+        ((LinearLayout.LayoutParams) partyRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
+        r.addView(partyRail);
         ImageView addonsRail = iconButton(R.drawable.ic_extension, App.t(R.string.addons_title), v -> openAddons());
         ((LinearLayout.LayoutParams) addonsRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
         r.addView(addonsRail);
@@ -1734,34 +1823,12 @@ public class Home extends Activity {
             col.addView(heading(App.t(R.string.home_popular_animation)));
         } else if (category.equals(Cats.ANIME)) {
             String chosen = genres.getOrDefault(tab, Catalog.POPULAR_ANIME);
-            if (Profiles.isKidActive() && Catalog.GENRE_HENTAI.equals(chosen)) {
+            if (Catalog.GENRE_HENTAI.equals(chosen)) {
                 chosen = Catalog.POPULAR_ANIME;
                 genres.put(tab, chosen);
             }
             genre = chosen;
             col.addView(animeChips(chosen));
-            if (Catalog.GENRE_HENTAI.equals(chosen) && !Profiles.isKidActive()) {
-                LinearLayout hHead = new LinearLayout(this);
-                hHead.setGravity(Gravity.CENTER_VERTICAL);
-                hHead.addView(heading("🔞 Webs Hentai (+18 Sin Censura)", AdultSection.HENTAI_PROVIDERS.size() + " proveedores"),
-                    new LinearLayout.LayoutParams(0, -2, 1));
-                TextView allHentai = chip(v -> AdultSection.showHentaiWebProvidersDialog(this));
-                allHentai.setText("Ver los " + AdultSection.HENTAI_PROVIDERS.size() + " ▸");
-                allHentai.setTextColor(Color.WHITE);
-                allHentai.setBackground(roundedCard(0xFFDC2626, 0xFFFCA5A5, dp(16)));
-                focusable(allHentai, dp(16));
-                hHead.addView(allHentai);
-                col.addView(hHead);
-
-                cardW = App.tv ? 210 : 158;
-                cardH = App.tv ? 66 : 58;
-                LinearLayout hRow = row();
-                for (Sites.Site hs : AdultSection.allHentaiSites()) {
-                    hRow.addView(siteCard(hs, true));
-                }
-                cardW = App.tv ? 220 : 156;
-                cardH = App.tv ? 92 : 62;
-            }
         } else {
             genre = genres.getOrDefault(tab, firstList());
             col.addView(genreChips());
@@ -1779,30 +1846,18 @@ public class Home extends Activity {
         java.util.List<String[]> items = new java.util.ArrayList<>();
         items.add(new String[]{Catalog.POPULAR_ANIME, "🔥 " + App.t(R.string.home_popular_animation)});
         items.add(new String[]{Catalog.TRENDING_ANIME, "⚡ En Tendencia"});
-        if (!Profiles.isKidActive()) {
-            items.add(new String[]{Catalog.GENRE_HENTAI, "⚠️ Hentai (+18)"});
-        }
         for (String[] pair : items) {
             final String g = pair[0];
             TextView c = chip(v -> {
-                if (Catalog.GENRE_HENTAI.equals(g)) {
-                    AdultSection.verifyAccess(this, () -> {
-                        genres.put(tab, Catalog.GENRE_HENTAI);
-                        focusGenre = Catalog.GENRE_HENTAI;
-                        build();
-                    });
-                } else {
-                    genres.put(tab, g);
-                    focusGenre = g;
-                    build();
-                }
+                genres.put(tab, g);
+                focusGenre = g;
+                build();
             });
             c.setText(pair[1]);
             boolean active = g.equals(activeGenre);
-            boolean isHentai = Catalog.GENRE_HENTAI.equals(g);
-            c.setTextColor(active ? Color.WHITE : (isHentai ? 0xFFFCA5A5 : TEXT));
-            c.setBackground(roundedCard(active ? (isHentai ? 0xFFDC2626 : ACCENT) : CARD,
-                active ? 0x6638BDF8 : (isHentai ? 0x55EF4444 : BORDER), dp(22)));
+            c.setTextColor(active ? Color.WHITE : TEXT);
+            c.setBackground(roundedCard(active ? ACCENT : CARD,
+                active ? 0x6638BDF8 : BORDER, dp(22)));
             focusable(c, dp(22));
             if (App.tv && g.equals(focusGenre)) { focusGenre = null; c.post(c::requestFocus); }
             chips.addView(c);
@@ -2036,6 +2091,75 @@ public class Home extends Activity {
 
     void sportsTab() {
         final int id = built;
+        LinearLayout eventsBox = new LinearLayout(this);
+        eventsBox.setOrientation(LinearLayout.VERTICAL);
+        col.addView(eventsBox);
+        App.io.execute(() -> {
+            List<Sources.SportEvent> events = Sources.loadEvents(true);
+            long nowSec = System.currentTimeMillis() / 1000L;
+            if (events == null || events.isEmpty()) return;
+            runOnUiThread(() -> {
+                if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+                eventsBox.removeAllViews();
+                eventsBox.addView(heading("Eventos deportivos (" + events.size() + ")"));
+                HorizontalScrollView hs = new HorizontalScrollView(this);
+                hs.setHorizontalScrollBarEnabled(false);
+                LinearLayout row = new LinearLayout(this);
+                row.setPadding(0, dp(4), 0, dp(10));
+                java.text.SimpleDateFormat tf = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+                int shownCount = 0;
+                for (Sources.SportEvent ev : events) {
+                    if (shownCount++ >= 40) break;
+                    boolean live = ev.isLive(nowSec);
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    card.setBackground(roundedCard(CARD_HI, live ? 0xAAEF4444 : BORDER, dp(12)));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(200), -2);
+                    lp.rightMargin = dp(8);
+                    card.setLayoutParams(lp);
+                    focusable(card, dp(12));
+
+                    String status = live ? "● EN VIVO" : (ev.startSec > 0 ? tf.format(new java.util.Date(ev.startSec * 1000L)) : "");
+                    TextView lg = text((ev.league.isEmpty() ? ev.sport : ev.league) + (status.isEmpty() ? "" : " · " + status), 10, live ? 0xFFF87171 : GREEN, true);
+                    lg.setSingleLine();
+                    lg.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    card.addView(lg);
+
+                    TextView title = text(ev.title, 12.5f, TEXT, true);
+                    title.setMaxLines(2);
+                    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    title.setPadding(0, dp(4), 0, dp(3));
+                    card.addView(title);
+
+                    TextView src = text(ev.sport + " · " + ev.links.size() + (ev.links.size() == 1 ? " fuente" : " fuentes"), 10.5f, ACCENT_LIGHT, false);
+                    src.setSingleLine();
+                    card.addView(src);
+
+                    card.setOnClickListener(v -> {
+                        if (ev.links.size() == 1) {
+                            Sources.EventLink lk = ev.links.get(0);
+                            startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
+                        } else {
+                            String[] names = new String[ev.links.size()];
+                            for (int i = 0; i < ev.links.size(); i++) names[i] = ev.links.get(i).name;
+                            new android.app.AlertDialog.Builder(this)
+                                .setTitle(ev.title)
+                                .setItems(names, (d, idx) -> {
+                                    Sources.EventLink lk = ev.links.get(idx);
+                                    startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
+                                })
+                                .setNegativeButton(R.string.home_close, null)
+                                .show();
+                        }
+                    });
+                    row.addView(card);
+                }
+                hs.addView(row);
+                eventsBox.addView(hs);
+            });
+        });
+
         LinearLayout scoresBox = new LinearLayout(this);
         scoresBox.setOrientation(LinearLayout.VERTICAL);
         col.addView(scoresBox);
@@ -2761,11 +2885,123 @@ public class Home extends Activity {
 
     FrameLayout profileBadge;
 
+    private String nhostTopName() {
+        String d = NhostVipManager.cachedDisplayName(this);
+        if (!d.isEmpty()) return d;
+        String n = NhostVipManager.cachedNickname(this);
+        if (!n.isEmpty()) return n;
+        String u = NhostVipManager.cachedUsername(this);
+        if (!u.isEmpty()) return "@" + u;
+        return NhostVipManager.currentUserDisplayName(this);
+    }
+
+    void showLanguagePickerDialog(View anchor) {
+        if (isFinishing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(12), dp(14), dp(8));
+
+        EditText search = new EditText(this);
+        search.setHint("Buscar en los 100 idiomas…");
+        search.setSingleLine(true);
+        search.setTextColor(TEXT);
+        search.setHintTextColor(MUTED);
+        search.setPadding(dp(12), dp(10), dp(12), dp(10));
+        search.setBackground(roundedCard(CARD_HI, BORDER, dp(10)));
+        box.addView(search, new LinearLayout.LayoutParams(-1, -2));
+
+        android.widget.ListView lv = new android.widget.ListView(this);
+        lv.setDividerHeight(1);
+        final List<AppLanguages.LangInfo> shown = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+            this, android.R.layout.simple_list_item_1, labels);
+        lv.setAdapter(adapter);
+
+        Runnable[] refill = new Runnable[1];
+        refill[0] = () -> {
+            String q = search.getText() == null ? "" : search.getText().toString();
+            shown.clear();
+            labels.clear();
+            if (q.trim().isEmpty()) {
+                shown.add(null); // Auto option
+                labels.add("Auto (Detectar idioma del dispositivo)"
+                    + (AppLanguages.AUTO.equalsIgnoreCase(App.selectedLanguageTag()) ? "  ✓" : ""));
+            }
+            String cur = App.selectedLanguageTag();
+            for (AppLanguages.LangInfo li : AppLanguages.filter(q)) {
+                shown.add(li);
+                boolean selected = li.bcp47.equalsIgnoreCase(cur);
+                labels.add(li.displayLabel() + (selected ? "  ✓" : ""));
+            }
+            adapter.notifyDataSetChanged();
+        };
+        refill[0].run();
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refill[0].run(); }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-1, dp(380));
+        llp.topMargin = dp(8);
+        box.addView(lv, llp);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+            .setTitle("🌐 Idioma de NEXUS OS (100)")
+            .setView(box)
+            .setNegativeButton(App.t(R.string.home_close), null)
+            .create();
+
+        lv.setOnItemClickListener((parent, view, pos, id) -> {
+            if (pos < 0 || pos >= shown.size()) return;
+            AppLanguages.LangInfo picked = shown.get(pos);
+            String newTag = picked == null ? AppLanguages.AUTO : picked.bcp47;
+            App.setSelectedLanguage(newTag);
+            dlg.dismiss();
+            toast("Idioma: " + (picked == null ? "Auto" : picked.nameEs));
+            recreate();
+        });
+        dlg.show();
+    }
+
+    private String nhostAvatarSource() {
+        String url = NhostVipManager.avatarUrl(this);
+        if (url == null) return "";
+        url = url.trim();
+        if (url.isEmpty()) return "";
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            java.io.File out = new java.io.File(getCacheDir(), "nhost_avatar_" + Integer.toHexString(url.hashCode()) + ".img");
+            if (out.isFile() && out.length() > 64L) return out.getAbsolutePath();
+            final String fetchUrl = url;
+            App.io.execute(() -> {
+                try (java.io.InputStream in = Warp.openPublic(fetchUrl, 6000, 10000);
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.flush();
+                    if (out.isFile() && out.length() > 64L) {
+                        runOnUiThread(this::refreshProfilePill);
+                    }
+                } catch (Throwable ignored) { }
+            });
+            return fetchUrl;
+        }
+        return url;
+    }
+
     FrameLayout profilePill(boolean forRail) {
+        boolean nhostOn = NhostVipManager.hasSession(this);
         Profiles.Profile p = Profiles.current();
         int sizeDp = forRail ? 38 : 34;
-        FrameLayout badge = Profiles.circularAvatar(this, p.photoPath, p.bundledRes(), p.frameColor(true), sizeDp, 2);
-        badge.setContentDescription(App.t(R.string.profiles_title) + ": " + p.name);
+        String labelName = nhostOn ? nhostTopName() : p.name;
+        int ringColor = nhostOn ? (NexusVipEntitlements.isVipUnlocked(this) ? 0xFFFACC15 : 0xFF38BDF8) : p.frameColor(true);
+        FrameLayout badge = nhostOn
+            ? Profiles.nhostCircularAvatar(this, nhostAvatarSource(), labelName, ringColor, sizeDp, 2)
+            : Profiles.circularAvatar(this, p.photoPath, p.bundledRes(), ringColor, sizeDp, 2);
+        badge.setContentDescription("Perfil: " + labelName);
         int sz = dp(sizeDp);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
         if (forRail) lp.setMargins(0, dp(6), 0, 0);
@@ -2773,20 +3009,29 @@ public class Home extends Activity {
         badge.setLayoutParams(lp);
         badge.setFocusable(true);
         badge.setClickable(true);
-        badge.setOnClickListener(v -> Profiles.showPicker(this, () -> {
-            refreshProfilePill();
-            refreshBottomBar();
-            rebuild();
-        }));
+        badge.setOnClickListener(v -> {
+            if (NhostVipManager.hasSession(this)) {
+                AnimUtil.startWithTransition(this, NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP));
+            } else {
+                startActivity(NexusComposeActivity.openAuthGate(this));
+            }
+        });
         profileBadge = badge;
         return badge;
     }
 
     void refreshProfilePill() {
         if (profileBadge == null) return;
+        boolean nhostOn = NhostVipManager.hasSession(this);
         Profiles.Profile p = Profiles.current();
-        profileBadge.setContentDescription(App.t(R.string.profiles_title) + ": " + p.name);
-        Profiles.updateCircularAvatar(profileBadge, p.photoPath, p.bundledRes(), p.frameColor(true), 2, p.level(), dp(76));
+        String labelName = nhostOn ? nhostTopName() : p.name;
+        int ringColor = nhostOn ? (NexusVipEntitlements.isVipUnlocked(this) ? 0xFFFACC15 : 0xFF38BDF8) : p.frameColor(true);
+        profileBadge.setContentDescription("Perfil: " + labelName);
+        if (nhostOn) {
+            Profiles.updateNhostCircularAvatar(profileBadge, nhostAvatarSource(), labelName, ringColor, 2, dp(76));
+        } else {
+            Profiles.updateCircularAvatar(profileBadge, p.photoPath, p.bundledRes(), ringColor, 2, p.level(), dp(76));
+        }
     }
 
     boolean hasNotifPerm() {
@@ -2964,36 +3209,44 @@ public class Home extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (LocalWatchPartyUi.handleStandalonePermResult(code, results)) return;
         if (code == 901 && tabs() && tab == SETTINGS) rebuild();
     }
 
     void settingsTab() {
         refreshProfilePill();
+        boolean nhostOn = NhostVipManager.hasSession(this);
         Profiles.Profile curProf = Profiles.current();
-        section(App.t(R.string.profiles_title), R.drawable.ic_sparkle, true);
-        int curRingColor = curProf.frameColor(true);
+        section("Cuenta Nhost", R.drawable.ic_sparkle, true);
+        int curRingColor = nhostOn ? (NexusVipEntitlements.isVipUnlocked(this) ? 0xFFFACC15 : 0xFF38BDF8) : curProf.frameColor(true);
         boolean godActive = NexusVipEntitlements.isGodModeActive(this);
         TextView profValue = new TextView(this);
-        String nickStr = (curProf.nickname != null && !curProf.nickname.isEmpty()) ? (" (@" + curProf.nickname + ")") : "";
-        String ageStr = curProf.age > 0 ? (" · " + curProf.age + " años") : "";
+        String nName = nhostOn ? nhostTopName() : curProf.name;
+        String nHandle = nhostOn ? NhostVipManager.cachedUsername(this) : curProf.nickname;
+        String nNick = nhostOn ? NhostVipManager.cachedNickname(this) : "";
+        String subLine = nhostOn
+            ? ((nHandle.isEmpty() ? "" : "@" + nHandle + " · ") + (nNick.isEmpty() ? "" : nNick + " · ") + "ID " + NhostVipManager.currentUserId(this))
+            : ("ID " + curProf.userId);
         View profRow = settingRow(R.drawable.ic_sparkle,
-            (godActive ? "∞ " : "") + curProf.name + nickStr + ageStr + (curProf.kidMode ? " · Infantil" : ""),
-            "ID " + curProf.userId + " · Nv." + curProf.level() + " · " + curProf.rank()
-                + (curProf.hasPin() ? " · 🔒 PIN" : "") + " · «" + LevelsRewards.equippedTitleText() + "»",
+            (godActive ? "∞ " : "") + nName,
+            subLine,
             profValue,
-            v -> Profiles.showPicker(this, () -> { verifiedPinProfileId = Profiles.current().id; refreshProfilePill(); refreshBottomBar(); rebuild(); }));
-        // Replace generic row icon with circular portrait frame for active profile
+            v -> AnimUtil.startWithTransition(this, nhostOn
+                ? NexusComposeActivity.open(this, NexusComposeActivity.TAB_VIP)
+                : NexusComposeActivity.openAuthGate(this)));
         try {
             LinearLayout innerRow = (LinearLayout) ((LinearLayout) profRow).getChildAt(1);
-            FrameLayout circle = Profiles.circularAvatar(this, "", curProf.bundledRes(), curRingColor, 36, 2, curProf.level());
+            FrameLayout circle = nhostOn
+                ? Profiles.nhostCircularAvatar(this, nhostAvatarSource(), nName, curRingColor, 36, 2)
+                : Profiles.circularAvatar(this, curProf.photoPath, curProf.bundledRes(), curRingColor, 36, 2, curProf.level());
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(36), dp(36));
             clp.rightMargin = dp(12);
             innerRow.removeViewAt(0);
             innerRow.addView(circle, 0, clp);
         } catch (Exception ignored) { }
         secBox.addView(profRow);
-        profValue.setText(godActive ? ("∞ DIOS · Nv." + curProf.level()) : ("Nv." + curProf.level() + " · " + curProf.rank()));
-        profValue.setTextColor(godActive ? 0xFFFACC15 : LevelsRewards.rankColor(curProf.level()));
+        profValue.setText(godActive ? "∞ VIP" : (NexusVipEntitlements.isVipUnlocked(this) ? "VIP" : "Cuenta"));
+        profValue.setTextColor(godActive ? 0xFFFACC15 : (NexusVipEntitlements.isVipUnlocked(this) ? GREEN : ACCENT_LIGHT));
 
         TextView lvlValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_trophy, App.t(R.string.levels_title), App.t(R.string.levels_help), lvlValue,
@@ -3071,6 +3324,15 @@ public class Home extends Activity {
             : globalMode ? App.t(R.string.home_region_all)
             : App.t(R.string.warp_dns_auto));
         regionValue.setTextColor(local || globalMode ? GREEN : MUTED);
+
+        TextView langValue = new TextView(this);
+        String selLangTag = App.selectedLanguageTag();
+        AppLanguages.LangInfo curLang = App.currentLanguageInfo();
+        secBox.addView(settingRow(R.drawable.ic_language, "🌐 Idioma (100 idiomas)",
+            "Cambia la interfaz y traduce sinopsis automáticamente",
+            langValue, this::showLanguagePickerDialog));
+        langValue.setText(AppLanguages.AUTO.equalsIgnoreCase(selLangTag) ? ("Auto · " + curLang.nameEs) : curLang.nameEs);
+        langValue.setTextColor(GREEN);
         section(App.t(R.string.home_connection), R.drawable.ic_shield);
         warpValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_shield_check, "WARP", App.t(R.string.home_warp_help), warpValue, v -> toggleWarp()));
@@ -3159,11 +3421,20 @@ public class Home extends Activity {
         themeVal.setTextColor(NexusVipEntitlements.isVipUnlocked(this) ? GREEN : AMBER);
 
         TextView modsHubVal = new TextView(this);
-        secBox.addView(settingRow(R.drawable.ic_download, "📦 Módulos bajo demanda (FFmpeg Media Toolkit)",
-            "Ahorra ~45-190 MB en el APK descargando solo tu arquitectura (" + OnDemandModules.primaryAbi() + ")",
+        secBox.addView(settingRow(R.drawable.ic_download, "📦 Módulos (VLC · FFmpeg · Traducción)",
+            "Descarga integrada bajo demanda sin APK externas (" + OnDemandModules.primaryAbi() + ")",
             modsHubVal, v -> startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES))));
         modsHubVal.setText(OnDemandModules.summaryBadgeText(this));
         modsHubVal.setTextColor(OnDemandModules.totalInstalledBytes(this) > 0 ? GREEN : MUTED);
+
+        TextView playerEngineVal = new TextView(this);
+        secBox.addView(settingRow(R.drawable.ic_pb_play, "🎬 Reproductor predeterminado",
+            PlayerChooser.isVlcInstalled(this)
+                ? "Elige ExoPlayer, VLC o preguntar cada vez al reproducir"
+                : "Descarga el módulo VLC para elegir entre ExoPlayer y VLC",
+            playerEngineVal, v -> PlayerChooser.showDefaultEnginePrefDialog(this, this::rebuild)));
+        playerEngineVal.setText(PlayerChooser.prefLabel(this));
+        playerEngineVal.setTextColor(PlayerChooser.isVlcInstalled(this) ? GREEN : MUTED);
 
         TextView extHubVal = new TextView(this);
         int activeExtCount = ExternalExtractors.all(true).size();

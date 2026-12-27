@@ -129,19 +129,10 @@ public final class ExternalExtractors {
                 "https://www.dailymotion.com/", "https://www.dailymotion.com/search/{q}",
                 new String[]{"dailymotion.com", "ok.ru", "streamtape.com", "voe.sx", "filemoon.sx"},
                 "(https?://[^\"'\\s<>]+\\.(?:m3u8|mp4)(?:\\?[^\"'\\s<>]*)?)")));
-            arr.put(toJson(builtIn("hentai_uncensored", "11 Webs Hentai (+18 Sin Censura)", CAT_HENTAI, true,
-                "https://uncensoredhentai.xxx/", "https://uncensoredhentai.xxx/?s={q}",
-                new String[]{
-                    "uncensoredhentai.xxx", "tuhentaionline.com", "hentaird.tv", "hentaila.io",
-                    "hentaiplay.net", "hentaitk.net", "hentaihaven.xxx", "hentaimama.io",
-                    "watchhentai.net", "ver-hentai.online", "hentaila.tv"
-                },
-                "(https?://[^\"'\\s<>]+\\.(?:m3u8|mp4)(?:\\?[^\"'\\s<>]*)?)")));
-
             JSONObject root = new JSONObject();
             root.put("schemaVersion", 1);
             root.put("name", "NEXUS Extractores Base (Doramas · Anime · Manga · Video)");
-            root.put("version", 2);
+            root.put("version", 3);
             root.put("extractors", arr);
             return root.toString();
         } catch (Throwable t) {
@@ -174,14 +165,7 @@ public final class ExternalExtractors {
             importJson(defaultBuiltInJson(), "builtin");
             list = loadStoredExtractors();
         } else {
-            // Ensure built-in hentai_uncensored has all 11 requested domains merged cleanly
-            for (ExtractorDef def : list) {
-                if ("hentai_uncensored".equals(def.id) && "builtin".equals(def.repoUrl) && def.domains.size() < 11) {
-                    importJson(defaultBuiltInJson(), "builtin");
-                    list = loadStoredExtractors();
-                    break;
-                }
-            }
+            list.removeIf(e -> "hentai_uncensored".equals(e.id) || CAT_HENTAI.equalsIgnoreCase(e.category));
         }
         if (!respectKidMode || !Profiles.isKidActive()) return list;
         List<ExtractorDef> filtered = new ArrayList<>();

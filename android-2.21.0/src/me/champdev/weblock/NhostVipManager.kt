@@ -70,8 +70,9 @@ object NhostVipManager {
     private const val KEY_VIP_EXPIRES = "vip_expires_at"
     private const val KEY_LAST_ORDER = "last_order_id"
 
+    private const val KEY_TOKEN_EXPIRY = "nhost_token_expiry"
     private const val DEFAULT_EXPIRES_IN_SEC = 900L
-    private const val REFRESH_LEAD_TIME_MS = 45_000L
+    private const val REFRESH_LEAD_TIME_MS = 60_000L
     private const val MIN_REFRESH_DELAY_MS = 10_000L
     private const val RETRY_AFTER_NET_ERROR_MS = 30_000L
 
@@ -249,8 +250,10 @@ object NhostVipManager {
 
     @JvmStatic
     fun currentUserId(context: Context): String {
-        return context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
-            .getString(KEY_USER_ID, "").orEmpty()
+        val fromPrefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+            .getString(KEY_USER_ID, "").orEmpty().trim()
+        if (fromPrefs.isNotBlank()) return fromPrefs
+        return SecureTokenStore.read(context).userId
     }
 
     @JvmStatic
@@ -419,11 +422,12 @@ object NhostVipManager {
         context: Context,
         accessToken: String,
         refreshToken: String,
-        expiresInSec: Long = DEFAULT_EXPIRES_IN_SEC
+        expiresInSec: Long = DEFAULT_EXPIRES_IN_SEC,
+        userId: String = ""
     ): Long {
         val safeExpSec = if (expiresInSec > 60L) expiresInSec else DEFAULT_EXPIRES_IN_SEC
         val expiresAtMs = System.currentTimeMillis() + (safeExpSec * 1000L)
-        SecureTokenStore.save(context, accessToken, refreshToken, expiresAtMs)
+        SecureTokenStore.save(context, accessToken, refreshToken, expiresAtMs, userId)
         val waitMs = (safeExpSec * 1000L) - REFRESH_LEAD_TIME_MS
         scheduleRefreshIn(context, waitMs.coerceAtLeast(MIN_REFRESH_DELAY_MS))
         return expiresAtMs
@@ -454,6 +458,8 @@ object NhostVipManager {
             .edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_TOKEN_EXPIRY)
+            .remove(KEY_USER_ID)
             .commit()
         clearLocalProfileCache(context)
         saveCachedState(context, esVip = false, isGodMode = false, lastTx = "")
@@ -585,19 +591,19 @@ object NhostVipManager {
             )
             .put("variables", vars)
             .toString()
-        var gqlResp = httpJson(
-            url = cfg.graphqlUrl,
-            method = "POST",
-            token = token,
-            bodyJson = fullQuery
-        )
+        var gqlResp = authorizedHttpJson(context, cfg.graphqlUrl, "POST", fullQuery)
+        if (gqlResp.code == 401 || gqlResp.code == 403) {
+            clearTokens(context)
+            notifySessionExpired()
+            return@runCatching VipStatusState.SignedOut
+        }
         var gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
         if (!gqlResp.isSuccess || gqlRoot.optJSONArray("errors") != null) {
             val basicQuery = JSONObject()
                 .put("query", "query GetMyProfile(\$userId: uuid!) { public_profile(where: { user_id: { _eq: \$userId } }) { id user_id esVIP avatar_url preferred_language } }")
                 .put("variables", vars)
                 .toString()
-            gqlResp = httpJson(url = cfg.graphqlUrl, method = "POST", token = token, bodyJson = basicQuery)
+            gqlResp = authorizedHttpJson(context, cfg.graphqlUrl, "POST", basicQuery)
             gqlRoot = if (gqlResp.isSuccess) JSONObject(gqlResp.body) else JSONObject()
         }
         val rows = gqlRoot.optJSONObject("data")?.optJSONArray("public_profile")
@@ -620,6 +626,7 @@ object NhostVipManager {
         val effDisplayName = remoteDisplayName.ifBlank { authDisplayName }
         val effAvatar = remoteAvatarUrl.ifBlank { avatarUrl(context) }
         val effLang = remotePreferredLang.ifBlank { preferredLanguage(context) }
+        if (userId.isNotBlank()) SecureTokenStore.saveUserId(context, userId)
         prefs.edit()
             .putString(KEY_USER_ID, userId)
             .putString(KEY_USER_NAME, effDisplayName)
@@ -635,7 +642,7 @@ object NhostVipManager {
                 if (remoteAge != null) putInt(KEY_AGE, remoteAge) else remove(KEY_AGE)
                 if (remotePreferredLang.isNotBlank()) putString(KEY_PREFERRED_LANGUAGE, remotePreferredLang)
             }
-            .apply()
+            .commit()
 
         if (effAvatar.isNotBlank()) {
             runCatching {
@@ -892,8 +899,7 @@ object NhostVipManager {
 
     fun verifyPayment(context: Context, txHash: String): Result<VerifyPaymentResult> = runCatching {
         val cfg = getConfig(context)
-        val token = accessToken(context)
-        if (token.isBlank()) {
+        if (!hasSession(context)) {
             throw IllegalStateException("Inicia sesión en tu cuenta antes de verificar tu pago.")
         }
         val cleanTx = txHash.trim()
@@ -903,10 +909,10 @@ object NhostVipManager {
                 message = "TxHash inválido. Debe iniciar con 0x y tener 64 caracteres hexadecimales."
             )
         }
-        val resp = httpJson(
+        val resp = authorizedHttpJson(
+            context = context,
             url = "${cfg.functionsUrl}/verify-payment",
             method = "POST",
-            token = token,
             bodyJson = JSONObject().put("txHash", cleanTx).toString()
         )
         val json = JSONObject(resp.body.ifBlank { "{}" })
@@ -927,12 +933,11 @@ object NhostVipManager {
 
     fun adminListProfiles(context: Context): Result<List<AdminVipTarget>> = runCatching {
         val cfg = getConfig(context)
-        val token = accessToken(context)
-        if (token.isBlank()) throw IllegalStateException("Inicia sesión primero.")
-        val resp = httpJson(
+        if (!hasSession(context)) throw IllegalStateException("Inicia sesión primero.")
+        val resp = authorizedHttpJson(
+            context = context,
             url = "${cfg.functionsUrl}/admin-manage-vip",
             method = "POST",
-            token = token,
             bodyJson = JSONObject().put("action", "list").toString()
         )
         val json = JSONObject(resp.body.ifBlank { "{}" })
@@ -950,8 +955,7 @@ object NhostVipManager {
 
     fun adminManageVip(context: Context, action: String, target: String): Result<AdminVipTarget> = runCatching {
         val cfg = getConfig(context)
-        val token = accessToken(context)
-        if (token.isBlank()) throw IllegalStateException("Inicia sesión primero.")
+        if (!hasSession(context)) throw IllegalStateException("Inicia sesión primero.")
         val cleanTarget = target.trim()
         if (cleanTarget.isEmpty()) {
             throw IllegalArgumentException("Ingresa un profile_id, user_id (UUID) o correo.")
@@ -963,10 +967,10 @@ object NhostVipManager {
                 if (cleanTarget.contains('@')) put("email", cleanTarget)
             }
             .toString()
-        val resp = httpJson(
+        val resp = authorizedHttpJson(
+            context = context,
             url = "${cfg.functionsUrl}/admin-manage-vip",
             method = "POST",
-            token = token,
             bodyJson = payload
         )
         val json = JSONObject(resp.body.ifBlank { "{}" })
@@ -996,10 +1000,15 @@ object NhostVipManager {
             val session = root.optJSONObject("session") ?: root
             val access = session.optString("accessToken", "").trim()
             val refresh = session.optString("refreshToken", "").trim()
-            val expiresIn = session.optLong("accessTokenExpiresIn", DEFAULT_EXPIRES_IN_SEC)
-                .takeIf { it > 0L } ?: DEFAULT_EXPIRES_IN_SEC
+            val expiresIn = session.optLong("expiresIn", 0L)
+                .takeIf { it > 0L }
+                ?: session.optLong("accessTokenExpiresIn", DEFAULT_EXPIRES_IN_SEC)
+                    .takeIf { it > 0L }
+                ?: DEFAULT_EXPIRES_IN_SEC
+            val userObj = session.optJSONObject("user") ?: root.optJSONObject("user")
+            val userId = userObj?.optString("id", "").orEmpty().trim()
             if (access.isNotBlank()) {
-                val expiresAtMs = saveTokens(context, access, refresh, expiresIn)
+                val expiresAtMs = saveTokens(context, access, refresh, expiresIn, userId)
                 Pair(access, expiresAtMs)
             } else {
                 null
@@ -1007,6 +1016,34 @@ object NhostVipManager {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /** Executes an authenticated HTTP call, refreshing and retrying once on HTTP 401/403. */
+    private fun authorizedHttpJson(
+        context: Context,
+        url: String,
+        method: String,
+        bodyJson: String?
+    ): HttpResp {
+        var token = accessToken(context)
+        if (token.isBlank()) {
+            when (val r = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> token = r.accessToken
+                RefreshOutcome.InvalidToken, RefreshOutcome.NoRefreshToken -> return HttpResp(401, "{}")
+                is RefreshOutcome.TransientError -> throw IOException(r.message)
+            }
+        }
+        var resp = httpJson(url = url, method = method, token = token, bodyJson = bodyJson)
+        if (resp.code == 401 || resp.code == 403) {
+            when (val r = refreshSessionBlocking(context)) {
+                is RefreshOutcome.Refreshed -> {
+                    resp = httpJson(url = url, method = method, token = r.accessToken, bodyJson = bodyJson)
+                }
+                RefreshOutcome.InvalidToken, RefreshOutcome.NoRefreshToken -> return resp
+                is RefreshOutcome.TransientError -> throw IOException(r.message)
+            }
+        }
+        return resp
     }
 
     @JvmStatic
@@ -1019,12 +1056,22 @@ object NhostVipManager {
                 return RefreshOutcome.NoRefreshToken
             }
             return try {
-                val resp = httpJson(
-                    url = "${cfg.authUrl}/token",
+                val body = JSONObject().put("refreshToken", current.refreshToken).toString()
+                var resp = httpJson(
+                    url = "${cfg.authUrl}/token/refresh",
                     method = "POST",
                     token = null,
-                    bodyJson = JSONObject().put("refreshToken", current.refreshToken).toString()
+                    bodyJson = body
                 )
+                // Standard Nhost v1 auth uses /token; fall back cleanly if /token/refresh returns 404
+                if (resp.code == 404) {
+                    resp = httpJson(
+                        url = "${cfg.authUrl}/token",
+                        method = "POST",
+                        token = null,
+                        bodyJson = body
+                    )
+                }
                 when {
                     resp.isSuccess -> {
                         val saved = extractAndPersistTokens(appCtx, resp.body)

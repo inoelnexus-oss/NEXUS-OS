@@ -1499,7 +1499,7 @@ public class NexusFeaturesTest {
         }
     }
 
-    // 24. PlayerActivity LibVLC subtitle surface, Exo/VLC engine routing, and WebView renderer-crash safety
+    // 24. PlayerActivity lightweight ExoPlayer UI, ExternalPlayers rare-codec detection, and WebView renderer-crash safety
     @Test
     public void playerAndWebView_subSurfaceAndRendererCrashRecovery() {
         Context ctx = ApplicationProvider.getApplicationContext();
@@ -1508,7 +1508,12 @@ public class NexusFeaturesTest {
         WebActivity.SafeEmptyWebViewClient safeClient = new WebActivity.SafeEmptyWebViewClient();
         assertTrue(safeClient.onRenderProcessGone(null, null));
 
-        // B) shouldStartWithVlc routes container formats / explicit useVlc to VLC, and MP4/HLS local files to ExoPlayer
+        // B) ExternalPlayers detects rare codecs/extensions and keeps common MP4/MKV lightweight on ExoPlayer
+        assertFalse("Local MP4 should stay on ExoPlayer", ExternalPlayers.isRareCodecOrExtension("file:///storage/emulated/0/Movies/sample.mp4"));
+        assertTrue("AVI files trigger external player hint", ExternalPlayers.isRareCodecOrExtension("https://example.com/movie.avi"));
+        assertTrue("RMVB files trigger external player hint", ExternalPlayers.isRareCodecOrExtension("file:///storage/emulated/0/Movies/clip.rmvb"));
+
+        // C) buildUi creates ExoPlayer surface + always-accessible escape bar (never traps user on black screen)
         org.robolectric.android.controller.ActivityController<PlayerActivity> ctrl =
             org.robolectric.Robolectric.buildActivity(PlayerActivity.class,
                 new android.content.Intent(ctx, PlayerActivity.class)
@@ -1516,22 +1521,10 @@ public class NexusFeaturesTest {
                     .putExtra("localFile", true)
                     .putExtra("title", "Sample MP4"));
         PlayerActivity pa = ctrl.get();
-        assertFalse("Local MP4 without useVlc should prefer ExoPlayer", pa.shouldStartWithVlc("file:///storage/emulated/0/Movies/sample.mp4"));
-        assertTrue("MKV files must start with LibVLC", pa.shouldStartWithVlc("file:///storage/emulated/0/Movies/anime.mkv"));
-        assertTrue("AVI files must start with LibVLC", pa.shouldStartWithVlc("https://example.com/movie.avi"));
-
-        // C) Explicit useVlc=true or forceEngine=vlc starts with LibVLC
-        PlayerActivity paVlc = org.robolectric.Robolectric.buildActivity(PlayerActivity.class,
-            new android.content.Intent(ctx, PlayerActivity.class)
-                .putExtra("url", "file:///storage/emulated/0/Movies/ep1.mp4")
-                .putExtra("useVlc", true)).get();
-        assertTrue(paVlc.shouldStartWithVlc("file:///storage/emulated/0/Movies/ep1.mp4"));
-
-        // D) buildUi creates dedicated vlcSubSurface overlay for LibVLC subtitles (prevents 'can't get Subtitles Surface')
         pa.buildUi();
         assertNotNull(pa.surface);
-        assertNotNull(pa.vlcSubSurface);
-        assertEquals(android.view.View.GONE, pa.vlcSubSurface.getVisibility());
+        assertNotNull(pa.loadingEscapeBar);
+        assertEquals(android.view.View.VISIBLE, pa.loadingEscapeBar.getVisibility());
     }
 
     // 25. Continuous NetSpeedGuard Monitoring (ConnectivityManager link Kbps + mode cycling + auto-recovery)
@@ -1598,8 +1591,14 @@ public class NexusFeaturesTest {
         Context ctx = ApplicationProvider.getApplicationContext();
         OnDemandModules.uninstallAll(ctx);
         assertFalse(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_FFMPEG));
-        assertEquals(1, OnDemandModules.catalog(ctx).size());
-        assertEquals(OnDemandModules.MOD_FFMPEG, OnDemandModules.catalog(ctx).get(0).id);
+        assertFalse(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_LIBVLC));
+        assertFalse(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_TRANSLATE));
+        assertEquals(3, OnDemandModules.catalog(ctx).size());
+        assertEquals(OnDemandModules.MOD_LIBVLC, OnDemandModules.catalog(ctx).get(0).id);
+        assertEquals("VLC (Integrado)", OnDemandModules.catalog(ctx).get(0).title);
+        assertEquals(OnDemandModules.MOD_FFMPEG, OnDemandModules.catalog(ctx).get(1).id);
+        assertEquals(OnDemandModules.MOD_TRANSLATE, OnDemandModules.catalog(ctx).get(2).id);
+        assertTrue(OnDemandModules.summaryBadgeText(ctx).contains("/3"));
 
         // Build synthetic inner zip -> AAR archive matching OnDemandModules.installAarNativeZipModule contract
         ByteArrayOutputStream innerBos = new ByteArrayOutputStream();
@@ -1646,6 +1645,78 @@ public class NexusFeaturesTest {
             assertTrue(OnDemandModules.uninstallModule(ctx, OnDemandModules.MOD_FFMPEG));
             assertFalse(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_FFMPEG));
         }
+
+        // Also verify synthetic libVLC multi-.so AAR download + extraction + uninstall
+        ByteArrayOutputStream vlcBos = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream vz = new java.util.zip.ZipOutputStream(vlcBos)) {
+            String abi = OnDemandModules.primaryAbi();
+            for (String so : OnDemandModules.LIBVLC_SO_NAMES) {
+                vz.putNextEntry(new java.util.zip.ZipEntry("jni/" + abi + "/" + so));
+                byte[] b = new byte[512];
+                java.util.Arrays.fill(b, (byte) 'V');
+                vz.write(b);
+                vz.closeEntry();
+            }
+        }
+        byte[] vlcPayload = vlcBos.toByteArray();
+        String prevVlcUrl = OnDemandModules.MAVEN_LIBVLC_AAR;
+        try (ServerSocket ss = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            int port = ss.getLocalPort();
+            Thread srv = new Thread(() -> {
+                try (Socket s = ss.accept()) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream()));
+                    while (true) {
+                        String l = br.readLine();
+                        if (l == null || l.isEmpty()) break;
+                    }
+                    OutputStream os = s.getOutputStream();
+                    String hdr = "HTTP/1.1 200 OK\r\nContent-Length: " + vlcPayload.length + "\r\nConnection: close\r\n\r\n";
+                    os.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                    os.write(vlcPayload);
+                    os.flush();
+                } catch (Exception ignored) { }
+            });
+            srv.start();
+            OnDemandModules.MAVEN_LIBVLC_AAR = "http://127.0.0.1:" + port + "/libvlc-all-3.6.2.aar";
+            OnDemandModules.InstallResult vres = OnDemandModules.installModule(ctx, OnDemandModules.MOD_LIBVLC, null);
+            assertTrue("On-demand libVLC install must succeed: " + vres.message, vres.success);
+            assertTrue(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_LIBVLC));
+            assertTrue(OnDemandModules.uninstallModule(ctx, OnDemandModules.MOD_LIBVLC));
+            assertFalse(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_LIBVLC));
+        } finally {
+            OnDemandModules.MAVEN_LIBVLC_AAR = prevVlcUrl;
+        }
+    }
+
+    @Test
+    public void sportsEvents_watchPartyHostParsing_andDownloadsPartialGuard() throws Exception {
+        long now = 1_700_000_000L;
+        String json = "{\"events\":["
+            + "{\"title\":\"Team A vs Team B\",\"league\":\"Champions\",\"sport\":\"Football\",\"start\":" + (now - 300) + ",\"end\":" + (now + 3600) + ",\"links\":[{\"name\":\"HD\",\"url\":\"https://example.com/live1\"}]},"
+            + "{\"title\":\"Team C vs Team D\",\"league\":\"NBA\",\"sport\":\"Basketball\",\"start\":" + (now + 7200) + ",\"end\":" + (now + 10800) + ",\"links\":[{\"name\":\"SD\",\"url\":\"https://example.com/live2\"}]}"
+            + "]}";
+        java.util.List<Sources.SportEvent> events = Sources.parseEvents(json, now);
+        assertEquals(2, events.size());
+        assertTrue(events.get(0).isLive(now));
+        assertEquals("Team A vs Team B", events.get(0).title);
+        assertEquals(1, events.get(0).links.size());
+
+        kotlin.Pair<String, Integer> p1 = LocalWatchPartyManager.parseHostAndPort("192.168.1.25", 45888);
+        assertEquals("192.168.1.25", p1.getFirst());
+        assertEquals(Integer.valueOf(45888), p1.getSecond());
+        kotlin.Pair<String, Integer> p2 = LocalWatchPartyManager.parseHostAndPort("http://192.168.1.40:49123/room", 45888);
+        assertEquals("192.168.1.40", p2.getFirst());
+        assertEquals(Integer.valueOf(49123), p2.getSecond());
+
+        Downloads.Item it = new Downloads.Item();
+        it.id = "partial_test";
+        it.kind = "file";
+        it.status = "running";
+        it.from = new long[]{0L, 1_000_000L};
+        it.pos = new long[]{1024L, 1_500_000L};
+        it.to = new long[]{999_999L, 1_999_999L};
+        it.out = "/tmp/nonexistent_partial_guard.mp4";
+        assertFalse("Must require >=16KB contiguous from byte 0", Downloads.hasPlayableData(it));
     }
 
     // 29. #3 External & Updateable JSON Extractors: Sync Repo, Regex Extraction, and Kid Profile Protection
@@ -1653,7 +1724,10 @@ public class NexusFeaturesTest {
     public void externalExtractors_syncRemoteJson_extractMedia_andEnforceKidSafety() throws Exception {
         ExternalExtractors.resetToBuiltInDefaults();
         List<ExternalExtractors.ExtractorDef> base = ExternalExtractors.all(true);
-        assertTrue("Built-in extractors should populate Doramas/Anime/Hentai", base.size() >= 6);
+        assertTrue("Built-in extractors should populate Doramas/Anime", base.size() >= 5);
+        for (ExternalExtractors.ExtractorDef d : base) {
+            assertFalse("Built-in hentai_uncensored must remain removed", "hentai_uncensored".equals(d.id));
+        }
 
         // Remote JSON update over local HTTP ServerSocket
         String remoteJson = "{"
@@ -1667,6 +1741,13 @@ public class NexusFeaturesTest {
             + "\"domains\":[\"kstream.example.org\"],"
             + "\"titleRegex\":\"<h1>([^<]+)</h1>\","
             + "\"mediaRegex\":" + JSONObject.quote("(https://cdn\\.example\\.org/[^\"']+\\.m3u8)")
+            + "},{"
+            + "\"id\":\"custom_nsfw_test\","
+            + "\"name\":\"NSFW Test\","
+            + "\"category\":\"other\","
+            + "\"nsfw\":true,"
+            + "\"domains\":[\"adult-test.example.org\"],"
+            + "\"mediaRegex\":" + JSONObject.quote("(https://cdn\\.example\\.org/[^\"']+\\.mp4)")
             + "}]}";
         try (ServerSocket ss = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
             int port = ss.getLocalPort();
@@ -1689,7 +1770,7 @@ public class NexusFeaturesTest {
 
             ExternalExtractors.SyncResult sr = ExternalExtractors.syncRepository("http://127.0.0.1:" + port + "/repo.json");
             assertTrue("Sync from remote JSON must succeed", sr.success);
-            assertEquals(1, sr.addedOrUpdated);
+            assertEquals(2, sr.addedOrUpdated);
         }
 
         String sampleHtml = "<html><h1>Goblin Cap 1</h1><video src=\"https://cdn.example.org/hls/ep1/master.m3u8\"></video></html>";
@@ -1703,11 +1784,12 @@ public class NexusFeaturesTest {
         // Kid mode must hide NSFW extractors AND block extraction
         Profiles.Profile kid = Profiles.create("Kids", 1, "", true, "");
         Profiles.switchTo(kid.id);
+        // Hentai built-in extractor was intentionally removed; verify Kid Mode still blocks synced NSFW extractors
         for (ExternalExtractors.ExtractorDef def : ExternalExtractors.all(true)) {
             assertFalse("Kid profile must never see NSFW extractors", def.nsfw);
         }
         ExternalExtractors.ExtractionResult adultTry = ExternalExtractors.extractMedia(
-            "https://hentaila.io/ver/1",
+            "https://adult-test.example.org/ver/1",
             "<video src=\"https://cdn.example.org/a.mp4\"></video>"
         );
         assertTrue(adultTry.matched);
@@ -1840,33 +1922,21 @@ public class NexusFeaturesTest {
         }
     }
 
-    // 32. All 11 Hentai Web Providers Surfacing, Search URLs, OfflineCache adult flag & Kid Mode Blocking
+    // 32. Hentai removed from UI/Catalog/Built-in Extractors while Kid Mode still strictly blocks adult items
     @Test
     public void hentaiProviders_allElevenAvailableInTitleAndExtractors_andBlockedInKidMode() {
+        ExternalExtractors.resetToBuiltInDefaults();
         Profiles.Profile adult = Profiles.create("AdultTester", 0, "", false, "");
         Profiles.switchTo(adult.id);
         assertFalse(AdultSection.isBlockedForCurrentProfile());
 
-        List<Sites.Site> hentaiSites = AdultSection.allHentaiSites();
-        assertEquals("All 11 Hentai web providers must be listed", 11, hentaiSites.size());
+        // Catalog hentaiAnime must return empty now that Hentai option is removed
+        assertTrue("Catalog.hentaiAnime must return empty list", Catalog.hentaiAnime("", false, false).isEmpty());
 
-        String[] expectedHosts = new String[]{
-            "uncensoredhentai.xxx", "tuhentaionline.com", "hentaird.tv", "hentaila.io",
-            "hentaiplay.net", "hentaitk.net", "hentaihaven.xxx", "hentaimama.io",
-            "watchhentai.net", "ver-hentai.online", "hentaila.tv"
-        };
-        for (String h : expectedHosts) {
-            boolean foundSite = false;
-            for (Sites.Site s : hentaiSites) {
-                if (s.url != null && s.url.toLowerCase(java.util.Locale.ROOT).contains(h)) {
-                    foundSite = true;
-                    break;
-                }
-            }
-            assertTrue("Missing Hentai provider host in AdultSection: " + h, foundSite);
-            ExternalExtractors.ExtractorDef extDef = ExternalExtractors.matchForUrl("https://" + h + "/ver/demo-1");
-            assertNotNull("ExternalExtractors must match Hentai domain: " + h, extDef);
-            assertTrue("Hentai extractor must be tagged nsfw: " + h, extDef.nsfw);
+        // Built-in ExternalExtractors must no longer include Hentai providers
+        for (ExternalExtractors.ExtractorDef d : ExternalExtractors.all(true)) {
+            assertFalse("hentai_uncensored must be removed from ExternalExtractors", "hentai_uncensored".equals(d.id));
+            assertFalse("CAT_HENTAI must be removed from ExternalExtractors", ExternalExtractors.CAT_HENTAI.equals(d.category));
         }
 
         Catalog.Title hentaiTitle = new Catalog.Title();
@@ -1878,11 +1948,6 @@ public class NexusFeaturesTest {
         hentaiTitle.genres = "Hentai, Animation";
         assertTrue(AdultSection.isHentaiTitle(hentaiTitle));
 
-        String laSearch = AdultSection.searchUrl("https://hentaila.io/genero/hentai-sin-censura/", "Demo OVA (Sin Censura)");
-        assertTrue(laSearch.startsWith("https://hentaila.io/directorio?q="));
-        String uhSearch = AdultSection.searchUrl("https://uncensoredhentai.xxx/", "Demo OVA");
-        assertTrue(uhSearch.startsWith("https://uncensoredhentai.xxx/?s="));
-
         // Verify OfflineCache preserves t.adult flag cleanly
         JSONObject serialized = OfflineCache.titleToJson(hentaiTitle);
         Catalog.Title restored = OfflineCache.titleFromJson(serialized);
@@ -1890,7 +1955,7 @@ public class NexusFeaturesTest {
         assertTrue("OfflineCache must preserve adult=true", restored.adult);
         assertTrue(AdultSection.isHentaiTitle(restored));
 
-        // Verify Kid Mode strictly blocks all Hentai providers AND finishes TitleActivity immediately
+        // Verify Kid Mode strictly blocks all adult titles AND finishes TitleActivity immediately
         Profiles.Profile kid = Profiles.create("KidSafe", 1, "", true, "");
         Profiles.switchTo(kid.id);
         assertTrue(AdultSection.isBlockedForCurrentProfile());
@@ -1906,6 +1971,46 @@ public class NexusFeaturesTest {
         org.robolectric.android.controller.ActivityController<TitleActivity> tc =
             org.robolectric.Robolectric.buildActivity(TitleActivity.class, titleIn).create();
         assertTrue("TitleActivity must finish immediately when opening Hentai under Kid Mode", tc.get().isFinishing());
+    }
+
+    @Test
+    public void appLanguages_translationPacks_andPlayerChooser_workCorrectly() throws Exception {
+        // Exact 100 unique languages ordered rank 1..100
+        assertEquals(100, AppLanguages.ALL.size());
+        java.util.Set<Integer> ranks = new java.util.HashSet<>();
+        java.util.Set<String> tags = new java.util.HashSet<>();
+        for (AppLanguages.LangInfo li : AppLanguages.ALL) {
+            assertTrue("Duplicate rank: " + li.rank, ranks.add(li.rank));
+            assertTrue("Rank out of range: " + li.rank, li.rank >= 1 && li.rank <= 100);
+            assertTrue("Duplicate BCP-47 tag: " + li.bcp47, tags.add(li.bcp47));
+        }
+        assertFalse(AppLanguages.filter("español").isEmpty());
+        assertFalse(AppLanguages.filter("mandarín").isEmpty());
+        assertFalse(AppLanguages.filter("ja").isEmpty());
+
+        // Translation pack file/list/delete lifecycle
+        Context ctx = ApplicationProvider.getApplicationContext();
+        OnDemandModules.uninstallModule(ctx, OnDemandModules.MOD_TRANSLATE);
+        assertTrue(OnDemandModules.listInstalledTranslationPacks(ctx).isEmpty());
+        java.io.File pack = OnDemandModules.translationPackFile(ctx, "es");
+        if (pack.getParentFile() != null) pack.getParentFile().mkdirs();
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(pack)) {
+            fos.write("{\"entries\":{\"Action\":\"Acción\",\"Adventure\":\"Aventura\",\"Comedy\":\"Comedia\"}}".getBytes(StandardCharsets.UTF_8));
+        }
+        assertTrue(OnDemandModules.hasTranslationPack(ctx, "es"));
+        assertTrue(OnDemandModules.listInstalledTranslationPacks(ctx).contains("es"));
+        assertTrue(OnDemandModules.isInstalled(ctx, OnDemandModules.MOD_TRANSLATE));
+        assertTrue(OnDemandModules.deleteTranslationPack(ctx, "es"));
+        assertFalse(OnDemandModules.hasTranslationPack(ctx, "es"));
+
+        // PlayerChooser preferences
+        PlayerChooser.savePreference(PlayerChooser.ENGINE_EXO);
+        assertEquals(PlayerChooser.ENGINE_EXO, PlayerChooser.savedPreference());
+        PlayerChooser.savePreference(PlayerChooser.ENGINE_VLC);
+        assertEquals(PlayerChooser.ENGINE_VLC, PlayerChooser.savedPreference());
+        PlayerChooser.savePreference("invalid");
+        assertEquals(PlayerChooser.ENGINE_ASK, PlayerChooser.savedPreference());
+        assertNotNull(PlayerChooser.prefLabel(ctx));
     }
 
     // 33. IPTV-org Spain EPG (es.xml) Preset, Failover & Spanish Accent/tvg-id Normalization
@@ -2032,16 +2137,13 @@ public class NexusFeaturesTest {
 
         // VOD stream while buffering (duration UNSET, not live dynamic) must NOT show LIVE
         assertFalse(PlayerActivity.computeIsLive(false, false, false, "https://cdn.example.com/hls/vod.m3u8", false, false, androidx.media3.common.C.TIME_UNSET, false, false));
-        // LibVLC before ready must NOT prematurely show LIVE
-        assertFalse(PlayerActivity.computeIsLive(false, false, false, "https://cdn.example.com/hls/vod.m3u8", true, false, androidx.media3.common.C.TIME_UNSET, false, false));
         // Finite VOD with duration > 0 must NEVER show LIVE
         assertFalse(PlayerActivity.computeIsLive(false, false, false, "https://cdn.example.com/hls/vod.m3u8", false, false, 5_400_000L, true, true));
 
-        // Real IPTV, real YouTube Live, real ExoPlayer live+dynamic HLS, and ready LibVLC live stream MUST show LIVE
+        // Real IPTV, real YouTube Live, and real ExoPlayer live+dynamic HLS MUST show LIVE
         assertTrue(PlayerActivity.computeIsLive(true, false, false, "http://iptv.example.net/live/101.m3u8", false, false, androidx.media3.common.C.TIME_UNSET, false, false));
         assertTrue(PlayerActivity.computeIsLive(false, true, false, "https://manifest.googlevideo.com/api/manifest/hls_playlist/master.m3u8", false, false, androidx.media3.common.C.TIME_UNSET, false, false));
         assertTrue(PlayerActivity.computeIsLive(false, false, false, "https://live.example.org/hls/stream.m3u8", false, false, androidx.media3.common.C.TIME_UNSET, true, true));
-        assertTrue(PlayerActivity.computeIsLive(false, false, false, "https://live.example.org/hls/stream.m3u8", true, true, androidx.media3.common.C.TIME_UNSET, false, false));
     }
 
     // 36. Bot / Captcha Verification Detection & Support Host Whitelist (pause & auto-resume)
@@ -3542,9 +3644,9 @@ public class NexusFeaturesTest {
     // 57. Regression: TextTranslator DeepSeek audit fixes (PT/FR detection, meaningful filter, GPU server endpoint)
     @Test
     public void textTranslator_detectsPortugueseFrench_filtersMeaningless_andGpuServerMode() throws Exception {
-        assertEquals(com.google.mlkit.nl.translate.TranslateLanguage.PORTUGUESE,
+        assertEquals("pt",
             TextTranslator.detectSourceLang("Não posso fazer isso também, você sabe?", "auto"));
-        assertEquals(com.google.mlkit.nl.translate.TranslateLanguage.FRENCH,
+        assertEquals("fr",
             TextTranslator.detectSourceLang("Je ne suis pas dans la maison avec lui", "auto"));
 
         assertFalse("Ellipsis must not be translated", TextTranslator.hasMeaningfulText("…"));

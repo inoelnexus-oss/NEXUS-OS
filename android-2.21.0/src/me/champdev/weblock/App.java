@@ -23,8 +23,68 @@ public class App extends Application {
 
     static boolean slowNet() { return NetSpeedGuard.isUltraSlow(); }
 
-    /** UI text in the phone's or TV's language (res/values-xx/strings_*.xml, English otherwise), with format arguments. */
-    static String t(int id, Object... args) { return args.length == 0 ? app.getString(id) : app.getString(id, args); }
+    private static volatile android.content.Context localizedCtx;
+    private static volatile String localizedTag = "";
+
+    static String selectedLanguageTag() {
+        return prefs == null ? AppLanguages.AUTO : prefs.getString(AppLanguages.PREF_APP_LANG, AppLanguages.AUTO);
+    }
+
+    static AppLanguages.LangInfo currentLanguageInfo() {
+        return AppLanguages.resolve(selectedLanguageTag());
+    }
+
+    static String currentLanguageCode() {
+        return currentLanguageInfo().translateCode;
+    }
+
+    static void setSelectedLanguage(String tag) {
+        String clean = (tag == null || tag.trim().isEmpty()) ? AppLanguages.AUTO : tag.trim();
+        if (prefs != null) prefs.edit().putString(AppLanguages.PREF_APP_LANG, clean).apply();
+        localizedCtx = null;
+        localizedTag = "";
+        TextTranslator.invalidateCacheForLangChange();
+    }
+
+    static android.content.Context wrapContext(android.content.Context base) {
+        if (base == null) return null;
+        android.content.SharedPreferences sp = prefs != null ? prefs
+            : base.getSharedPreferences("fmhyplay", MODE_PRIVATE);
+        String tag = sp.getString(AppLanguages.PREF_APP_LANG, AppLanguages.AUTO);
+        if (AppLanguages.AUTO.equalsIgnoreCase(tag) || tag.trim().isEmpty()) {
+            return base;
+        }
+        AppLanguages.LangInfo info = AppLanguages.findByTag(tag);
+        String effTag = info != null ? info.bcp47 : tag.trim();
+        java.util.Locale locale = java.util.Locale.forLanguageTag(effTag);
+        if (locale.getLanguage() == null || locale.getLanguage().isEmpty()) return base;
+        java.util.Locale.setDefault(locale);
+        Configuration cfg = new Configuration(base.getResources().getConfiguration());
+        cfg.setLocale(locale);
+        return base.createConfigurationContext(cfg);
+    }
+
+    private static android.content.Context getLocalizedAppContext() {
+        if (app == null) return null;
+        String sel = selectedLanguageTag();
+        if (AppLanguages.AUTO.equalsIgnoreCase(sel) || sel.trim().isEmpty()) {
+            return app;
+        }
+        if (localizedCtx != null && sel.equals(localizedTag)) {
+            return localizedCtx;
+        }
+        android.content.Context wrapped = wrapContext(app);
+        localizedCtx = wrapped != null ? wrapped : app;
+        localizedTag = sel;
+        return localizedCtx;
+    }
+
+    /** UI text in the user's selected language (or device language when Auto), with format arguments. */
+    static String t(int id, Object... args) {
+        android.content.Context c = getLocalizedAppContext();
+        if (c == null) return "";
+        return args.length == 0 ? c.getString(id) : c.getString(id, args);
+    }
 
     /**
      * Active region selection mode in Settings ("-" = All countries / Global default,
@@ -102,12 +162,18 @@ public class App extends Application {
         return false;
     }
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(wrapContext(base));
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         app = this;
         System.setProperty("http.keepAlive", "true");
         System.setProperty("http.maxConnections", "12");
         prefs = getSharedPreferences("fmhyplay", MODE_PRIVATE);   // the name from before the rename: changing it would wipe everyone's settings
+        localizedCtx = null;
+        localizedTag = "";
         Update.schedule(this, false);   // the hourly check, with the app closed too
         // The TV and Android builds each carry a "flavor" asset; anything else (old builds) guesses from the device
         try (java.io.InputStream in = getAssets().open("flavor")) { byte[] b = new byte[16]; flavor = new String(b, 0, Math.max(0, in.read(b))).trim(); } catch (java.io.IOException ignored) { }

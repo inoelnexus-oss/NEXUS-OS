@@ -1216,8 +1216,7 @@ final class AddonPlayHelper {
         String uri = it.out.startsWith("content://") ? it.out : Uri.fromFile(new java.io.File(it.out)).toString();
         a.startActivity(PlayerActivity.open(a, uri, false, new java.util.HashMap<>(), new ArrayList<>(), it.name)
             .putExtra("mime", Downloads.mimeOf(it.ext))
-            .putExtra("localFile", true)
-            .putExtra("useVlc", true));
+            .putExtra("localFile", true));
     }
 
     /** Starts or reuses a P2P torrent download and simultaneously streams it live inside PlayerActivity via TorrentStreamServer. */
@@ -1244,7 +1243,6 @@ final class AddonPlayHelper {
             Toast.makeText(a, "▶⬇ " + App.t(R.string.torrent_watch_now) + "…", Toast.LENGTH_SHORT).show();
             a.startActivity(PlayerActivity.open(a, streamUrl, false, new java.util.HashMap<>(), new ArrayList<>(), it.name)
                 .putExtra("mime", "")
-                .putExtra("useVlc", true)
                 .putExtra("torrentItemId", it.id));
         } catch (Exception e) {
             Toast.makeText(a, App.t(R.string.dl_added, it.name), Toast.LENGTH_SHORT).show();

@@ -67,7 +67,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
  */
 final class Downloads {
     static final String TAG = "Downloads";
-    static final int DEFAULT_CONNS = 12, MAX_CONNS = 24, PARALLEL = 2;
+    static final int DEFAULT_CONNS = 16, MAX_CONNS = 24, PARALLEL = 2;
 
     static int maxParallelDownloads() {
         return NexusVipEntitlements.maxDownloadThreads(App.app);
@@ -801,6 +801,7 @@ final class Downloads {
             version++;
             DownloadService.start(App.app);
             it.thread = new Thread(() -> run(it), "download-" + it.id);
+            it.thread.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.MAX_PRIORITY - 1));
             it.thread.start();
         }
         if (running > 0 && !ticking) { ticking = true; ui.postDelayed(Downloads::tick, 900); }
@@ -834,7 +835,8 @@ final class Downloads {
                 .append("  ·  ").append(Formatter.formatFileSize(App.app, it.speed)).append("/s");
         }
         if (running == 0) { ticking = false; return; }
-        if (++saveTick % 3 == 0) save();
+        save();
+        saveTick++;
         int pct = pctSum / running;
         String rate = Formatter.formatFileSize(App.app, totalSpeed) + "/s";
         String title = running == 1 && primary != null
@@ -892,7 +894,7 @@ final class Downloads {
     // ---- Plain file: high-speed parallel byte ranges with true format detection ----
 
     private static void probe(Item it) throws IOException {
-        HttpURLConnection c = connect(it, it.url, 0, -1);
+        HttpURLConnection c = connect(it, it.url, 0, 16383);
         try {
             int code = c.getResponseCode();
             long len = -1;
@@ -950,6 +952,7 @@ final class Downloads {
             probe(it);
             if (it.kind.equals("hls")) { hls(it); return; }
             if (it.kind.equals("dash")) { dash(it); return; }
+            save();
         }
         Sink sink = Sink.open(it);
         try {
@@ -969,6 +972,7 @@ final class Downloads {
                     }
                     it.conns--;
                 }, "download-" + it.id + "-" + p);
+                workers[p].setPriority(Math.min(Thread.MAX_PRIORITY, Thread.MAX_PRIORITY - 1));
                 workers[p].start();
             }
             for (Thread w : workers) if (w != null) w.join();
@@ -981,7 +985,7 @@ final class Downloads {
     }
 
     private static void part(Item it, Sink sink, int p, Throwable[] failed) throws IOException {
-        byte[] buf = new byte[128 * 1024];
+        byte[] buf = new byte[256 * 1024];
         int tries = 0;
         while (true) {
             if (it.stop || failed[0] != null) throw new Stopped();
@@ -992,7 +996,16 @@ final class Downloads {
             try {
                 c = connect(it, it.url, ranged ? from : -1, to);
                 int code = c.getResponseCode();
+                if (code == 403 || code == 410) {
+                    throw new IOException("Enlace caducado (HTTP " + code + ") · " + it.percent() + "% guardado");
+                }
+                if (code == 416 && from > 0 && to >= 0 && from > to) {
+                    return;
+                }
                 if (ranged ? code != 206 : code != 200 && code != 206) {
+                    if (ranged && code == 200 && from > 0) {
+                        throw new IOException("Servidor no permite reanudar (HTTP 200) · " + it.percent() + "% guardado");
+                    }
                     throw new IOException("HTTP " + code + (ranged ? " (range unsupported)" : ""));
                 }
                 InputStream in = c.getInputStream();
@@ -1011,10 +1024,13 @@ final class Downloads {
             } catch (Stopped e) {
                 throw e;
             } catch (IOException e) {
+                String msg = e.getMessage() == null ? "" : e.getMessage();
+                if (msg.contains("Enlace caducado") || msg.contains("no permite reanudar")) throw e;
                 if (++tries > 6) throw e;
                 nap(500L * tries, it);
             } finally {
                 if (c != null) c.disconnect();
+                try { save(); } catch (Throwable ignored) { }
             }
         }
     }
@@ -1237,13 +1253,17 @@ final class Downloads {
         int conns = connections();
         ExecutorService pool = Executors.newFixedThreadPool(conns);
         try {
-            long pos = 0;
+            long pos = it.segDone > 0 && it.done > 0 ? it.done : 0L;
             if (!dp.video.directUrl.isEmpty() && vUrls.size() == 1) {
-                downloadSingleToSink(it, dp.video.directUrl, vsink, true);
-                it.segDone = 1;
+                if (it.segDone == 0) {
+                    downloadSingleToSink(it, dp.video.directUrl, vsink, true);
+                    it.segDone = 1;
+                }
             } else {
                 ArrayDeque<Future<byte[]>> ahead = new ArrayDeque<>();
-                int next = 0, depth = conns * 3;
+                int next = Math.max(0, Math.min(it.segDone, vUrls.size()));
+                if (next == 0) { pos = 0L; it.done = 0L; it.segDone = 0; }
+                int depth = conns * 3;
                 it.conns = conns;
                 while (next < vUrls.size() || !ahead.isEmpty()) {
                     if (it.stop) throw new Stopped();
@@ -1261,7 +1281,7 @@ final class Downloads {
                     pos += data.length;
                     it.done = pos;
                     it.segDone++;
-                    it.total = it.done * it.segs / Math.max(1, it.segDone);
+                    it.total = Math.max(it.done + it.aDone, it.done * it.segs / Math.max(1, it.segDone));
                 }
             }
             if (!aUrls.isEmpty()) {
@@ -1269,12 +1289,16 @@ final class Downloads {
                 Sink asink = Sink.open(afile);
                 try {
                     if (!dp.audio.directUrl.isEmpty() && aUrls.size() == 1) {
-                        downloadSingleToSink(it, dp.audio.directUrl, asink, false);
-                        it.aSegDone = 1;
+                        if (it.aSegDone == 0) {
+                            downloadSingleToSink(it, dp.audio.directUrl, asink, false);
+                            it.aSegDone = 1;
+                        }
                     } else {
-                        long apos = 0;
+                        long apos = it.aSegDone > 0 && it.aDone > 0 ? it.aDone : 0L;
+                        int next = Math.max(0, Math.min(it.aSegDone, aUrls.size()));
+                        if (next == 0) { apos = 0L; it.aDone = 0L; it.aSegDone = 0; }
                         ArrayDeque<Future<byte[]>> ahead = new ArrayDeque<>();
-                        int next = 0, depth = conns * 3;
+                        int depth = conns * 3;
                         while (next < aUrls.size() || !ahead.isEmpty()) {
                             if (it.stop) throw new Stopped();
                             while (next < aUrls.size() && ahead.size() < depth) {
@@ -1295,6 +1319,7 @@ final class Downloads {
                     }
                     asink.finish();
                 } finally {
+                    try { asink.ch.force(false); } catch (IOException ignored) { }
                     asink.close();
                 }
                 it.total = it.done + it.aDone;
@@ -1306,7 +1331,9 @@ final class Downloads {
             }
         } finally {
             pool.shutdownNow();
+            try { vsink.ch.force(false); } catch (IOException ignored) { }
             vsink.close();
+            try { save(); } catch (Throwable ignored) { }
         }
     }
 
@@ -2638,8 +2665,12 @@ final class Downloads {
     /** Returns true if enough media bytes exist on disk (even for paused/failed HLS, .m3u8, DASH, or Torrent) to play immediately. */
     static boolean hasPlayableData(Item it) {
         if (it == null) return false;
-        if ("done".equals(it.status)) return !it.out.isEmpty();
+        if ("done".equals(it.status)) return it.out != null && !it.out.isEmpty();
         if ("torrent".equals(it.kind)) return TorrentEngine.hasPlayablePartial(it);
+        if ("file".equals(it.kind) && it.pos != null && it.pos.length > 0 && it.from != null && it.from.length > 0) {
+            // Ensure contiguous data starting from byte 0 exists before allowing progressive playback
+            if ((it.pos[0] - it.from[0]) < 16 * 1024) return false;
+        }
         File v = tmp(it, "v");
         if (v.exists() && v.length() >= 16 * 1024) return true;
         if (it.out != null && !it.out.isEmpty()) {

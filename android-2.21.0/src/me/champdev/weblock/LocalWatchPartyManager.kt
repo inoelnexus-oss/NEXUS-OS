@@ -144,11 +144,65 @@ object LocalWatchPartyManager {
     @Volatile private var tcpServer: ServerSocket? = null
     @Volatile private var udpSocket: DatagramSocket? = null
     @Volatile private var btServer: BluetoothServerSocket? = null
+    @Volatile private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     @Volatile private var localDisplayName: String = "Usuario"
     @Volatile private var currentTitle: String = ""
     @Volatile private var currentRoomLabel: String = ""
     @Volatile private var appCtx: Context? = null
     @Volatile private var stateSupplier: (() -> Pair<Long, Boolean>)? = null
+
+    /** Parses '192.168.1.10', '192.168.1.10:45930', or 'http://192.168.1.10:45930' cleanly. */
+    @JvmStatic fun parseHostAndPort(raw: String, defaultPort: Int = TCP_PORT): Pair<String, Int>? {
+        val cleaned = raw.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore("/")
+            .trim()
+        if (cleaned.isEmpty()) return null
+        val idx = cleaned.lastIndexOf(':')
+        return if (idx > 0 && idx < cleaned.length - 1) {
+            val host = cleaned.substring(0, idx).trim()
+            val port = cleaned.substring(idx + 1).trim().toIntOrNull()
+            if (host.isEmpty() || port == null || port !in 1..65535) null else Pair(host, port)
+        } else {
+            Pair(cleaned, defaultPort)
+        }
+    }
+
+    private fun acquireMulticastLock(ctx: Context) {
+        try {
+            if (multicastLock == null) {
+                val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                multicastLock = wm?.createMulticastLock("nexus_watch_party_udp")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (multicastLock?.isHeld == false) multicastLock?.acquire()
+        } catch (_: Throwable) { }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            if (multicastLock?.isHeld == true) multicastLock?.release()
+        } catch (_: Throwable) { }
+    }
+
+    private fun broadcastAddresses(): List<InetAddress> {
+        val out = LinkedHashSet<InetAddress>()
+        try { out.add(InetAddress.getByName("255.255.255.255")) } catch (_: Throwable) { }
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                for (ia in iface.interfaceAddresses) {
+                    val b = ia.broadcast
+                    if (b is Inet4Address) out.add(b)
+                }
+            }
+        } catch (_: Throwable) { }
+        return out.toList()
+    }
 
     @JvmStatic fun addListener(l: Listener) {
         if (!listeners.contains(l)) listeners.add(l)
@@ -282,6 +336,7 @@ object LocalWatchPartyManager {
 
     @JvmStatic fun startHost(ctx: Context, title: String, enableWifi: Boolean = true, enableBt: Boolean = true) {
         leave()
+        msgHistory.clear()
         appCtx = ctx.applicationContext
         localDisplayName = resolveDisplayName(ctx)
         currentTitle = title.trim()
@@ -290,11 +345,12 @@ object LocalWatchPartyManager {
         isHostFlag.set(true)
 
         val ip = getLocalIpv4()
-        currentRoomLabel = if (ip.isNotEmpty()) "Sala Local · $ip:$TCP_PORT" else "Sala Local (Wi-Fi/BT)"
+        currentRoomLabel = if (ip.isNotEmpty()) "$ip:$TCP_PORT" else "Wi-Fi/BT"
         postStatus()
-        postSystemMessage("Sala creada por $localDisplayName" + if (ip.isNotEmpty()) " · IP: $ip" else "")
+        postSystemMessage("Sala creada · $localDisplayName" + if (ip.isNotEmpty()) " ($ip)" else "")
 
         if (enableWifi) {
+            acquireMulticastLock(ctx)
             ioExec.execute { runTcpServer(gen) }
             ioExec.execute { runUdpBeacon(gen) }
         }
@@ -305,25 +361,28 @@ object LocalWatchPartyManager {
     }
 
     @JvmStatic fun joinWifi(ctx: Context, hostIp: String, port: Int = TCP_PORT) {
-        val cleanIp = hostIp.trim()
-        if (cleanIp.isEmpty()) {
-            postError("Ingresa una IP válida de la sala local.")
+        val parsed = parseHostAndPort(hostIp, port)
+        if (parsed == null) {
+            postError("IP inválida")
             return
         }
+        val cleanIp = parsed.first
+        val targetPort = parsed.second
         leave()
+        msgHistory.clear()
         appCtx = ctx.applicationContext
         localDisplayName = resolveDisplayName(ctx)
         val gen = sessionGen.incrementAndGet()
         active.set(true)
         isHostFlag.set(false)
-        currentRoomLabel = "Conectando a $cleanIp…"
+        currentRoomLabel = "Conectando · $cleanIp"
         postStatus()
 
         ioExec.execute {
             try {
                 val sock = Socket()
-                sock.connect(InetSocketAddress(cleanIp, port), 5000)
                 sock.tcpNoDelay = true
+                sock.connect(InetSocketAddress(cleanIp, targetPort), 6000)
                 if (gen != sessionGen.get()) {
                     try { sock.close() } catch (_: Throwable) {}
                     return@execute
@@ -343,7 +402,7 @@ object LocalWatchPartyManager {
             } catch (t: Throwable) {
                 if (gen == sessionGen.get()) {
                     Log.w(TAG, "Wi-Fi join failed: ${t.message}")
-                    postError("No se pudo conectar a $cleanIp:$port (${t.message ?: "error"})")
+                    postError("No se pudo conectar a $cleanIp:$targetPort")
                     leave()
                 }
             }
@@ -409,23 +468,45 @@ object LocalWatchPartyManager {
     @JvmStatic fun discoverRoomsWifi(timeoutMs: Long = 2200L, onResult: (List<DiscoveredRoom>) -> Unit) {
         ioExec.execute {
             val found = LinkedHashMap<String, DiscoveredRoom>()
+            val ctx = appCtx
+            if (ctx != null) acquireMulticastLock(ctx)
             var sock: DatagramSocket? = null
             try {
-                sock = DatagramSocket(UDP_DISCOVERY_PORT).apply {
+                // Must set reuseAddress BEFORE bind() so it shares UDP_DISCOVERY_PORT reliably on Android.
+                sock = DatagramSocket(null).apply {
                     reuseAddress = true
-                    soTimeout = 450
+                    broadcast = true
+                    soTimeout = 350
+                    bind(InetSocketAddress(UDP_DISCOVERY_PORT))
                 }
+                val probe = JSONObject()
+                    .put("magic", DISCOVERY_MAGIC)
+                    .put("t", "DISCOVER")
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                val bcasts = broadcastAddresses()
+                for (addr in bcasts) {
+                    try { sock.send(DatagramPacket(probe, probe.size, addr, UDP_DISCOVERY_PORT)) } catch (_: Throwable) { }
+                }
+                val myIp = getLocalIpv4()
                 val buf = ByteArray(1024)
                 val endAt = System.currentTimeMillis() + timeoutMs
+                var lastProbeAt = System.currentTimeMillis()
                 while (System.currentTimeMillis() < endAt) {
+                    if (System.currentTimeMillis() - lastProbeAt >= 800L) {
+                        lastProbeAt = System.currentTimeMillis()
+                        for (addr in bcasts) {
+                            try { sock.send(DatagramPacket(probe, probe.size, addr, UDP_DISCOVERY_PORT)) } catch (_: Throwable) { }
+                        }
+                    }
                     try {
                         val pkt = DatagramPacket(buf, buf.size)
                         sock.receive(pkt)
                         val txt = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
                         val obj = JSONObject(txt)
-                        if (obj.optString("magic") == DISCOVERY_MAGIC) {
+                        if (obj.optString("magic") == DISCOVERY_MAGIC && obj.optString("t") != "DISCOVER") {
                             val ip = pkt.address?.hostAddress.orEmpty()
-                            if (ip.isNotEmpty() && ip != getLocalIpv4()) {
+                            if (ip.isNotEmpty() && ip != myIp && ip != "127.0.0.1") {
                                 found[ip] = DiscoveredRoom(
                                     ip = ip,
                                     port = obj.optInt("port", TCP_PORT),
@@ -436,13 +517,13 @@ object LocalWatchPartyManager {
                             }
                         }
                     } catch (_: SocketTimeoutException) {
-                        // keep scanning until deadline
-                    } catch (_: Throwable) {
-                    }
+                        // continue listening until deadline
+                    } catch (_: Throwable) { }
                 }
             } catch (_: Throwable) {
             } finally {
-                try { sock?.close() } catch (_: Throwable) {}
+                try { sock?.close() } catch (_: Throwable) { }
+                if (!active.get()) releaseMulticastLock()
             }
             val list = found.values.toList()
             mainHandler.post { onResult(list) }
@@ -456,12 +537,13 @@ object LocalWatchPartyManager {
         currentRoomLabel = ""
         heartbeatExec?.shutdownNow()
         heartbeatExec = null
-        try { tcpServer?.close() } catch (_: Throwable) {}
+        try { tcpServer?.close() } catch (_: Throwable) { }
         tcpServer = null
-        try { udpSocket?.close() } catch (_: Throwable) {}
+        try { udpSocket?.close() } catch (_: Throwable) { }
         udpSocket = null
-        try { btServer?.close() } catch (_: Throwable) {}
+        try { btServer?.close() } catch (_: Throwable) { }
         btServer = null
+        releaseMulticastLock()
         for (p in peers) p.close()
         peers.clear()
         postStatus()
@@ -542,8 +624,9 @@ object LocalWatchPartyManager {
 
     private fun runTcpServer(gen: Int) {
         try {
-            val server = ServerSocket(TCP_PORT)
+            val server = ServerSocket()
             server.reuseAddress = true
+            server.bind(InetSocketAddress(TCP_PORT))
             tcpServer = server
             while (gen == sessionGen.get()) {
                 val sock = server.accept()
@@ -559,13 +642,15 @@ object LocalWatchPartyManager {
                 ioExec.execute {
                     attachPeer(gen, conn)
                     sendHello(conn)
-                    postSystemMessage("$ip se unió por Wi-Fi")
+                    postSystemMessage("$ip conectado (Wi-Fi)")
                     sendImmediateSnapshot(conn)
                     readLoop(gen, conn)
                 }
             }
-        } catch (_: Throwable) {
-            // Expected on close()
+        } catch (t: Throwable) {
+            if (gen == sessionGen.get()) {
+                Log.w(TAG, "TCP server error: ${t.message}")
+            }
         }
     }
 
@@ -590,39 +675,64 @@ object LocalWatchPartyManager {
                 ioExec.execute {
                     attachPeer(gen, conn)
                     sendHello(conn)
-                    postSystemMessage("$label se unió por Bluetooth")
+                    postSystemMessage("$label conectado (BT)")
                     sendImmediateSnapshot(conn)
                     readLoop(gen, conn)
                 }
             }
         } catch (_: SecurityException) {
-            postSystemMessage("Bluetooth no disponible (sin permiso o desactivado). Wi-Fi activo.")
+            postSystemMessage("Permiso BT requerido · Wi-Fi activo")
         } catch (_: Throwable) {
             // Expected on close()
         }
     }
 
     private fun runUdpBeacon(gen: Int) {
+        var sock: DatagramSocket? = null
         try {
-            val sock = DatagramSocket()
-            sock.broadcast = true
+            sock = DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                soTimeout = 700
+                bind(InetSocketAddress(UDP_DISCOVERY_PORT))
+            }
             udpSocket = sock
-            val bcast = InetAddress.getByName("255.255.255.255")
+            val recvBuf = ByteArray(512)
+            var lastBeaconAt = 0L
             while (gen == sessionGen.get()) {
                 val payload = JSONObject()
                     .put("magic", DISCOVERY_MAGIC)
+                    .put("t", "BEACON")
                     .put("port", TCP_PORT)
                     .put("host", localDisplayName.take(24))
                     .put("title", currentTitle.take(64))
                     .toString()
                     .toByteArray(Charsets.UTF_8)
+
+                val now = System.currentTimeMillis()
+                if (now - lastBeaconAt >= 1500L) {
+                    lastBeaconAt = now
+                    for (addr in broadcastAddresses()) {
+                        try { sock.send(DatagramPacket(payload, payload.size, addr, UDP_DISCOVERY_PORT)) } catch (_: Throwable) { }
+                    }
+                }
+                // Respond immediately to active DISCOVER probes from nearby clients
                 try {
-                    sock.send(DatagramPacket(payload, payload.size, bcast, UDP_DISCOVERY_PORT))
-                } catch (_: Throwable) {}
-                Thread.sleep(1500)
+                    val pkt = DatagramPacket(recvBuf, recvBuf.size)
+                    sock.receive(pkt)
+                    val txt = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
+                    val obj = JSONObject(txt)
+                    if (obj.optString("magic") == DISCOVERY_MAGIC && obj.optString("t") == "DISCOVER") {
+                        val replyAddr = pkt.address ?: continue
+                        sock.send(DatagramPacket(payload, payload.size, replyAddr, pkt.port))
+                    }
+                } catch (_: SocketTimeoutException) {
+                } catch (_: Throwable) { }
             }
         } catch (_: Throwable) {
-            // Expected on interrupt/close
+            // Expected on close()
+        } finally {
+            try { sock?.close() } catch (_: Throwable) { }
         }
     }
 

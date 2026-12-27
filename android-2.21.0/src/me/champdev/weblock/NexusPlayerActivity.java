@@ -40,7 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * NEXUS Player — Reproductor Offline de Nivel PC (LibVLC + ExoPlayer),
+ * NEXUS Player — Reproductor Offline Ligero (ExoPlayer/Media3 + Reproductores externos),
  * Organizador Inteligente (Serie Reciente + Capítulos 1,2,3…, Carpetas, Fecha, Nombre, Tamaño),
  * y Hub de Música en Línea/Offline (Stremio Crunch/Flix-Music, Kodi, CloudStream, SoundCloud, Audius).
  */
@@ -48,7 +48,7 @@ public class NexusPlayerActivity extends Home {
 
     private static final String PREF_SORT = "nexus_player_sort_mode";
     private static final String PREF_VIEW_FOLDERS = "nexus_player_view_folders";
-    private static final String PREF_ENGINE = "nexus_player_engine"; // "auto", "vlc", "exo"
+    private static final String PREF_ENGINE = "nexus_player_engine"; // legacy pref kept for compatibility
     private static final String PREF_AUTO_SUBS = "nexus_player_auto_subs";
     private static final String PREF_AUTO_NEXT = "nexus_player_auto_next";
 
@@ -66,7 +66,7 @@ public class NexusPlayerActivity extends Home {
     private String selectedFolderPath = ""; // empty = list of folders
     private String videoFilter = "all"; // "all", "unwatched", "resume", "series"
     private String videoSearch = "";
-    private String preferredEngine = "auto"; // "auto", "vlc", "exo"
+    private String preferredEngine = "exo";
 
     private final List<NexusMediaOrganizer.MediaItem> allVideos = new ArrayList<>();
     private final List<NexusMediaOrganizer.MediaItem> allLocalAudio = new ArrayList<>();
@@ -79,6 +79,9 @@ public class NexusPlayerActivity extends Home {
     private String selectedArtistFilter = "";
     private String selectedPlaylistId = "";
     private int lastScannedDlVersion = -1;
+    private long lastMediaScanMs = 0L;
+    private static final long MEDIA_CACHE_STALE_MS = 5L * 60_000L;
+    private static final String MEDIA_CACHE_FILE = "nexus_media_cache.json";
     private boolean musicLoading;
     private String musicStatus = "";
     private final List<NexusMusicEngine.MusicTrack> onlineTracks = new ArrayList<>();
@@ -116,10 +119,14 @@ public class NexusPlayerActivity extends Home {
         }
         @Override public void onFallbackExternalPlayer(NexusMusicEngine.MusicTrack track) {
             if (isFinishing() || track == null) return;
-            startActivity(PlayerActivity.open(NexusPlayerActivity.this, track.directAudioUrl, false,
-                    new HashMap<>(), new ArrayList<>(), track.title)
-                .putExtra("mime", "audio/*")
-                .putExtra("forceEngine", "vlc"));
+            PlayerChooser.showEngineDialog(
+                NexusPlayerActivity.this,
+                track.directAudioUrl,
+                track.title,
+                0L,
+                "Este audio necesita un motor compatible. Descarga VLC o FFmpeg desde Módulos.",
+                null
+            );
         }
     };
 
@@ -184,9 +191,15 @@ public class NexusPlayerActivity extends Home {
         activeTab = getIntent().getIntExtra("tab", TAB_VIDEOS);
         if (activeTab < TAB_VIDEOS || activeTab > TAB_PC_PRO) activeTab = TAB_VIDEOS;
         larkSheet = new LarkMusicSheet(this, larkBridge);
+        loadMediaCacheSync();
         super.onCreate(state);
         NexusMusicEngine.ensureMusicAddonsSeeded();
-        refreshLocalMedia();
+        boolean cacheStale = allVideos.isEmpty() && allLocalAudio.isEmpty()
+            || (System.currentTimeMillis() - lastMediaScanMs) > MEDIA_CACHE_STALE_MS
+            || lastScannedDlVersion != Downloads.version;
+        if (cacheStale) {
+            refreshLocalMedia(false);
+        }
         if (activeTab == TAB_MUSIC && onlineTracks.isEmpty()) {
             loadTrendingMusicAsync();
         }
@@ -215,8 +228,11 @@ public class NexusPlayerActivity extends Home {
             col.removeCallbacks(miniTick);
             col.post(miniTick);
         }
-        if (!scanningMedia && (activeTab == TAB_VIDEOS || activeTab == TAB_MUSIC || lastScannedDlVersion != Downloads.version)) {
-            refreshLocalMedia();
+        boolean needsRescan = lastScannedDlVersion != Downloads.version
+            || (allVideos.isEmpty() && allLocalAudio.isEmpty())
+            || (System.currentTimeMillis() - lastMediaScanMs) > MEDIA_CACHE_STALE_MS;
+        if (!scanningMedia && needsRescan) {
+            refreshLocalMedia(false);
         }
     }
 
@@ -312,7 +328,13 @@ public class NexusPlayerActivity extends Home {
     }
 
     private void refreshLocalMedia() {
+        refreshLocalMedia(false);
+    }
+
+    private void refreshLocalMedia(boolean userRequested) {
+        if (scanningMedia) return;
         scanningMedia = true;
+        if (userRequested) toast("↻ Escaneando archivos…");
         final int dlVer = Downloads.version;
         App.io.execute(() -> {
             List<NexusMediaOrganizer.MediaItem> vids = NexusMediaOrganizer.scanAllVideos(this);
@@ -322,18 +344,137 @@ public class NexusPlayerActivity extends Home {
                 LocalMediaMeta.TrackMetadata m = LocalMediaMeta.extractLocalMetadata(this, a.localPath, a.uriString, a.key, a.title);
                 metaMap.put(a.key, m);
             }
+            long now = System.currentTimeMillis();
+            saveMediaCacheSync(vids, auds, now, dlVer);
             runOnUiThread(() -> {
                 scanningMedia = false;
                 lastScannedDlVersion = dlVer;
+                lastMediaScanMs = now;
                 allVideos.clear();
                 allVideos.addAll(vids);
                 allLocalAudio.clear();
                 allLocalAudio.addAll(auds);
                 localMetaCache.clear();
                 localMetaCache.putAll(metaMap);
+                if (userRequested && !isFinishing()) {
+                    toast("✓ " + vids.size() + " videos · " + auds.size() + " audios");
+                }
                 if (!isFinishing()) build();
             });
         });
+    }
+
+    private File mediaCacheFile() {
+        return new File(getFilesDir(), MEDIA_CACHE_FILE);
+    }
+
+    private boolean mediaEntryStillExists(NexusMediaOrganizer.MediaItem m) {
+        if (m == null) return false;
+        if (m.localPath != null && !m.localPath.isEmpty()) {
+            File f = new File(m.localPath);
+            return f.exists() && f.length() > 0L;
+        }
+        return m.uriString != null && !m.uriString.isEmpty();
+    }
+
+    private void loadMediaCacheSync() {
+        File f = mediaCacheFile();
+        if (!f.isFile() || f.length() < 10L) return;
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            String raw = Sites.readAll(fis);
+            org.json.JSONObject root = new org.json.JSONObject(raw);
+            lastMediaScanMs = root.optLong("scannedAt", 0L);
+            lastScannedDlVersion = root.optInt("dlVer", -1);
+            org.json.JSONArray va = root.optJSONArray("videos");
+            allVideos.clear();
+            if (va != null) {
+                for (int i = 0; i < va.length(); i++) {
+                    NexusMediaOrganizer.MediaItem m = mediaFromJson(va.optJSONObject(i));
+                    if (mediaEntryStillExists(m)) allVideos.add(m);
+                }
+            }
+            org.json.JSONArray aa = root.optJSONArray("audios");
+            allLocalAudio.clear();
+            if (aa != null) {
+                for (int i = 0; i < aa.length(); i++) {
+                    NexusMediaOrganizer.MediaItem m = mediaFromJson(aa.optJSONObject(i));
+                    if (mediaEntryStillExists(m)) allLocalAudio.add(m);
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void saveMediaCacheSync(List<NexusMediaOrganizer.MediaItem> vids, List<NexusMediaOrganizer.MediaItem> auds, long scannedAt, int dlVer) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject();
+            root.put("scannedAt", scannedAt);
+            root.put("dlVer", dlVer);
+            org.json.JSONArray va = new org.json.JSONArray();
+            for (NexusMediaOrganizer.MediaItem m : vids) va.put(mediaToJson(m));
+            org.json.JSONArray aa = new org.json.JSONArray();
+            for (NexusMediaOrganizer.MediaItem m : auds) aa.put(mediaToJson(m));
+            root.put("videos", va);
+            root.put("audios", aa);
+            File f = mediaCacheFile();
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+                fos.write(root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static org.json.JSONObject mediaToJson(NexusMediaOrganizer.MediaItem m) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("key", m.key);
+            o.put("title", m.title);
+            o.put("fileName", m.fileName);
+            o.put("folderName", m.folderName);
+            o.put("folderPath", m.folderPath);
+            o.put("seriesKey", m.seriesKey);
+            o.put("seasonNum", m.seasonNum);
+            o.put("episodeNum", m.episodeNum);
+            o.put("ext", m.ext);
+            o.put("mime", m.mime);
+            o.put("size", m.size);
+            o.put("modifiedMs", m.modifiedMs);
+            o.put("durationMs", m.durationMs);
+            o.put("width", m.width);
+            o.put("height", m.height);
+            o.put("uriString", m.uriString);
+            o.put("localPath", m.localPath);
+            o.put("sourceBadge", m.sourceBadge);
+            o.put("artist", m.artist);
+            o.put("album", m.album);
+            o.put("isAudio", m.isAudio);
+        } catch (Throwable ignored) { }
+        return o;
+    }
+
+    private static NexusMediaOrganizer.MediaItem mediaFromJson(org.json.JSONObject o) {
+        if (o == null) return null;
+        NexusMediaOrganizer.MediaItem m = new NexusMediaOrganizer.MediaItem();
+        m.key = o.optString("key", "");
+        m.title = o.optString("title", "");
+        m.fileName = o.optString("fileName", "");
+        m.folderName = o.optString("folderName", "Interno");
+        m.folderPath = o.optString("folderPath", "");
+        m.seriesKey = o.optString("seriesKey", "");
+        m.seasonNum = o.optInt("seasonNum", Integer.MAX_VALUE);
+        m.episodeNum = o.optInt("episodeNum", Integer.MAX_VALUE);
+        m.ext = o.optString("ext", "");
+        m.mime = o.optString("mime", "video/*");
+        m.size = o.optLong("size", 0L);
+        m.modifiedMs = o.optLong("modifiedMs", 0L);
+        m.durationMs = o.optLong("durationMs", 0L);
+        m.width = o.optInt("width", 0);
+        m.height = o.optInt("height", 0);
+        m.uriString = o.optString("uriString", "");
+        m.localPath = o.optString("localPath", "");
+        m.sourceBadge = o.optString("sourceBadge", "");
+        m.artist = o.optString("artist", "");
+        m.album = o.optString("album", "");
+        m.isAudio = o.optBoolean("isAudio", false);
+        return m;
     }
 
     private void loadTrendingMusicAsync() {
@@ -404,19 +545,30 @@ public class NexusPlayerActivity extends Home {
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView titleTv = text("NEXUS Player · Offline & Música", sp(22, 19), TEXT, true);
         TextView subTv = text(
-            "LibVLC + ExoPlayer · " + allVideos.size() + " videos · " + allLocalAudio.size() + " audios",
+            (PlayerChooser.isVlcInstalled(this) ? "ExoPlayer / VLC" : "ExoPlayer")
+                + " · " + allVideos.size() + " videos · " + allLocalAudio.size() + " audios",
             sp(11.5f, 10.5f), MUTED, false);
         titleBox.addView(titleTv);
         titleBox.addView(subTv);
         top.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1f));
 
+        TextView scanBtn = chip(v -> {
+            AppAudioEngine.playTap(v);
+            refreshLocalMedia(true);
+        });
+        scanBtn.setText(scanningMedia ? "⏳" : "↻");
+        scanBtn.setContentDescription("Recargar y escanear archivos");
+        scanBtn.setTextColor(0xFF7DD3FC);
+        scanBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(18)));
+        top.addView(scanBtn);
+
         TextView engBtn = chip(v -> {
             AppAudioEngine.playTap(v);
-            cycleEnginePreference();
+            openExternalPlayersCatalog();
         });
-        engBtn.setText("auto".equals(preferredEngine) ? "⚙ Auto"
-            : "vlc".equals(preferredEngine) ? "🟠 LibVLC" : "🔵 ExoPlayer");
-        engBtn.setTextColor("vlc".equals(preferredEngine) ? 0xFFFDBA74 : "exo".equals(preferredEngine) ? 0xFF7DD3FC : GREEN);
+        boolean hasLibVlc = OnDemandModules.isInstalled(this, OnDemandModules.MOD_LIBVLC);
+        engBtn.setText(hasLibVlc ? "✓ VLC" : "⬇ Módulos");
+        engBtn.setTextColor(hasLibVlc ? GREEN : 0xFF7DD3FC);
         engBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(18)));
         top.addView(engBtn);
         col.addView(top);
@@ -462,17 +614,11 @@ public class NexusPlayerActivity extends Home {
         if (App.tv && firstCard != null && !skipFocus && !firstCard.requestFocus()) col.post(firstCard::requestFocus);
     }
 
-    private void cycleEnginePreference() {
-        if ("auto".equals(preferredEngine)) preferredEngine = "vlc";
-        else if ("vlc".equals(preferredEngine)) preferredEngine = "exo";
-        else preferredEngine = "auto";
-        App.prefs.edit().putString(PREF_ENGINE, preferredEngine).apply();
-        toast("Motor de video: " + ("vlc".equals(preferredEngine) ? "LibVLC (PC/MKV/HEVC)"
-            : "exo".equals(preferredEngine) ? "ExoPlayer (Hardware)" : "Automático inteligente"));
-        build();
+    private void openExternalPlayersCatalog() {
+        startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES));
     }
 
-    // ==================== TAB 1: VIDEOS OFFLINE (LIBVLC + EXOPLAYER + SERIES ORDER) ====================
+    // ==================== TAB 1: VIDEOS OFFLINE (EXOPLAYER + REPRODUCTORES EXTERNOS) ====================
 
     private void buildVideosTab() {
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
@@ -883,19 +1029,23 @@ public class NexusPlayerActivity extends Home {
     private void showVideoOptionsDialog(NexusMediaOrganizer.MediaItem m, List<NexusMediaOrganizer.MediaItem> playlist, int idx) {
         ArrayList<String> localSubs = App.prefs.getBoolean(PREF_AUTO_SUBS, true)
             ? NexusMediaOrganizer.findSidecarSubtitles(m.localPath) : new ArrayList<>();
+        boolean hasLibVlc = OnDemandModules.isInstalled(this, OnDemandModules.MOD_LIBVLC);
         String[] opts = {
-            "🟠 Reproducir con LibVLC (MKV / HEVC / DTS / PC)",
-            "🔵 Reproducir con ExoPlayer (Fluido / Hardware)",
-            "📺 Transmitir este video a la TV",
-            "📡 Enviar por Wi-Fi / Bluetooth",
-            "ℹ Info técnica PC (Ruta, Formato, Subs: " + localSubs.size() + ")",
-            "🗑 Eliminar del teléfono"
+            "ExoPlayer (Hardware)",
+            hasLibVlc ? "VLC (Integrado)" : "Descargar VLC (Módulos)",
+            "Transmitir a TV",
+            "Enviar por Wi-Fi / BT",
+            "Info técnica",
+            "Eliminar"
         };
         new AlertDialog.Builder(this)
             .setTitle(m.title)
             .setItems(opts, (d, w) -> {
-                if (w == 0) playPlaylist(playlist, idx, "vlc");
-                else if (w == 1) playPlaylist(playlist, idx, "exo");
+                if (w == 0) playPlaylist(playlist, idx, "exo");
+                else if (w == 1) {
+                    if (hasLibVlc) LibVlcPlayerActivity.open(this, m.playableUri(), m.title, 0L);
+                    else startActivity(NexusComposeActivity.open(this, NexusComposeActivity.TAB_MODULES));
+                }
                 else if (w == 2) Cast.showCastDialog(this, m.title, m.playableUri(), t -> toast("📺 Enviado a " + t[2]));
                 else if (w == 3) startActivity(new Intent(this, NearbyShareActivity.class));
                 else if (w == 4) showTechnicalInfoDialog(m, localSubs);
@@ -917,12 +1067,17 @@ public class NexusPlayerActivity extends Home {
         sb.append("Fecha: ").append(NexusMediaOrganizer.formatDateShort(m.modifiedMs)).append("\n");
         sb.append("Carpeta: ").append(m.folderPath).append("\n");
         sb.append("Subtítulos locales (.srt/.ass/.vtt): ").append(subs.size()).append("\n");
-        sb.append("Motor recomendado: ").append(("mkv".equals(m.ext) || "avi".equals(m.ext) || "ts".equals(m.ext)) ? "LibVLC" : "Auto / ExoPlayer");
+        boolean rare = ExternalPlayers.isRareCodecOrExtension(m.playableUri());
+        sb.append("Motor recomendado: ").append(rare ? "VLC (Integrado)" : "ExoPlayer (Hardware)");
+        boolean hasVlc = PlayerChooser.isVlcInstalled(this);
         new AlertDialog.Builder(this)
             .setTitle("ℹ Mediainfo PC")
             .setMessage(sb.toString())
-            .setPositiveButton("LibVLC", (d, w) -> playSingle(m, "vlc"))
-            .setNeutralButton("ExoPlayer", (d, w) -> playSingle(m, "exo"))
+            .setPositiveButton("ExoPlayer", (d, w) -> playSingle(m, "exo"))
+            .setNeutralButton(hasVlc ? "VLC" : "Módulos", (d, w) -> {
+                if (hasVlc) LibVlcPlayerActivity.open(this, m.playableUri(), m.title, 0L);
+                else openExternalPlayersCatalog();
+            })
             .setNegativeButton(App.t(R.string.home_close), null)
             .show();
     }
@@ -973,24 +1128,11 @@ public class NexusPlayerActivity extends Home {
         if (autoSubs && localPath != null && !localPath.isEmpty() && !localPath.startsWith("content://")) {
             subs = NexusMediaOrganizer.findSidecarSubtitles(localPath);
         }
-        String engine = App.prefs == null ? "auto" : App.prefs.getString(PREF_ENGINE, "auto");
-        String ext = NexusMediaOrganizer.extOf(localPath != null && !localPath.isEmpty() ? localPath : cleanUri);
         String resolvedMime = (mime != null && !mime.isEmpty() && !mime.endsWith("/*")) ? mime : "";
         android.content.Intent in = PlayerActivity.open(c, cleanUri, false, new HashMap<>(), subs, safeTitle)
             .putExtra("localFile", true)
             .putExtra("localKey", localPath != null && !localPath.isEmpty() ? localPath : cleanUri);
         if (!resolvedMime.isEmpty()) in.putExtra("mime", resolvedMime);
-        if ("vlc".equals(engine)) {
-            in.putExtra("forceEngine", "vlc").putExtra("useVlc", true);
-        } else if ("exo".equals(engine)) {
-            in.putExtra("forceEngine", "exo").putExtra("useVlc", false);
-        } else {
-            // ExoPlayer arranca rápido y sin bloqueos en MP4/MKV/WebM/M4V/MP3; LibVLC queda para AVI/FLV/WMV/DIVX/RMVB o respaldo automático.
-            boolean useVlc = "avi".equals(ext) || "flv".equals(ext) || "wmv".equals(ext)
-                || "divx".equals(ext) || "rmvb".equals(ext) || "vob".equals(ext) || "ogv".equals(ext);
-            in.putExtra("useVlc", useVlc);
-            if (!useVlc) in.putExtra("forceEngine", "exo");
-        }
         if (!(c instanceof android.app.Activity)) in.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         c.startActivity(in);
     }
@@ -1016,39 +1158,38 @@ public class NexusPlayerActivity extends Home {
             }
             url = Uri.fromFile(f).toString();
         }
-        ArrayList<String> subs = App.prefs.getBoolean(PREF_AUTO_SUBS, true)
-            ? NexusMediaOrganizer.findSidecarSubtitles(cur.localPath) : new ArrayList<>();
+        final String finalUrl = url;
+        final Runnable launchExo = () -> {
+            ArrayList<String> subs = App.prefs.getBoolean(PREF_AUTO_SUBS, true)
+                ? NexusMediaOrganizer.findSidecarSubtitles(cur.localPath) : new ArrayList<>();
 
-        Intent in = PlayerActivity.open(this, url, false, new HashMap<>(), subs, cur.title)
-            .putExtra("localFile", true)
-            .putExtra("localKey", cur.key);
-        if (cur.mime != null && !cur.mime.isEmpty() && !cur.mime.endsWith("/*")) {
-            in.putExtra("mime", cur.mime);
-        }
-
-        if ("vlc".equals(engine)) {
-            in.putExtra("forceEngine", "vlc").putExtra("useVlc", true);
-        } else if ("exo".equals(engine)) {
-            in.putExtra("forceEngine", "exo").putExtra("useVlc", false);
-        } else {
-            boolean useVlc = "avi".equals(cur.ext) || "flv".equals(cur.ext) || "wmv".equals(cur.ext)
-                || "divx".equals(cur.ext) || "rmvb".equals(cur.ext) || "vob".equals(cur.ext) || "ogv".equals(cur.ext);
-            in.putExtra("useVlc", useVlc);
-            if (!useVlc) in.putExtra("forceEngine", "exo");
-        }
-
-        if (list.size() > 1 && App.prefs.getBoolean(PREF_AUTO_NEXT, true)) {
-            ArrayList<String> urls = new ArrayList<>();
-            ArrayList<String> titles = new ArrayList<>();
-            for (NexusMediaOrganizer.MediaItem item : list) {
-                urls.add(item.playableUri());
-                titles.add(item.title);
+            Intent in = PlayerActivity.open(this, finalUrl, false, new HashMap<>(), subs, cur.title)
+                .putExtra("localFile", true)
+                .putExtra("localKey", cur.key);
+            if (cur.mime != null && !cur.mime.isEmpty() && !cur.mime.endsWith("/*")) {
+                in.putExtra("mime", cur.mime);
             }
-            in.putStringArrayListExtra("localPlaylistUrls", urls);
-            in.putStringArrayListExtra("localPlaylistTitles", titles);
-            in.putExtra("localPlaylistIdx", safeIdx);
+
+            if (list.size() > 1 && App.prefs.getBoolean(PREF_AUTO_NEXT, true)) {
+                ArrayList<String> urls = new ArrayList<>();
+                ArrayList<String> titles = new ArrayList<>();
+                for (NexusMediaOrganizer.MediaItem item : list) {
+                    urls.add(item.playableUri());
+                    titles.add(item.title);
+                }
+                in.putStringArrayListExtra("localPlaylistUrls", urls);
+                in.putStringArrayListExtra("localPlaylistTitles", titles);
+                in.putExtra("localPlaylistIdx", safeIdx);
+            }
+            startActivity(in);
+        };
+        if ("vlc".equalsIgnoreCase(engine) && PlayerChooser.isVlcInstalled(this)) {
+            LibVlcPlayerActivity.open(this, finalUrl, cur.title, 0L);
+        } else if ("exo".equalsIgnoreCase(engine)) {
+            launchExo.run();
+        } else {
+            PlayerChooser.showOrLaunch(this, finalUrl, cur.title, 0L, launchExo);
         }
-        startActivity(in);
     }
 
     // ==================== TAB 2: LARK-STYLE MUSIC HUB (LOCAL + ONLINE + EQ 300% + LYRICS + COVERS) ====================
@@ -1610,11 +1751,8 @@ public class NexusPlayerActivity extends Home {
             labels.add("⬇ Descargar canción gratis");
             actions.add(() -> downloadMusicTrack(t));
         } else {
-            labels.add("🟠 Abrir en LibVLC Pro");
-            actions.add(() -> startActivity(PlayerActivity.open(this, t.directAudioUrl, false, new HashMap<>(), new ArrayList<>(), t.title)
-                .putExtra("mime", "audio/*")
-                .putExtra("localFile", true)
-                .putExtra("forceEngine", "vlc")));
+            labels.add(PlayerChooser.isVlcInstalled(this) ? "🎬 Abrir en VLC (Integrado)" : "⬇ Descargar VLC (Módulos)");
+            actions.add(() -> PlayerChooser.showEngineDialog(this, t.directAudioUrl, t.title, 0L, "", null));
         }
 
         if (fromPlaylistId != null && !fromPlaylistId.isEmpty()) {
@@ -1888,14 +2026,20 @@ public class NexusPlayerActivity extends Home {
 
     private void buildPcProTab() {
         col.addView(text("🧰 Opciones Avanzadas de Reproductor de PC", 16f, TEXT, true));
-        TextView sub = text("Control total sobre motores LibVLC & ExoPlayer, listas automáticas y subtítulos de carpeta.", 12f, MUTED, false);
+        TextView sub = text("ExoPlayer/Media3 integrado + módulos bajo demanda VLC, FFmpeg y Traducción.", 12f, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(10));
         col.addView(sub);
 
-        addToggleCard("⚙ Motor de Reproducción Predeterminado",
-            "Auto (LibVLC para MKV/AVI/HEVC y ExoPlayer para MP4/HLS) o fuerza uno fijo.",
-            "auto".equals(preferredEngine) ? "Automático" : "vlc".equals(preferredEngine) ? "LibVLC" : "ExoPlayer",
-            this::cycleEnginePreference);
+        boolean hasVlc = PlayerChooser.isVlcInstalled(this);
+        addToggleCard("🎬 Módulos integrados (VLC · FFmpeg · Traducción)",
+            "Descarga códecs extra y paquetes de traducción integrados dentro de la app sin APK externas.",
+            hasVlc ? "✓ VLC · Ver" : "Abrir Módulos",
+            this::openExternalPlayersCatalog);
+
+        addToggleCard("⚙ Reproductor predeterminado",
+            hasVlc ? "Elige ExoPlayer, VLC o preguntar cada vez al reproducir." : "Descarga VLC en Módulos para activar la selección.",
+            PlayerChooser.prefLabel(this),
+            () -> PlayerChooser.showDefaultEnginePrefDialog(this, this::build));
 
         boolean autoNext = App.prefs.getBoolean(PREF_AUTO_NEXT, true);
         addToggleCard("⏭ Auto-reproducir siguiente capítulo de la serie/carpeta",

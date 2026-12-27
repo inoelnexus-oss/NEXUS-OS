@@ -49,9 +49,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 
 import org.json.JSONObject;
-import org.videolan.libvlc.LibVLC;
-import org.videolan.libvlc.Media;
-import org.videolan.libvlc.interfaces.IVLCVout;
 
 import java.io.IOException;
 import java.net.Proxy;
@@ -66,8 +63,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Plays streams, torrents, and local files via ExoPlayer or LibVLC 3.6.2 (hardware decoding, MKV/AVI/HEVC/DTS + auto-fallback). */
-public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayoutListener {
+/** Plays streams, torrents, and local files via lightweight ExoPlayer/Media3 + on-demand external player chooser (VLC/FFmpeg/mpv). */
+public class PlayerActivity extends Activity {
     static final String TAG = "player";
     // Where each stream was left, so Back to the page and "Play natively" again picks up there (until the app is closed)
     static final Map<String, Long> resume = new HashMap<>();
@@ -80,26 +77,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
-    volatile LibVLC libVLC;
-    volatile org.videolan.libvlc.MediaPlayer vlcPlayer;
-    android.os.ParcelFileDescriptor vlcPfd;
-    volatile boolean usingVlc, vlcTriedFallback, exoTriedFallback, vlcPlayingFlag, vlcPausedByStop, receiverRegistered;
-    volatile long vlcDurationMs, vlcTimeMs, vlcPendingSeekMs = -1;
-    volatile int vlcStateFlag = Player.STATE_IDLE;
-    volatile float vlcRate = 1f;
-    final java.util.concurrent.atomic.AtomicInteger vlcGen = new java.util.concurrent.atomic.AtomicInteger(0);
-    final java.util.concurrent.ExecutorService vlcExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "NexusVlcCtrl");
-        t.setDaemon(true);
-        return t;
-    });
-    final java.util.concurrent.ExecutorService vlcReleaseExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "NexusVlcRelease");
-        t.setDaemon(true);
-        return t;
-    });
-    android.view.SurfaceHolder.Callback pendingVlcSurfaceCb;
-    Runnable vlcWatchdog;
+    volatile boolean receiverRegistered;
+    boolean externalPromptShownForError;
     LinearLayout loadingEscapeBar;
     TextView loadingStatusTv;
     String activeUrl = "";
@@ -122,13 +101,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     String lastRawCueText = "";
     boolean lastSubTranslateState;
     SurfaceView surface;
-    SurfaceView vlcSubSurface;
-    int lastVlcW = -1, lastVlcH = -1;
+    android.view.TextureView mirrorSurface;
     TextView subtitle, title, time, timeTotal, notice;
     ProgressBar spinner;
     ImageView playPause;
     SeekBar seek;
     View controls;
+    LinearLayout unlockPill;
+    boolean screenLocked;
+    boolean mirrorMode;
+    final Runnable hideUnlockPill = () -> { if (unlockPill != null) unlockPill.setVisibility(View.GONE); };
     String base;
     ProxySelector previousProxy;
     boolean dragging;
@@ -139,7 +121,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     long hideAt;
     LinearLayout chipRow;
     final List<LinearLayout> chips = new ArrayList<>();
-    LinearLayout chipCast, chipLocalParty, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipYtInfo, chipDownload, chipFav, chipMore;
+    LinearLayout chipCast, chipLocalParty, chipMirror, chipLock, chipRotate, chipEpisodes, chipPrev, chipNext, chipDub, chipServers, chipQuality, chipAudio, chipSubs, chipYtInfo, chipDownload, chipFav, chipMore;
     LocalWatchPartyUi localPartyUi;
     boolean suppressPartySync = false;
     boolean manualAudioTrackChosen;
@@ -219,7 +201,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (in == null) return false;
         if (in.getBooleanExtra("localFile", false) || in.hasExtra("torrentItemId") || in.hasExtra("ytId")) return false;
         if (in.getBooleanExtra("iptv", false)) return true;
-        if (in.hasExtra("channel") && !in.getBooleanExtra("useVlc", false)) return true;
+        if (in.hasExtra("channel")) return true;
         String mime = in.getStringExtra("mime");
         if (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("audio/")) return false;
         if (in.hasExtra("site") || in.hasExtra("pageUrl") || in.hasExtra("imdb")) return false;
@@ -262,9 +244,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         Intent nextIn = PlayerActivity.open(this, u, false, new HashMap<>(), subs, t)
             .putExtra("localFile", true)
             .putStringArrayListExtra("localPlaylistUrls", urls)
-            .putExtra("localPlaylistIdx", idx)
-            .putExtra("useVlc", usingVlc)
-            .putExtra("forceEngine", usingVlc ? "vlc" : "exo");
+            .putExtra("localPlaylistIdx", idx);
         if (titles != null) nextIn.putStringArrayListExtra("localPlaylistTitles", titles);
         startActivity(nextIn);
         finish();
@@ -281,47 +261,29 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             || pr.contains("sdk") || pr.contains("emulator") || pr.contains("vbox86p");
     }
 
-    boolean shouldStartWithVlc(String url) {
-        Intent in = getIntent();
-        if (in.hasExtra("forceEngine")) return "vlc".equals(in.getStringExtra("forceEngine"));
-        if (in.getBooleanExtra("useVlc", false)) return true;
-        String low = url == null ? "" : url.toLowerCase(Locale.ROOT);
-        if (low.matches(".*\\.(mkv|avi|flv|ts|m2ts|divx|wmv|mov|vob|ogv|rmvb)(\\?.*)?$")) return true;
-        if (low.startsWith("http://127.0.0.1:")) return !low.matches(".*\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\\?.*)?$");
-        return false;
-    }
-
-    boolean hasPlayer() { return usingVlc ? (vlcPlayer != null || vlcStateFlag == Player.STATE_BUFFERING) : player != null; }
+    boolean hasPlayer() { return player != null; }
 
     boolean isPlayingNow() {
-        return usingVlc ? (vlcPlayer != null && vlcPlayingFlag)
-            : (player != null && player.isPlaying());
+        return player != null && player.isPlaying();
     }
 
     boolean playWhenReadyNow() {
-        return usingVlc ? (vlcPlayer != null && vlcPlayingFlag && vlcStateFlag != Player.STATE_ENDED)
-            : (player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED);
+        return player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
     }
 
     boolean playbackEnded() {
-        return usingVlc ? vlcStateFlag == Player.STATE_ENDED
-            : (player != null && player.getPlaybackState() == Player.STATE_ENDED);
+        return player != null && player.getPlaybackState() == Player.STATE_ENDED;
     }
 
     long durMs() {
-        if (usingVlc) {
-            long d = vlcDurationMs;
-            return d > 0 ? d : C.TIME_UNSET;
-        }
         return player == null ? C.TIME_UNSET : player.getDuration();
     }
 
     long posMs() {
-        if (usingVlc) return Math.max(0L, vlcTimeMs);
         return player == null ? 0L : Math.max(0L, player.getCurrentPosition());
     }
 
-    long bufferedMs() { return usingVlc ? posMs() : (player == null ? 0L : player.getBufferedPosition()); }
+    long bufferedMs() { return player == null ? 0L : player.getBufferedPosition(); }
 
     boolean isLiveNow() {
         Intent in = getIntent();
@@ -329,10 +291,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         boolean isIptv = isIptvIntent();
         boolean isYtLive = in != null && in.getBooleanExtra("ytLive", false);
         long dur = durMs();
-        boolean vlcReady = usingVlc && vlcPlayer != null && vlcStateFlag == Player.STATE_READY && readyAt > 0;
-        boolean exoLive = !usingVlc && player != null && player.isCurrentMediaItemLive();
-        boolean exoDyn = !usingVlc && player != null && player.isCurrentMediaItemDynamic();
-        return computeIsLive(isIptv, isYtLive, isLocal, activeUrl, usingVlc, vlcReady, dur, exoLive, exoDyn);
+        boolean exoLive = player != null && player.isCurrentMediaItemLive();
+        boolean exoDyn = player != null && player.isCurrentMediaItemDynamic();
+        return computeIsLive(isIptv, isYtLive, isLocal, activeUrl, false, false, dur, exoLive, exoDyn);
     }
 
     static boolean isLocalOrVodUrl(String url) {
@@ -345,32 +306,17 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
     /** Authoritative live-stream detector: never marks local/downloaded files or finite VOD streams as LIVE. */
     static boolean computeIsLive(boolean isIptv, boolean isYtLive, boolean isLocalFile, String url,
-                                 boolean usingVlc, boolean vlcReady, long durMs,
+                                 boolean unusedExt, boolean unusedReady, long durMs,
                                  boolean exoItemLive, boolean exoItemDynamic) {
         if (isLocalFile || isLocalOrVodUrl(url)) return false;
         if (isIptv || isYtLive) return true;
         if (durMs > 0 && durMs != C.TIME_UNSET) return false;
-        if (usingVlc) {
-            if (!vlcReady) return false;
-            String low = url == null ? "" : url.toLowerCase(Locale.ROOT);
-            boolean liveProtocol = low.contains(".m3u8") || low.startsWith("rtmp://") || low.startsWith("rtsp://")
-                || low.startsWith("udp://") || low.startsWith("rtp://");
-            return liveProtocol && (durMs <= 0 || durMs == C.TIME_UNSET);
-        }
         return exoItemLive && exoItemDynamic;
     }
 
     void seekToMs(long ms) {
         long t = Math.max(0L, ms);
-        if (usingVlc) {
-            final org.videolan.libvlc.MediaPlayer vp = vlcPlayer;
-            vlcTimeMs = t;
-            if (vp != null) {
-                vlcExec.execute(() -> {
-                    try { if (vlcPlayer == vp) vp.setTime(t); } catch (Throwable ignored) { }
-                });
-            }
-        } else if (player != null) {
+        if (player != null) {
             player.seekTo(t);
         }
         if (!suppressPartySync && LocalWatchPartyManager.isActive()) {
@@ -379,15 +325,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void playNow() {
-        if (usingVlc) {
-            final org.videolan.libvlc.MediaPlayer vp = vlcPlayer;
-            if (vp != null) {
-                vlcPlayingFlag = true;
-                vlcExec.execute(() -> {
-                    try { if (vlcPlayer == vp) vp.play(); } catch (Throwable ignored) { }
-                });
-            }
-        } else if (player != null) player.play();
+        if (player != null) player.play();
         if (!suppressPartySync && LocalWatchPartyManager.isActive()) {
             LocalWatchPartyManager.broadcastSync("play", posMs(), true, speedNow());
         }
@@ -396,33 +334,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     void pauseNow() {
         long cur = posMs();
         if (cur > 0L && !failoverInProgress) lastValidPositionMs = cur;
-        if (usingVlc) {
-            final org.videolan.libvlc.MediaPlayer vp = vlcPlayer;
-            vlcPlayingFlag = false;
-            if (vp != null) {
-                vlcExec.execute(() -> {
-                    try { if (vlcPlayer == vp) vp.pause(); } catch (Throwable ignored) { }
-                });
-            }
-        } else if (player != null) player.pause();
+        if (player != null) player.pause();
         if (!suppressPartySync && LocalWatchPartyManager.isActive()) {
             LocalWatchPartyManager.broadcastSync("pause", Math.max(0L, cur), false, speedNow());
         }
     }
 
-    float speedNow() { return usingVlc ? vlcRate : (player == null ? 1f : player.getPlaybackParameters().speed); }
+    float speedNow() { return player == null ? 1f : player.getPlaybackParameters().speed; }
 
     void setSpeedNow(float sp) {
-        if (usingVlc) {
-            vlcRate = sp;
-            final org.videolan.libvlc.MediaPlayer vp = vlcPlayer;
-            if (vp != null) {
-                vlcExec.execute(() -> {
-                    try { if (vlcPlayer == vp) vp.setRate(sp); } catch (Throwable ignored) { }
-                });
-            }
-            refreshChips();
-        } else if (player != null) {
+        if (player != null) {
             player.setPlaybackSpeed(sp);
         }
     }
@@ -755,7 +676,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (subtitle.getVisibility() != View.VISIBLE) { subtitle.setText(App.t(R.string.player_subs_sample)); subtitle.setVisibility(View.VISIBLE); }
         Subs.panel(this, true, this::placeSubtitle, () -> {
             if (Subs.translateEnabled() != lastSubTranslateState) refreshActiveSubTranslation();
-            else if (!usingVlc && player != null) showCues(player.getCurrentCues());
+            else if (player != null) showCues(player.getCurrentCues());
             else subtitle.setVisibility(View.GONE);
         });
     }
@@ -766,11 +687,9 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         root.setDefaultFocusHighlightEnabled(false);   // a remote key would grey out the whole picture
         surface = new SurfaceView(this);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
-        vlcSubSurface = new SurfaceView(this);
-        vlcSubSurface.setZOrderMediaOverlay(true);
-        vlcSubSurface.getHolder().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
-        vlcSubSurface.setVisibility(View.GONE);
-        root.addView(vlcSubSurface, new FrameLayout.LayoutParams(-1, -1));
+        mirrorSurface = new android.view.TextureView(this);
+        mirrorSurface.setVisibility(View.GONE);
+        root.addView(mirrorSurface, new FrameLayout.LayoutParams(-1, -1));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             fit();
             if (r - l != or - ol) {
@@ -807,7 +726,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         loadingStatusTv.setPadding(dp(8), 0, dp(10), 0);
         loadingEscapeBar.addView(loadingStatusTv);
         TextView escSwitch = new TextView(this);
-        escSwitch.setText("Cambiar motor");
+        escSwitch.setText(PlayerChooser.isVlcInstalled(this) ? "Cambiar a VLC" : "Descargar VLC (Módulos)");
         escSwitch.setTextColor(0xFF38BDF8);
         escSwitch.setTextSize(12f);
         escSwitch.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -815,7 +734,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         escSwitch.setMinHeight(dp(48));
         escSwitch.setPadding(dp(10), dp(6), dp(10), dp(6));
         escSwitch.setBackground(Home.rounded(0x2838BDF8, dp(14)));
-        escSwitch.setOnClickListener(v -> switchEngine());
+        escSwitch.setOnClickListener(v -> openExternalPlayerSheet("¿El video tarda o usa un códec raro? Prueba el motor VLC integrado.", false));
         loadingEscapeBar.addView(escSwitch);
         FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
         elp.bottomMargin = dp(86);
@@ -1036,6 +955,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         chipMore = chip(R.drawable.ic_p_tune, this::more);
         chipCast = chip(R.drawable.ic_p_cast, () -> { if (casting != null) openRemote(); else pickTv(); });
         chipLocalParty = chip(R.drawable.ic_p_episodes, () -> { if (localPartyUi != null) localPartyUi.toggle(); });
+        chipMirror = chip(R.drawable.ic_mirror_flip, this::toggleMirrorMode);
+        chipLock = chip(R.drawable.ic_lock_closed, this::toggleScreenLock);
         chipRotate = chip(R.drawable.ic_p_fullscreen, () -> {
             manualOrientation = true;
             setRequestedOrientation(landscape()
@@ -1045,6 +966,36 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+
+        // Floating SVG Unlock control shown only while screen is locked
+        unlockPill = new LinearLayout(this);
+        unlockPill.setOrientation(LinearLayout.HORIZONTAL);
+        unlockPill.setGravity(Gravity.CENTER_VERTICAL);
+        unlockPill.setPadding(dp(16), dp(10), dp(18), dp(10));
+        unlockPill.setMinimumHeight(dp(48));
+        GradientDrawable upBg = new GradientDrawable();
+        upBg.setCornerRadius(dp(24));
+        upBg.setColor(0xD90B1120);
+        upBg.setStroke(dp(1), 0x80FBBF24);
+        unlockPill.setBackground(upBg);
+        ImageView upIcon = new ImageView(this);
+        upIcon.setImageResource(R.drawable.ic_lock_closed);
+        upIcon.setColorFilter(0xFFFBBF24);
+        upIcon.setContentDescription("Desbloquear pantalla");
+        LinearLayout.LayoutParams uip = new LinearLayout.LayoutParams(dp(20), dp(20));
+        uip.rightMargin = dp(8);
+        unlockPill.addView(upIcon, uip);
+        TextView upTxt = new TextView(this);
+        upTxt.setText("Desbloquear");
+        upTxt.setTextColor(Color.WHITE);
+        upTxt.setTextSize(13.5f);
+        upTxt.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        unlockPill.addView(upTxt);
+        unlockPill.setOnClickListener(v -> toggleScreenLock());
+        unlockPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams ulp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        ulp.topMargin = dp(52);
+        root.addView(unlockPill, ulp);
         tip = new TextView(this);
         tip.setTextColor(Color.WHITE);
         tip.setTextSize(14);
@@ -1114,7 +1065,12 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             bottomBar.setPadding(pad2 + l, dp(30), pad2 + r, dp(10) + bt);
             return in;
         });
-        root.setOnClickListener(v -> { if (panel != null) closePanel(); else if (controls.getVisibility() == View.VISIBLE) hideControls(); else showControls(); });
+        root.setOnClickListener(v -> {
+            if (screenLocked) { flashUnlockPill(); return; }
+            if (panel != null) closePanel();
+            else if (controls.getVisibility() == View.VISIBLE) hideControls();
+            else showControls();
+        });
         root.setOnTouchListener(this::swipe);
         setContentView(root);
         localPartyUi = new LocalWatchPartyUi(this, root, new LocalWatchPartyUi.HostCallbacks() {
@@ -1230,6 +1186,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     boolean swipe(View v, MotionEvent ev) {
+        if (screenLocked) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) flashUnlockPill();
+            return true;
+        }
         if (taps == null) taps = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
 
@@ -1550,7 +1510,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     final Runnable debugTick = new Runnable() {
         @Override public void run() {
             if (!debugOn || !hasPlayer() || isFinishing() || offScreen) return;
-            debug.setText(usingVlc ? stats.vlcText(vlcPlayer, PlayerActivity.this) : stats.text(player, PlayerActivity.this));
+            debug.setText(stats.text(player, PlayerActivity.this));
             App.main.postDelayed(this, 1000);
         }
     };
@@ -1591,29 +1551,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         String pq = "";
         if (page != null) for (String[] v : page.qualities.values()) if (!v[1].isEmpty()) pq = v[0];
 
-        if (usingVlc && vlcPlayer != null) {
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] at = vlcPlayer.getAudioTracks();
-            int curA = vlcPlayer.getAudioTrack();
-            if (at != null) {
-                for (org.videolan.libvlc.MediaPlayer.TrackDescription d : at) {
-                    if (d.id < 0) continue;
-                    audio++;
-                    if (d.id == curA) audioNow = d.name;
-                }
-            }
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] st = vlcPlayer.getSpuTracks();
-            int curS = vlcPlayer.getSpuTrack();
-            if (st != null) {
-                for (org.videolan.libvlc.MediaPlayer.TrackDescription d : st) {
-                    if (d.id < 0) continue;
-                    text++;
-                    if (d.id == curS) textNow = d.name;
-                }
-            }
-            h = "LibVLC";
-            show(chipQuality, page != null && !page.qualities.isEmpty(),
-                App.t(R.string.player_quality_now, pq.isEmpty() ? h : pq));
-        } else if (player != null) {
+        if (player != null) {
             Tracks t = player.getCurrentTracks();
             for (Tracks.Group g : t.getGroups()) {
                 for (int i = 0; i < g.length; i++) {
@@ -1635,7 +1573,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                     App.t(R.string.player_quality_now, manual ? h : h.isEmpty() ? App.t(R.string.player_auto) : App.t(R.string.player_auto_quality, h)));
             }
         }
-        boolean hasYtMultiAudio = !usingVlc && ytAudioUrls.size() > 1;
+        boolean hasYtMultiAudio = ytAudioUrls.size() > 1;
         if (hasYtMultiAudio && (audio <= 1 || !activeYtAudioLabel.isEmpty())) {
             audioNow = !activeYtAudioLabel.isEmpty() ? activeYtAudioLabel : "Audio YouTube";
         }
@@ -1676,6 +1614,16 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             ((ImageView) chipLocalParty.getChildAt(0)).setColorFilter(partyOn ? 0xFF38BDF8 : Color.WHITE);
             show(chipLocalParty, true, partyOn ? ("Fiesta Local (" + LocalWatchPartyManager.peerCount() + ")") : "Fiesta Local");
         }
+        if (chipMirror != null) {
+            ((ImageView) chipMirror.getChildAt(0)).setColorFilter(mirrorMode ? 0xFF38BDF8 : Color.WHITE);
+            show(chipMirror, true, mirrorMode ? "Modo espejo: ON" : "Modo espejo");
+        }
+        if (chipLock != null) {
+            ImageView li = (ImageView) chipLock.getChildAt(0);
+            li.setImageResource(screenLocked ? R.drawable.ic_lock_open : R.drawable.ic_lock_closed);
+            li.setColorFilter(screenLocked ? 0xFFFBBF24 : Color.WHITE);
+            show(chipLock, true, screenLocked ? "Desbloquear pantalla" : "Bloquear pantalla");
+        }
         // Under the title: the episode, then what is picked (quality, audio, Sub / Dub, subtitles, server)
         List<String> info = new ArrayList<>();
         if (!epText.isEmpty()) info.add(epText);
@@ -1686,6 +1634,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (subsOn) info.add("CC " + textNow);
         if (!cur.isEmpty()) info.add(cur);
         if (sp != 1f) info.add(speedLabel(sp));
+        if (mirrorMode) info.add("Espejo");
         epLine.setText(String.join("  \u00B7  ", info));
         epLine.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
         ((ImageView) chipRotate.getChildAt(0)).setImageResource(landscape() ? R.drawable.ic_p_fullscreen_exit : R.drawable.ic_p_fullscreen);
@@ -1852,10 +1801,13 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
 
-        if (shouldStartWithVlc(url)) {
-            startLibVlc(url, startedAt);
-        } else {
-            startExoPlayer(url, startedAt);
+        externalPromptShownForError = false;
+        startExoPlayer(url, startedAt);
+        if (ExternalPlayers.isRareCodecOrExtension(url) && !PlayerChooser.isVlcInstalled(this)) {
+            if (loadingStatusTv != null) {
+                loadingStatusTv.setText("Códec poco común · descarga VLC en Módulos si falla");
+            }
+            say("Formato poco común detectado. Si no carga audio o video, descarga VLC en Módulos.");
         }
         setDebug(App.prefs.getBoolean("playerDebug", false));
         episodeLine();
@@ -1875,11 +1827,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void startExoPlayer(String url, long seekMs) {
-        releaseVlcOnly();
         releaseExoOnly();
-        usingVlc = false;
         videoCounted = false;
-        if (vlcSubSurface != null) vlcSubSurface.setVisibility(View.GONE);
         boolean localProxy = url.startsWith("http://127.0.0.1:");
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(streamUa).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(NetSpeedGuard.connectTimeoutMs(localProxy ? 15000 : 10000))
@@ -1969,7 +1918,19 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             .setHandleAudioBecomingNoisy(true).build();
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
-        player.setVideoSurfaceView(surface);
+        if (mirrorMode && mirrorSurface != null) {
+            surface.setVisibility(View.GONE);
+            mirrorSurface.setVisibility(View.VISIBLE);
+            mirrorSurface.setScaleX(-1f);
+            player.setVideoTextureView(mirrorSurface);
+        } else {
+            if (mirrorSurface != null) {
+                mirrorSurface.setScaleX(1f);
+                mirrorSurface.setVisibility(View.GONE);
+            }
+            surface.setVisibility(View.VISIBLE);
+            player.setVideoSurfaceView(surface);
+        }
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC);
         player.setVideoFrameMetadataListener(fpsMeter);
         player.setAudioSessionId(((AudioManager) getSystemService(AUDIO_SERVICE)).generateAudioSessionId());
@@ -2094,23 +2055,28 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                 if (terminalHttp && !isIptvIntent()) {
                     if (attemptProviderFailover(e.getErrorCodeName())) return;
                 }
-                if (!vlcTriedFallback && !isIptvIntent()) {
-                    vlcTriedFallback = true;
-                    say(App.t(R.string.player_vlc_fallback));
-                    long pos = Math.max(0L, lastValidPositionMs);
-                    releaseExoOnly();
-                    startLibVlc(activeUrl, pos);
-                    return;
-                }
                 if (!isIptvIntent() && attemptProviderFailover(e.getErrorCodeName())) {
                     return;
                 }
                 boolean isIptv = isIptvIntent();
-                if (isIptv) { Iptv.mark(channel(), false); Iptv.saveHealth(); }
-                Toast.makeText(PlayerActivity.this, App.t(isIptv ? R.string.player_channel_offline : R.string.player_cant_play, e.getErrorCodeName()),
-                    Toast.LENGTH_LONG).show();
-                setResult(RESULT_CANCELED);
-                finish();
+                if (isIptv) {
+                    Iptv.mark(channel(), false);
+                    Iptv.saveHealth();
+                    Toast.makeText(PlayerActivity.this, App.t(R.string.player_channel_offline, e.getErrorCodeName()),
+                        Toast.LENGTH_LONG).show();
+                    setResult(RESULT_CANCELED);
+                    finish();
+                    return;
+                }
+                spinner.setVisibility(View.GONE);
+                if (loadingEscapeBar != null) loadingEscapeBar.setVisibility(View.VISIBLE);
+                if (loadingStatusTv != null) loadingStatusTv.setText("Error de formato/códec · prueba otro reproductor");
+                externalPromptShownForError = true;
+                String errName = e.getErrorCodeName();
+                String reason = ExternalPlayers.isRareCodecOrExtension(activeUrl)
+                    ? "Este archivo usa un formato/códec poco común (" + errName + "). Usa el módulo integrado VLC o FFmpeg:"
+                    : "ExoPlayer no pudo reproducir este video (" + errName + "). Prueba el módulo integrado VLC:";
+                openExternalPlayerSheet(reason, false);
             }
         });
         long effSeek = pendingFailoverSeekMs > 0L ? pendingFailoverSeekMs : seekMs;
@@ -2128,310 +2094,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         player.play();
     }
 
-    void startLibVlc(String url, long seekMs) {
-        releaseExoOnly();
-        releaseVlcOnly();
-        usingVlc = true;
-        videoCounted = false;
-        vlcStateFlag = Player.STATE_BUFFERING;
-        vlcPlayingFlag = false;
-        vlcDurationMs = 0;
-        long effSeek = pendingFailoverSeekMs > 0L ? pendingFailoverSeekMs : seekMs;
-        vlcTimeMs = effSeek > 0 ? effSeek : 0;
-        vlcPendingSeekMs = (pendingFailoverSeekMs > 0L || effSeek > 10000) ? effSeek : -1;
-        spinner.setVisibility(View.VISIBLE);
-        if (loadingEscapeBar != null) loadingEscapeBar.setVisibility(View.VISIBLE);
-        if (loadingStatusTv != null) loadingStatusTv.setText("Cargando con LibVLC…");
-
-        final int myGen = vlcGen.incrementAndGet();
-        final String safeUrl = url.startsWith("/") ? Uri.fromFile(new java.io.File(url)).toString() : url;
-
-        Runnable launchAfterSurface = () -> {
-            if (isFinishing() || isDestroyed() || myGen != vlcGen.get() || !usingVlc) return;
-            lastVlcW = -1;
-            lastVlcH = -1;
-            if (vlcSubSurface != null) vlcSubSurface.setVisibility(View.VISIBLE);
-
-            // Watchdog de 10 s: si LibVLC no responde nunca, evita pantalla negra infinita
-            if (vlcWatchdog != null) App.main.removeCallbacks(vlcWatchdog);
-            vlcWatchdog = () -> {
-                if (isFinishing() || isDestroyed() || myGen != vlcGen.get() || !usingVlc) return;
-                if (vlcStateFlag == Player.STATE_BUFFERING && readyAt == 0) {
-                    Log.w(TAG, "LibVLC startup timeout on " + safeUrl);
-                    if (!exoTriedFallback) {
-                        exoTriedFallback = true;
-                        say("Cambiando a ExoPlayer…");
-                        releaseVlcOnly();
-                        startExoPlayer(safeUrl, Math.max(0L, vlcTimeMs));
-                    } else if (loadingStatusTv != null) {
-                        loadingStatusTv.setText("Tarda demasiado · pulsa Salir o Cambiar motor");
-                    }
-                }
-            };
-            App.main.postDelayed(vlcWatchdog, 10_000L);
-
-            final boolean emu = isEmulatorDevice();
-            final boolean localOrTorrent = safeUrl.startsWith("http://127.0.0.1:")
-                || safeUrl.startsWith("file://") || safeUrl.startsWith("content://");
-            final String uaCopy = streamUa;
-            final String refCopy = streamHeaders.get("Referer") != null
-                ? streamHeaders.get("Referer") : streamHeaders.get("referer");
-            final int swInit = surface.getWidth() > 0 ? surface.getWidth() : getResources().getDisplayMetrics().widthPixels;
-            final int shInit = surface.getHeight() > 0 ? surface.getHeight() : getResources().getDisplayMetrics().heightPixels;
-            final float startRate = vlcRate;
-
-            vlcExec.execute(() -> {
-                LibVLC newLib = null;
-                org.videolan.libvlc.MediaPlayer newMp = null;
-                android.os.ParcelFileDescriptor newPfd = null;
-                try {
-                    if (myGen != vlcGen.get()) return;
-                    ArrayList<String> opts = new ArrayList<>();
-                    opts.add("--quiet");
-                    opts.add("--drop-late-frames");
-                    opts.add("--skip-frames");
-                    opts.add("--network-caching=" + (localOrTorrent ? 1500 : (NetSpeedGuard.isUltraSlow() ? 4500 : 2000)));
-                    opts.add("--file-caching=1000");
-                    opts.add("--live-caching=1500");
-                    if (emu) opts.add("--no-mediacodec-dr");
-                    if (!localOrTorrent) opts.add("--http-reconnect");
-                    opts.add("--aout=audiotrack");
-                    if (uaCopy != null && !uaCopy.isEmpty()) opts.add("--http-user-agent=" + uaCopy);
-                    if (refCopy != null && !refCopy.isEmpty()) opts.add("--http-referrer=" + refCopy);
-
-                    newLib = new LibVLC(getApplicationContext(), opts);
-                    if (myGen != vlcGen.get()) {
-                        try { newLib.release(); } catch (Throwable ignored) { }
-                        return;
-                    }
-                    newMp = new org.videolan.libvlc.MediaPlayer(newLib);
-
-                    Media media;
-                    if (safeUrl.startsWith("content://")) {
-                        newPfd = getContentResolver().openFileDescriptor(Uri.parse(safeUrl), "r");
-                        media = newPfd != null ? new Media(newLib, newPfd.getFileDescriptor()) : new Media(newLib, Uri.parse(safeUrl));
-                    } else if (safeUrl.startsWith("file://")) {
-                        String path = Uri.parse(safeUrl).getPath();
-                        media = (path != null && !path.isEmpty()) ? new Media(newLib, path) : new Media(newLib, Uri.parse(safeUrl));
-                    } else {
-                        media = new Media(newLib, Uri.parse(safeUrl));
-                    }
-                    media.setHWDecoderEnabled(!emu && !localOrTorrent, false);
-
-                    final org.videolan.libvlc.MediaPlayer mpRef = newMp;
-                    final LibVLC libRef = newLib;
-                    final android.os.ParcelFileDescriptor pfdRef = newPfd;
-                    final Media mediaRef = media;
-
-                    App.main.post(() -> {
-                        if (isFinishing() || isDestroyed() || myGen != vlcGen.get() || !usingVlc) {
-                            try { mediaRef.release(); } catch (Throwable ignored) { }
-                            releaseVlcObjectsAsync(mpRef, libRef, pfdRef);
-                            return;
-                        }
-                        if (!surface.getHolder().getSurface().isValid()) {
-                            try { mediaRef.release(); } catch (Throwable ignored) { }
-                            releaseVlcObjectsAsync(mpRef, libRef, pfdRef);
-                            return;
-                        }
-                        try {
-                            libVLC = libRef;
-                            vlcPlayer = mpRef;
-                            vlcPfd = pfdRef;
-                            IVLCVout vout = mpRef.getVLCVout();
-                            vout.setVideoView(surface);
-                            if (vlcSubSurface != null && vlcSubSurface.getHolder().getSurface().isValid()) {
-                                vout.setSubtitlesView(vlcSubSurface);
-                            }
-                            if (swInit > 0 && shInit > 0) {
-                                vout.setWindowSize(swInit, shInit);
-                                lastVlcW = swInit;
-                                lastVlcH = shInit;
-                            }
-                            vout.attachViews(this);
-                            mpRef.setEventListener(ev -> {
-                                final int type = ev.type;
-                                final float buf = ev.getBuffering();
-                                final long t = ev.getTimeChanged();
-                                final long l = ev.getLengthChanged();
-                                if (myGen != vlcGen.get()) return;
-                                App.main.post(() -> {
-                                    if (myGen == vlcGen.get()) handleVlcEvent(type, buf, t, l);
-                                });
-                            });
-                            vlcExec.execute(() -> {
-                                try {
-                                    if (myGen != vlcGen.get()) return;
-                                    mpRef.setMedia(mediaRef);
-                                    mediaRef.release();
-                                    mpRef.setRate(startRate);
-                                    mpRef.play();
-                                } catch (Throwable playErr) {
-                                    Log.e(TAG, "LibVLC play failed", playErr);
-                                    App.main.post(() -> {
-                                        if (myGen != vlcGen.get() || isFinishing()) return;
-                                        if (!exoTriedFallback) {
-                                            exoTriedFallback = true;
-                                            releaseVlcOnly();
-                                            startExoPlayer(safeUrl, Math.max(0L, vlcTimeMs));
-                                        }
-                                    });
-                                }
-                            });
-                            refreshChips();
-                        } catch (Throwable attachErr) {
-                            Log.e(TAG, "LibVLC attachViews failed", attachErr);
-                            try { mediaRef.release(); } catch (Throwable ignored) { }
-                            releaseVlcOnly();
-                            if (!exoTriedFallback) {
-                                exoTriedFallback = true;
-                                startExoPlayer(safeUrl, Math.max(0L, vlcTimeMs));
-                            }
-                        }
-                    });
-                } catch (Throwable e) {
-                    Log.e(TAG, "LibVLC init failed", e);
-                    releaseVlcObjectsAsync(newMp, newLib, newPfd);
-                    App.main.post(() -> {
-                        if (isFinishing() || myGen != vlcGen.get()) return;
-                        if (!exoTriedFallback) {
-                            exoTriedFallback = true;
-                            releaseVlcOnly();
-                            startExoPlayer(safeUrl, Math.max(0L, vlcTimeMs));
-                        } else {
-                            Toast.makeText(this, App.t(R.string.player_cant_play, "VLC_INIT"), Toast.LENGTH_LONG).show();
-                            setResult(RESULT_CANCELED);
-                            finish();
-                        }
-                    });
-                }
-            });
-        };
-
-        if (surface.getHolder().getSurface() != null && surface.getHolder().getSurface().isValid()) {
-            launchAfterSurface.run();
-        } else {
-            pendingVlcSurfaceCb = new android.view.SurfaceHolder.Callback() {
-                @Override public void surfaceCreated(android.view.SurfaceHolder holder) {
-                    if (pendingVlcSurfaceCb == this) {
-                        surface.getHolder().removeCallback(this);
-                        pendingVlcSurfaceCb = null;
-                    }
-                    launchAfterSurface.run();
-                }
-                @Override public void surfaceChanged(android.view.SurfaceHolder holder, int f, int w, int h) { }
-                @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) { }
-            };
-            surface.getHolder().addCallback(pendingVlcSurfaceCb);
-            // Si el Surface no se crea en 3s, intentar con ExoPlayer sin quedarse en negro
-            App.main.postDelayed(() -> {
-                if (myGen == vlcGen.get() && pendingVlcSurfaceCb != null && !isFinishing() && !isDestroyed()) {
-                    surface.getHolder().removeCallback(pendingVlcSurfaceCb);
-                    pendingVlcSurfaceCb = null;
-                    if (!exoTriedFallback) {
-                        exoTriedFallback = true;
-                        startExoPlayer(safeUrl, Math.max(0L, vlcTimeMs));
-                    }
-                }
-            }, 3000L);
-        }
-    }
-
-    void handleVlcEvent(int type, float buffering, long timeChanged, long lenChanged) {
-        if (!usingVlc || vlcPlayer == null || isFinishing()) return;
-        switch (type) {
-            case org.videolan.libvlc.MediaPlayer.Event.Opening:
-                vlcStateFlag = Player.STATE_BUFFERING;
-                spinner.setVisibility(View.VISIBLE);
-                if (loadingEscapeBar != null && readyAt == 0) loadingEscapeBar.setVisibility(View.VISIBLE);
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.Buffering:
-                spinner.setVisibility(buffering >= 99.5f ? View.GONE : View.VISIBLE);
-                if (buffering >= 99.5f && vlcStateFlag == Player.STATE_BUFFERING) {
-                    vlcStateFlag = Player.STATE_READY;
-                    onVlcReady();
-                }
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.Playing:
-                vlcStateFlag = Player.STATE_READY;
-                vlcPlayingFlag = true;
-                spinner.setVisibility(View.GONE);
-                if (vlcWatchdog != null) App.main.removeCallbacks(vlcWatchdog);
-                if (loadingEscapeBar != null) loadingEscapeBar.setVisibility(View.GONE);
-                onVlcReady();
-                if (vlcPendingSeekMs > 0L) {
-                    final long t = vlcPendingSeekMs;
-                    vlcPendingSeekMs = -1;
-                    pendingFailoverSeekMs = -1L;
-                    vlcTimeMs = t;
-                    final org.videolan.libvlc.MediaPlayer vp = vlcPlayer;
-                    vlcExec.execute(() -> {
-                        try { if (vp != null) vp.setTime(t); } catch (Throwable ignored) { }
-                    });
-                }
-                if (boost > 0 || voice > 0 || gestureBoostDb > 0) applyBoost(false);
-                update();
-                updatePip();
-                hideAt = System.currentTimeMillis() + 3500;
-                refreshChips();
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.Paused:
-                vlcPlayingFlag = false;
-                spinner.setVisibility(View.GONE);
-                if (scrobbled && !isFinishing()) scrobble("pause");
-                update();
-                updatePip();
-                showControls();
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.TimeChanged:
-                if (timeChanged >= 0) {
-                    vlcTimeMs = timeChanged;
-                    if (!failoverInProgress && timeChanged > 0L) lastValidPositionMs = timeChanged;
-                }
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.LengthChanged:
-                if (lenChanged > 0) vlcDurationMs = lenChanged;
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.ESAdded:
-            case org.videolan.libvlc.MediaPlayer.Event.ESSelected:
-                refreshChips();
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.EndReached:
-                if (isPrematureStreamEnd()) {
-                    if (attemptProviderFailover("VLC_EOF")) break;
-                }
-                vlcStateFlag = Player.STATE_ENDED;
-                vlcPlayingFlag = false;
-                resume.remove(base);
-                checkSmartDownloadProgress(true);
-                scrobble("stop");
-                int[] n = episodeStep(1);
-                if (n != null && !inPip) playEpisode(n[0], n[1]);
-                else if (hasLocalStep(1) && !inPip) stepLocalPlaylist(1);
-                else if (!inPip) finish();
-                break;
-            case org.videolan.libvlc.MediaPlayer.Event.EncounteredError:
-                Log.w(TAG, "LibVLC error on " + activeUrl);
-                long vCur = posMs();
-                if (vCur > lastValidPositionMs) lastValidPositionMs = vCur;
-                if (!exoTriedFallback && !isIptvIntent()) {
-                    exoTriedFallback = true;
-                    long pos = Math.max(0L, lastValidPositionMs);
-                    releaseVlcOnly();
-                    startExoPlayer(activeUrl, pos);
-                    break;
-                }
-                if (!isIptvIntent() && attemptProviderFailover("VLC_ERROR")) {
-                    break;
-                }
-                boolean isIptv = isIptvIntent();
-                if (isIptv) { Iptv.mark(channel(), false); Iptv.saveHealth(); }
-                Toast.makeText(this, App.t(isIptv ? R.string.player_channel_offline : R.string.player_cant_play, "VLC_ERROR"), Toast.LENGTH_LONG).show();
-                setResult(RESULT_CANCELED);
-                finish();
-                break;
-        }
-    }
 
     boolean isPrematureStreamEnd() {
         if (failoverInProgress || isLiveNow() || isIptvIntent()) return false;
@@ -2462,7 +2124,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         spinner.setVisibility(View.VISIBLE);
         say("⚠ Proveedor caído (" + reason + ") · Cambiando de servidor en " + clock(sceneMs) + "…");
         releaseExoOnly();
-        releaseVlcOnly();
 
         App.io.execute(() -> {
             PlaybackFailoverManager.SourceCandidate next = PlaybackFailoverManager.findReplacementStream(
@@ -2508,52 +2169,19 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
                     }
                     getIntent().putExtra("headers", next.headersJson != null ? next.headersJson : "{}");
                 }
-                vlcTriedFallback = false;
-                exoTriedFallback = false;
                 pendingFailoverSeekMs = sceneMs;
                 String provLabel = (next.providerName != null && !next.providerName.isEmpty()) ? next.providerName : "Servidor respaldo";
                 say("✓ " + provLabel + " · Reanudando en " + clock(sceneMs));
-                if (shouldStartWithVlc(activeUrl)) {
-                    startLibVlc(activeUrl, sceneMs);
-                } else {
-                    startExoPlayer(activeUrl, sceneMs);
-                }
+                startExoPlayer(activeUrl, sceneMs);
                 refreshChips();
             });
         });
         return true;
     }
 
-    void onVlcReady() {
-        if (readyAt == 0) readyAt = SystemClock.elapsedRealtime();
-        if (isIptvIntent()) Iptv.played(channel());
-        if (!videoCounted) { videoCounted = true; App.recordVideoStarted(); }
-        if (!scrobbled) { scrobbled = true; scrobble("start"); }
-        if (!subsTried) { subsTried = true; autoSubs(); loadSkips(); }
-    }
-
-    @Override public void onNewVideoLayout(IVLCVout vlcVout, int width, int height, int visibleWidth, int visibleHeight, int sarNum, int sarDen) {
-        if (width <= 0 || height <= 0) return;
-        int vw = visibleWidth > 0 ? visibleWidth : width;
-        int vh = visibleHeight > 0 ? visibleHeight : height;
-        float sar = (sarNum > 0 && sarDen > 0 && sarNum != sarDen) ? ((float) sarNum / sarDen) : 1f;
-        videoRatio = (vw * sar) / vh;
-        runOnUiThread(() -> {
-            if (isFinishing()) return;
-            maybeAutoOrient(videoRatio);
-            fit();
-            updatePip();
-            refreshChips();
-        });
-    }
-
-    void switchEngine() {
-        long at = Math.max(0L, posMs());
-        boolean toVlc = !usingVlc;
-        say(App.t(R.string.player_engine_now, toVlc ? "LibVLC" : "ExoPlayer"));
-        if (toVlc) startLibVlc(activeUrl, at);
-        else startExoPlayer(activeUrl, at);
-        refreshChips();
+    void openExternalPlayerSheet(String reason, boolean periodicMode) {
+        String videoTitle = title != null && title.getText() != null ? title.getText().toString() : "";
+        PlayerChooser.showEngineDialog(this, activeUrl, videoTitle, Math.max(0L, posMs()), reason, null);
     }
 
     void releaseExoOnly() {
@@ -2562,54 +2190,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
             try { player.release(); } catch (Throwable ignored) { }
             player = null;
         }
-    }
-
-    void releaseVlcObjectsAsync(final org.videolan.libvlc.MediaPlayer oldMp,
-                                final LibVLC oldLib,
-                                final android.os.ParcelFileDescriptor oldPfd) {
-        if (oldMp == null && oldLib == null && oldPfd == null) return;
-        vlcReleaseExec.execute(() -> {
-            if (oldMp != null) {
-                try { oldMp.setEventListener(null); } catch (Throwable ignored) { }
-                try { oldMp.stop(); } catch (Throwable ignored) { }
-                try { oldMp.getVLCVout().detachViews(); } catch (Throwable ignored) { }
-                try { oldMp.release(); } catch (Throwable ignored) { }
-            }
-            if (oldLib != null) {
-                try { oldLib.release(); } catch (Throwable ignored) { }
-            }
-            if (oldPfd != null) {
-                try { oldPfd.close(); } catch (Throwable ignored) { }
-            }
-        });
-    }
-
-    void releaseVlcOnly() {
-        vlcGen.incrementAndGet();
-        if (vlcWatchdog != null) {
-            App.main.removeCallbacks(vlcWatchdog);
-            vlcWatchdog = null;
-        }
-        if (pendingVlcSurfaceCb != null && surface != null) {
-            try { surface.getHolder().removeCallback(pendingVlcSurfaceCb); } catch (Throwable ignored) { }
-            pendingVlcSurfaceCb = null;
-        }
-        final org.videolan.libvlc.MediaPlayer oldMp = vlcPlayer;
-        final LibVLC oldLib = libVLC;
-        final android.os.ParcelFileDescriptor oldPfd = vlcPfd;
-        vlcPlayer = null;
-        libVLC = null;
-        vlcPfd = null;
-        if (oldMp != null) {
-            try { oldMp.setEventListener(null); } catch (Throwable ignored) { }
-            try { oldMp.getVLCVout().detachViews(); } catch (Throwable ignored) { }
-        }
-        releaseVlcObjectsAsync(oldMp, oldLib, oldPfd);
-        if (vlcSubSurface != null) vlcSubSurface.setVisibility(View.GONE);
-        lastVlcW = -1;
-        lastVlcH = -1;
-        vlcPlayingFlag = false;
-        vlcStateFlag = Player.STATE_IDLE;
     }
 
     /**
@@ -2679,16 +2259,11 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (lp.width != vw || lp.height != vh) {
             surface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
         }
-        if (vlcSubSurface != null && vlcSubSurface.getVisibility() == View.VISIBLE) {
-            FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) vlcSubSurface.getLayoutParams();
-            if (slp.width != vw || slp.height != vh) {
-                vlcSubSurface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
+        if (mirrorSurface != null) {
+            FrameLayout.LayoutParams mlp = (FrameLayout.LayoutParams) mirrorSurface.getLayoutParams();
+            if (mlp.width != vw || mlp.height != vh) {
+                mirrorSurface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
             }
-        }
-        if (usingVlc && vlcPlayer != null && (vw != lastVlcW || vh != lastVlcH)) {
-            lastVlcW = vw;
-            lastVlcH = vh;
-            try { vlcPlayer.getVLCVout().setWindowSize(vw, vh); } catch (Throwable ignored) { }
         }
     }
 
@@ -2741,10 +2316,64 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
 
     void showControls() {
         if (inPip) return;
+        if (screenLocked) {
+            flashUnlockPill();
+            return;
+        }
         controls.setVisibility(View.VISIBLE);
         hideAt = System.currentTimeMillis() + (inRow() ? 8000 : 3500);
         refreshChips();
         update();
+    }
+
+    void flashUnlockPill() {
+        if (unlockPill == null) return;
+        unlockPill.setVisibility(View.VISIBLE);
+        App.main.removeCallbacks(hideUnlockPill);
+        App.main.postDelayed(hideUnlockPill, 3000L);
+    }
+
+    void toggleScreenLock() {
+        screenLocked = !screenLocked;
+        if (screenLocked) {
+            if (panel != null) closePanel();
+            hideControls();
+            if (skipBtn != null) skipBtn.setVisibility(View.GONE);
+            flashUnlockPill();
+            say("Pantalla bloqueada");
+        } else {
+            App.main.removeCallbacks(hideUnlockPill);
+            if (unlockPill != null) unlockPill.setVisibility(View.GONE);
+            showControls();
+            say("Pantalla desbloqueada");
+        }
+    }
+
+    void toggleMirrorMode() {
+        mirrorMode = !mirrorMode;
+        if (mirrorSurface != null && surface != null) {
+            if (mirrorMode) {
+                surface.setVisibility(View.GONE);
+                mirrorSurface.setVisibility(View.VISIBLE);
+                mirrorSurface.setScaleX(-1f);
+                if (player != null) {
+                    player.clearVideoSurfaceView(surface);
+                    player.setVideoTextureView(mirrorSurface);
+                }
+                say("Modo espejo activado");
+            } else {
+                mirrorSurface.setScaleX(1f);
+                mirrorSurface.setVisibility(View.GONE);
+                surface.setVisibility(View.VISIBLE);
+                if (player != null) {
+                    player.clearVideoTextureView(mirrorSurface);
+                    player.setVideoSurfaceView(surface);
+                }
+                say("Modo espejo desactivado");
+            }
+            fit();
+        }
+        refreshChips();
     }
 
     void hideControls() {
@@ -2823,6 +2452,13 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         }
         int k = e.getKeyCode(), r = e.getRepeatCount();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (screenLocked && k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN && k != KeyEvent.KEYCODE_VOLUME_MUTE) {
+            if (down && r == 0) {
+                flashUnlockPill();
+                say("Pantalla bloqueada");
+            }
+            return true;
+        }
         // The remote's Channel + / - (and Next / Previous, Page up / down): the next channel of this one's category
         int step = k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_MEDIA_NEXT || k == KeyEvent.KEYCODE_PAGE_UP ? 1
             : k == KeyEvent.KEYCODE_CHANNEL_DOWN || k == KeyEvent.KEYCODE_MEDIA_PREVIOUS || k == KeyEvent.KEYCODE_PAGE_DOWN ? -1 : 0;
@@ -2889,11 +2525,11 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     // Quality: the stream's own choices if it has several, else YouTube session qualities or the page's quality list
     void pickQuality() {
         WebActivity page = WebActivity.active;
-        if (page != null && !page.qualities.isEmpty() && (usingVlc || player == null || countVideo(player.getCurrentTracks()) <= 1)) {
+        if (page != null && !page.qualities.isEmpty() && (player == null || countVideo(player.getCurrentTracks()) <= 1)) {
             pickFromPage(page.qualities, App.t(R.string.player_quality), App.t(R.string.player_no_quality));
-        } else if (!usingVlc && player != null && countVideo(player.getCurrentTracks()) > 1) {
+        } else if (player != null && countVideo(player.getCurrentTracks()) > 1) {
             pickVideo(player.getCurrentTracks());
-        } else if (!usingVlc && player != null && ytQualityCandidates().size() > 1) {
+        } else if (player != null && ytQualityCandidates().size() > 1) {
             pickYouTubeQuality();
         } else {
             say(App.t(R.string.player_no_quality));
@@ -3063,25 +2699,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void openAudioPicker() {
-        if (usingVlc && vlcPlayer != null) {
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] tds = vlcPlayer.getAudioTracks();
-            int cur = vlcPlayer.getAudioTrack();
-            List<String> labels = new ArrayList<>();
-            List<Integer> ids = new ArrayList<>();
-            if (tds != null) {
-                for (org.videolan.libvlc.MediaPlayer.TrackDescription td : tds) {
-                    if (td.id < 0) continue;
-                    labels.add(td.name + (td.id == cur ? "  \u2713" : ""));
-                    ids.add(td.id);
-                }
-            }
-            if (labels.isEmpty()) { say(App.t(R.string.player_no_audio)); return; }
-            sheet(App.t(R.string.player_audio), labels.toArray(new String[0]), (d, i) -> {
-                if (vlcPlayer != null) vlcPlayer.setAudioTrack(ids.get(i));
-                refreshChips();
-            });
-            return;
-        }
         if (player != null && ytAudioUrls.size() > 1 && countAudio(player.getCurrentTracks()) <= 1) {
             String[] labels = new String[ytAudioUrls.size()];
             for (int i = 0; i < ytAudioUrls.size(); i++) {
@@ -3122,47 +2739,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void openSubsPicker() {
-        if (usingVlc && vlcPlayer != null) {
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] tds = vlcPlayer.getSpuTracks();
-            int cur = vlcPlayer.getSpuTrack();
-            List<String> labels = new ArrayList<>();
-            List<Integer> ids = new ArrayList<>();
-            labels.add(App.t(R.string.player_off) + (cur < 0 ? "  \u2713" : ""));
-            ids.add(-1);
-            if (tds != null) {
-                for (org.videolan.libvlc.MediaPlayer.TrackDescription td : tds) {
-                    if (td.id < 0) continue;
-                    labels.add(td.name + (td.id == cur ? "  \u2713" : ""));
-                    ids.add(td.id);
-                }
-            }
-            boolean search = canSearchSubs();
-            int searchAt = search ? labels.size() : -1;
-            if (search) labels.add(App.t(R.string.player_search_subs));
-            int addonSearchAt = search ? labels.size() : -1;
-            if (search) labels.add("🧩 Buscar con Addon de Subtítulos…");
-            int translateAt = labels.size();
-            labels.add("🌐 " + App.t(R.string.player_subs_translate) + ": " + Subs.translateLabel());
-            int styleAt = labels.size();
-            labels.add(App.t(R.string.home_tab_settings));
-            sheet(App.t(R.string.player_subtitles), labels.toArray(new String[0]), (d, i) -> {
-                if (i == searchAt) { searchSubs(null); return; }
-                if (i == addonSearchAt) { pickSubtitleAddonAndSearch(); return; }
-                if (i == translateAt) {
-                    Subs.setTranslateEnabled(!Subs.translateEnabled());
-                    refreshActiveSubTranslation();
-                    return;
-                }
-                if (i == styleAt) { subtitleStyle(); return; }
-                int pickId = ids.get(i);
-                if (pickId < 0) {
-                    for (String k : subKeys(false)) { Subs.remember(k, null); Subs.rememberTrack(k, null, "", 0); }
-                }
-                if (vlcPlayer != null) vlcPlayer.setSpuTrack(pickId);
-                refreshChips();
-            });
-            return;
-        }
         if (player != null) pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_TEXT, App.t(R.string.player_subtitles), true);
     }
 
@@ -3241,7 +2817,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
      * 3) Si tampoco hay subtítulo incrustado, apaga los subtítulos del flujo y consulta OpenSubtitles una vez.
      */
     void applyLanguageTrackSelectionIfNeeded(Tracks tracks) {
-        if (player == null || usingVlc || manualAudioTrackChosen || manualSubTrackChosen || tracks == null) return;
+        if (player == null || manualAudioTrackChosen || manualSubTrackChosen || tracks == null) return;
         String savedAudio = Subs.rememberedAudioForTitle(primarySubKey());
         String targetLang = !savedAudio.isEmpty() ? savedAudio : NhostVipManager.preferredLanguage(this);
         if (targetLang == null || targetLang.trim().isEmpty()) return;
@@ -3466,8 +3042,8 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         labels.add(App.t(R.string.player_sound_boost_now, boostLabel(boost), voice == 0 ? App.t(R.string.player_off) : String.valueOf(voice)));
         acts.add(() -> audioPanel(this, () -> boost, v -> { boost = v; applyBoost(true); refreshChips(); }, () -> voice, v -> { voice = v; applyBoost(true); }, () -> { }));
         if (!activeUrl.startsWith("http://127.0.0.1:")) {
-            labels.add(App.t(R.string.player_engine_now, usingVlc ? "LibVLC" : "ExoPlayer"));
-            acts.add(this::switchEngine);
+            labels.add(PlayerChooser.isVlcInstalled(this) ? "Cambiar motor (ExoPlayer / VLC)" : "Descargar VLC / FFmpeg (Módulos)");
+            acts.add(() -> openExternalPlayerSheet("", false));
             icons.add(R.drawable.ic_p_tune);
         }
         if (canDownload()) {
@@ -4083,7 +3659,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (p.closing() && next != null) { playEpisode(next[0], next[1]); return; }
         long dur = durMs();
         long target = p.end < 0 ? (dur == C.TIME_UNSET ? posMs() : dur) : p.end;
-        if (!usingVlc && player != null) {
+        if (player != null) {
             player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.NEXT_SYNC);
             player.seekTo(target);
             player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC);
@@ -4389,7 +3965,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         }
         // A pick found under one key is filed under the others too: opened from the catalog or from Continue watching, it is the same video
         if (kept != null) { for (String k : subKeys(false)) Subs.remember(k, kept); addSubtitle(kept); return; }
-        if (usingVlc || player == null) return;
+        if (player == null) return;
         if (track != null) {
             for (String k : subKeys(false)) Subs.rememberTrack(k, track.optString("lang"), track.optString("label"), track.optInt("index"));
             if (restoreTrack(track)) return;
@@ -4456,17 +4032,10 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
      * Distortion-free Super Volume (up to 300%) & Dialog clarity.
      * On API 28+, uses DynamicsProcessing (sub-bass speaker protection pre-EQ + 5-band MBC
      * + brickwall -1.2dB limiter) so loud gains stay crystal clear with zero clipping/distortion.
-     * On LibVLC, pairs --audio-filter=compressor with smooth 100..300% scaling.
      */
     void applyBoost(boolean told) {
         boolean had = dpAudio != null || booster != null || voices != null;
         releaseAudioFx();
-        if (usingVlc && vlcPlayer != null) {
-            float rawVlcBoost = Math.max(0f, boost + gestureBoostDb + voice * 0.25f);
-            int vol = Math.min(300, Math.max(100, 100 + Math.round(rawVlcBoost * (200f / 30f))));
-            try { vlcPlayer.setVolume(vol); } catch (Throwable ignored) { }
-            return;
-        }
         if (player == null) return;
         float rawDb = Math.min(34f, Math.max(0f, boost + gestureBoostDb + voice * 0.35f));
         if (rawDb <= 0.01f && voice <= 0) {
@@ -4621,14 +4190,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     }
 
     void applyFetchedSubtitle(Subs.Sub sub, SubFetch.Fetched eff) {
-        if (usingVlc && vlcPlayer != null) {
-            try {
-                vlcPlayer.addSlave(Media.Slave.Type.Subtitle, Uri.fromFile(eff.file), true);
-            } catch (Throwable ignored) { }
-            say(App.t(R.string.player_subs_lang, Subs.language(sub.lang)
-                + (Subs.translateEnabled() ? " -> " + TextTranslator.deviceTargetLang().toUpperCase(Locale.ROOT) : "")));
-            refreshChips();
-        } else if (player != null) {
+        if (player != null) {
             String mime = eff.ext.equals("vtt") ? MimeTypes.TEXT_VTT : eff.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
             if (subList == null) subList = new ArrayList<>();
             subList.removeIf(c -> "opensubtitles".equals(c.id));
@@ -4661,7 +4223,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     void refreshActiveSubTranslation() {
         if (activeRawSub != null && activeSubMeta != null) {
             showSubtitle(activeSubMeta, activeRawSub);
-        } else if (!usingVlc && player != null) {
+        } else if (player != null) {
             showCues(player.getCurrentCues());
             say(App.t(R.string.player_subs_translate) + ": " + Subs.translateLabel());
         } else {
@@ -4672,7 +4234,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
     /** Every 45 s (8 times at most) until the file is lined up with the speech, unless you set the timing yourself. */
     final Runnable syncCheck = new Runnable() {
         @Override public void run() {
-            if (!hasPlayer() || usingVlc || isFinishing() || syncCues == null || Subs.delayMs != syncSet || syncTries++ >= 8) return;
+            if (!hasPlayer() || isFinishing() || syncCues == null || Subs.delayMs != syncSet || syncTries++ >= 8) return;
             float[] level = meter.snapshot();
             List<long[]> cues = syncCues;
             App.io.execute(() -> {
@@ -4760,10 +4322,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         offScreen = false;
         AppAudioEngine.setPlaybackActive("player", true);
         if (hasPlayer()) {
-            if (usingVlc && vlcPausedByStop && vlcPlayer != null) {
-                vlcPausedByStop = false;
-                playNow();
-            }
             App.main.removeCallbacks(tick);
             App.main.post(tick);
         }
@@ -4776,7 +4334,6 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         if (!inPip) AppAudioEngine.setPlaybackActive("player", false);
         App.main.removeCallbacks(tick);
         if (!hasPlayer()) return;
-        vlcPausedByStop = usingVlc && isPlayingNow();
         pauseNow();
         savePosition();
     }
@@ -4928,9 +4485,7 @@ public class PlayerActivity extends Activity implements IVLCVout.OnNewVideoLayou
         App.main.removeCallbacks(hideNotice);
         App.main.removeCallbacks(syncCheck);
         releaseExoOnly();
-        releaseVlcOnly();
         if (localPartyUi != null) { localPartyUi.destroy(); localPartyUi = null; }
-        vlcExec.shutdownNow();
         if (previousProxy != null) ProxySelector.setDefault(previousProxy);
         super.onDestroy();
     }

@@ -98,6 +98,7 @@ public class TitleActivity extends Home {
             TextView genres = text(t.genres, sp(14, 12), MUTED, false);
             genres.setPadding(0, dp(3), 0, 0);
             info.addView(genres);
+            autoTranslateTextView(genres, t.genres, false);
         }
         if (App.tv) {
             TextView overview = text(t.overview, 15, TEXT, false);
@@ -105,6 +106,7 @@ public class TitleActivity extends Home {
             overview.setMaxLines(6);
             overview.setEllipsize(TextUtils.TruncateAt.END);
             info.addView(overview);
+            autoTranslateTextView(overview, t.overview, true);
         }
         hero.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         // The title's wide picture runs edge to edge behind the top of the page and fades into it
@@ -133,6 +135,7 @@ public class TitleActivity extends Home {
             TextView overview = text(t.overview, 13, TEXT, false);
             overview.setPadding(0, dp(6), 0, dp(2));
             col.addView(overview);
+            autoTranslateTextView(overview, t.overview, true);
         }
         // Who made it and who is in it, where it is from, awards, and for a series whether it still runs and how much there is
         List<String[]> facts = new ArrayList<>();
@@ -191,15 +194,6 @@ public class TitleActivity extends Home {
         addonsBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(22)));
         focusable(addonsBtn, dp(22));
         buttons.addView(addonsBtn);
-        if (AdultSection.isHentaiTitle(t) && !Profiles.isKidActive()) {
-            TextView hBtn = chip(v -> AdultSection.showHentaiTitleProvidersDialog(
-                this, t, t.series() ? season : 0, t.series() ? Math.max(1, selectedTorrentEp()) : 0));
-            hBtn.setText("🔞 Webs Hentai (" + AdultSection.HENTAI_PROVIDERS.size() + ")");
-            hBtn.setTextColor(0xFFFFFFFF);
-            hBtn.setBackground(roundedCard(0xFFDC2626, 0xFFFCA5A5, dp(22)));
-            focusable(hBtn, dp(22));
-            buttons.addView(hBtn);
-        }
         buttons.addView(list);
         if (t.trailer.matches("[\\w-]{6,20}")) {   // Ad-free native YouTube trailer playback with fallback
             TextView trailer = chip(v -> playTrailerAdFree(t.trailer));
@@ -276,11 +270,9 @@ public class TitleActivity extends Home {
             });
         }
 
-        // "Ver en": always includes selectable Stremio/Seanime Addons alongside streaming sites (and all 11 Hentai providers for Hentai titles)
+        // "Ver en": always includes selectable Stremio/Seanime Addons alongside streaming sites
         List<Sites.Site> sites = options();
-        String watchHeading = AdultSection.isHentaiTitle(t) && !Profiles.isKidActive()
-            ? "Ver en · Proveedores Hentai (+18 · " + AdultSection.HENTAI_PROVIDERS.size() + " webs)"
-            : App.t(R.string.title_watch_heading, "").split("\u00B7")[0].trim();
+        String watchHeading = App.t(R.string.title_watch_heading, "").split("\u00B7")[0].trim();
         col.addView(heading(watchHeading));
         if (sites.isEmpty()) sourcesNote(Sources.SITES);
         if (t.series()) {
@@ -796,17 +788,6 @@ public class TitleActivity extends Home {
      * (favorites included only when they are among them), and the TV ones only if there are none.
      */
     List<Sites.Site> options() {
-        if (AdultSection.isHentaiTitle(t)) {
-            if (Profiles.isKidActive()) return new ArrayList<>();
-            List<Sites.Site> out = new ArrayList<>(AdultSection.allHentaiSites());
-            List<Sites.Site> animeSites = Sites.load().get(Cats.ANIME);
-            if (animeSites != null) {
-                for (Sites.Site s : animeSites) {
-                    if (!Sites.has(out, s.url) && out.size() < 24) out.add(s);
-                }
-            }
-            return out;
-        }
         if (t.dorama) {
             List<Sites.Site> out = new ArrayList<>(Doramas.allProviderSites());
             List<Sites.Site> fallback = Sites.load().get(t.series() ? Cats.TV : Cats.MOVIES);
@@ -833,7 +814,7 @@ public class TitleActivity extends Home {
         return out;
     }
 
-    /** The site picked last time for this kind (anime/dorama/hentai keep their own), else the first option. */
+    /** The site picked last time for this kind (anime/dorama keep their own), else the first option. */
     Sites.Site chosen() {
         List<Sites.Site> options = options();
         String url = App.prefs.getString(siteKey(), "");
@@ -842,15 +823,10 @@ public class TitleActivity extends Home {
     }
 
     String siteKey() {
-        if (AdultSection.isHentaiTitle(t)) return "watchsite:hentai";
         return t.dorama ? "watchsite:dorama" : t.anime ? "watchsite:anime" : "watchsite";
     }
 
     @Override void openSite(Sites.Site s) {
-        if (AdultSection.isHentaiTitle(t) && Profiles.isKidActive()) {
-            toast("🚫 Contenido +18 bloqueado en perfiles infantiles.");
-            return;
-        }
         App.prefs.edit().putString(siteKey(), s.url).apply();
         launchSiteWatch(s, null);
     }
@@ -859,26 +835,38 @@ public class TitleActivity extends Home {
     android.content.Intent titleIntent(Sites.Site s) {
         String link = Sites.deeplink(s.url, t);
         String targetUrl = link != null ? link
-            : (AdultSection.isHentaiTitle(t) ? AdultSection.searchUrl(s.url, t.name)
-            : (t.dorama ? Doramas.searchUrl(s.url, t.name) : s.url));
+            : (t.dorama ? Doramas.searchUrl(s.url, t.name) : s.url);
         android.content.Intent in = WebActivity.open(this, s.name, s.url, targetUrl);
         return link != null ? in.putExtra("play", !t.series()) : in.putExtra("q", Doramas.cleanTitleForSearch(t.name)).putExtra("year", t.year);
     }
 
     void watch(Catalog.Episode e) {
-        if (AdultSection.isHentaiTitle(t)) {
-            if (Profiles.isKidActive()) {
-                toast("🚫 Contenido +18 bloqueado en perfiles infantiles.");
-                return;
-            }
-            if (e == null && t.series())
-                for (Catalog.Episode x : t.episodes) if (e == null || x.season < e.season || (x.season == e.season && x.number < e.number)) e = x;
-            AdultSection.showHentaiTitleProvidersDialog(
-                this, t, e == null ? (t.series() ? season : 0) : e.season, e == null ? (t.series() ? 1 : 0) : e.number);
-            return;
-        }
         Sites.Site s = chosen();
         launchSiteWatch(s, e);
+    }
+
+    private void autoTranslateTextView(TextView tv, String rawText, boolean isSynopsis) {
+        if (tv == null || rawText == null || rawText.trim().isEmpty()) return;
+        final String target = TextTranslator.deviceTargetLang();
+        if (target == null || target.isEmpty()) return;
+        String src = TextTranslator.detectSourceLang(rawText, "auto");
+        if (target.equalsIgnoreCase(src) || (target.startsWith(src) && src.length() == 2)) return;
+        String cached = TextTranslator.peekCache(rawText, src, target);
+        if (cached != null && !cached.trim().isEmpty()) {
+            tv.setText(cached.trim());
+            return;
+        }
+        App.io.execute(() -> {
+            String tr = TextTranslator.translate(rawText, src, target);
+            if (tr != null && !tr.trim().isEmpty() && !tr.trim().equals(rawText.trim())) {
+                final String out = tr.trim();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        tv.setText(out);
+                    }
+                });
+            }
+        });
     }
 
     private void launchSiteWatch(Sites.Site s, Catalog.Episode e) {

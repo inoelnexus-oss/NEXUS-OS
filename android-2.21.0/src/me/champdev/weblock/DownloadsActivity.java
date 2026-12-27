@@ -63,76 +63,29 @@ public class DownloadsActivity extends Home {
             eclp.bottomMargin = dp(10);
             emptyCard.setLayoutParams(eclp);
             col.addView(emptyCard);
-        } else {
-            TextView hint = text(App.t(App.tv ? R.string.dl_hint_tv : R.string.dl_hint_touch), 13, MUTED, false);
-            hint.setPadding(0, 0, 0, dp(10));
-            col.addView(hint);
         }
-        TextView linkBtn = text("🔗 Pegar enlace  ·  Reproducir o Descargar", sp(13, 12), 0xFF061326, true);
-        linkBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
-        linkBtn.setMinHeight(dp(48));
-        linkBtn.setGravity(Gravity.CENTER_VERTICAL);
-        linkBtn.setBackground(rounded(0xFF38BDF8, dp(12)));
-        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(-1, -2);
-        lblp.bottomMargin = dp(8);
-        linkBtn.setLayoutParams(lblp);
-        focusable(linkBtn, dp(12));
-        linkBtn.setOnClickListener(v -> showLinkPlayDownloadDialog());
-        col.addView(linkBtn);
-
-        TextView nearbyBtn = text("📡 " + App.t(R.string.nearby_share_title) + "  ·  " + App.t(R.string.nearby_share_help), sp(13, 12), 0xFFFFFFFF, true);
-        nearbyBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
-        nearbyBtn.setBackground(roundedCard(CARD_HI, BORDER, dp(12)));
-        LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(-1, -2);
-        nblp.bottomMargin = dp(12);
-        nearbyBtn.setLayoutParams(nblp);
-        focusable(nearbyBtn, dp(12));
-        nearbyBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, NearbyShareActivity.class)));
-        col.addView(nearbyBtn);
 
         boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
         int maxThreads = Downloads.maxParallelDownloads();
         int runningCount = 0;
         for (Downloads.Item item : list) if ("running".equals(item.status)) runningCount++;
 
-        LinearLayout threadCard = new LinearLayout(this);
-        threadCard.setGravity(Gravity.CENTER_VERTICAL);
-        threadCard.setPadding(dp(14), dp(10), dp(14), dp(10));
-        threadCard.setBackground(roundedCard(CARD_HI, vipUnlocked ? GREEN : AMBER, dp(12)));
-        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(-1, -2);
-        tclp.bottomMargin = dp(12);
-        threadCard.setLayoutParams(tclp);
-        focusable(threadCard, dp(12));
+        LinearLayout iconBar = new LinearLayout(this);
+        iconBar.setOrientation(LinearLayout.HORIZONTAL);
+        iconBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(-1, -2);
+        iblp.bottomMargin = dp(10);
+        iconBar.setLayoutParams(iblp);
 
-        LinearLayout tInfo = new LinearLayout(this);
-        tInfo.setOrientation(LinearLayout.VERTICAL);
-        TextView tTitle = text(
-            (vipUnlocked ? "👑 " : "⚡ ")
-                + "Hilos: " + runningCount + " / " + maxThreads
-                + (vipUnlocked ? "  ·  Velocidad: Ilimitada 🚀" : "  ·  Máx 50 MB/s"),
-            sp(13, 12), vipUnlocked ? GREEN : AMBER, true
-        );
-        tInfo.addView(tTitle);
-        TextView tSub = text(
-            vipUnlocked
-                ? "Plan Nexus VIP activo · 3 a 12 hilos paralelos y conexión sin límite de velocidad"
-                : "Plan Free: máx 2 hilos y 50 MB/s · Nexus VIP desbloquea 12 hilos y velocidad ilimitada (10 USDT/mes)",
-            sp(11, 10.5f), MUTED, false
-        );
-        tSub.setPadding(0, dp(2), 0, 0);
-        tInfo.addView(tSub);
-        threadCard.addView(tInfo, new LinearLayout.LayoutParams(0, -2, 1));
-
-        TextView tAction = text(vipUnlocked ? "Ajustar" : "Ilimitado 👑", sp(11.5f, 11), 0xFF0A0A0A, true);
-        tAction.setPadding(dp(10), dp(6), dp(10), dp(6));
-        tAction.setBackground(rounded(vipUnlocked ? GREEN : AMBER, dp(10)));
-        threadCard.addView(tAction);
-
-        threadCard.setOnClickListener(v -> {
+        View linkAction = compactIconAction(R.drawable.ic_add_link, "Enlace", 0xFF38BDF8, 0xFF061326, this::showLinkPlayDownloadDialog, "dl_action_link");
+        View partyAction = compactIconAction(R.drawable.ic_nearby, "Party", 0xFFA855F7, 0xFFFFFFFF, () -> LocalWatchPartyUi.showStandaloneDialog(this), "dl_action_party");
+        View wifiAction = compactIconAction(R.drawable.ic_download, "Wi-Fi", CARD_HI, TEXT, () -> startActivity(new android.content.Intent(this, NearbyShareActivity.class)), "dl_action_wifi");
+        String threadLabel = runningCount + "/" + maxThreads + (vipUnlocked ? " VIP" : "");
+        View threadAction = compactIconAction(R.drawable.ic_flash_on, threadLabel, CARD_HI, vipUnlocked ? GREEN : AMBER, () -> {
             if (!NexusVipEntitlements.isVipUnlocked(this)) {
                 NexusVipEntitlements.showVipUpgradeDialog(
                     this,
-                    "El plan gratuito limita la descarga a máximo 2 hilos y 50 MB/s de conexión.\nCon Nexus VIP (10.00 USDT/mes) desbloqueas hasta 12 hilos simultáneos y velocidad ilimitada."
+                    "Free: 2 hilos · 50 MB/s.\nNexus VIP: 12 hilos · sin límite."
                 );
                 return;
             }
@@ -140,22 +93,33 @@ public class DownloadsActivity extends Home {
             String[] opts = new String[choices.length];
             for (int i = 0; i < choices.length; i++) {
                 int cVal = choices[i];
-                opts[i] = cVal + " hilos simultáneos · Velocidad ilimitada" + (cVal == 12 ? " (Máximo VIP)" : "") + (maxThreads == cVal ? " ✓" : "");
+                opts[i] = cVal + " hilos" + (maxThreads == cVal ? " ✓" : "");
             }
             new AlertDialog.Builder(this)
-                .setTitle("⚡ Hilos y Velocidad VIP (Nexus VIP)")
+                .setTitle("Hilos VIP")
                 .setItems(opts, (d, idx) -> {
                     int chosen = choices[idx];
                     NexusVipEntitlements.setVipDownloadThreads(this, chosen);
                     Downloads.pump();
-                    toast("✓ Límite actualizado a " + chosen + " descargas simultáneas");
+                    toast("✓ " + chosen + " hilos");
                     rebuild();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
-        });
-        col.addView(threadCard);
-        AnimUtil.staggerIn(threadCard, 0);
+        }, "dl_action_threads");
+
+        LinearLayout.LayoutParams aLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        aLp1.rightMargin = dp(6);
+        iconBar.addView(linkAction, aLp1);
+        LinearLayout.LayoutParams aLp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        aLp2.rightMargin = dp(6);
+        iconBar.addView(partyAction, aLp2);
+        LinearLayout.LayoutParams aLp3 = new LinearLayout.LayoutParams(0, -2, 1f);
+        aLp3.rightMargin = dp(6);
+        iconBar.addView(wifiAction, aLp3);
+        iconBar.addView(threadAction, new LinearLayout.LayoutParams(0, -2, 1f));
+        col.addView(iconBar);
+        AnimUtil.staggerIn(iconBar, 0);
 
         // Agrupar por secciones y ordenar dentro de cada una de lo más nuevo a lo más viejo
         Map<String, java.util.ArrayList<Downloads.Item>> grouped = new java.util.LinkedHashMap<>();
@@ -259,17 +223,25 @@ public class DownloadsActivity extends Home {
         row.speed.setPadding(dp(10), 0, dp(4), 0);
         top.addView(row.speed);
         mid.addView(top);
-        TextView where = text(Downloads.pathOf(it), sp(10.5f, 10), MUTED, false);   // /sdcard/Download/NEXUS/Name.ext
-        where.setMaxLines(2);   // the whole path: a long one wraps instead of being cut in the middle
-        where.setEllipsize(TextUtils.TruncateAt.END);
-        if (!where.getText().toString().isEmpty()) mid.addView(where);
+        LinearLayout metaRow = new LinearLayout(this);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        metaRow.setPadding(0, dp(2), 0, 0);
+        String extTag = (it.ext == null || it.ext.isEmpty()) ? it.kind.toUpperCase(java.util.Locale.ROOT) : it.ext.toUpperCase(java.util.Locale.ROOT);
+        if (extTag != null && !extTag.isEmpty()) {
+            TextView badge = text(extTag, sp(9.5f, 9), ACCENT_LIGHT, true);
+            badge.setPadding(dp(6), dp(1), dp(6), dp(1));
+            badge.setBackground(rounded(0x2238BDF8, dp(6)));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.rightMargin = dp(6);
+            metaRow.addView(badge, blp);
+        }
         long tsMs = Downloads.effectiveTimestampMs(it);
         if (tsMs > 0L) {
-            String dateStr = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(tsMs));
-            TextView dateTv = text("🕒 " + dateStr, sp(10, 9.5f), 0xFF94A3B8, false);
-            dateTv.setPadding(0, dp(2), 0, 0);
-            mid.addView(dateTv);
+            String dateStr = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(new java.util.Date(tsMs));
+            TextView dateTv = text(dateStr, sp(10, 9.5f), 0xFF94A3B8, false);
+            metaRow.addView(dateTv);
         }
+        if (metaRow.getChildCount() > 0) mid.addView(metaRow);
 
         LinearLayout stats = new LinearLayout(this);
         stats.setGravity(Gravity.CENTER_VERTICAL);
@@ -361,6 +333,28 @@ public class DownloadsActivity extends Home {
         row.total.setText(it.total > 0 ? Formatter.formatFileSize(this, it.total) : "?");
     }
 
+    private View compactIconAction(int iconRes, String label, int bgColor, int fgColor, Runnable click, String tag) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setMinimumHeight(dp(54));
+        tile.setPadding(dp(6), dp(8), dp(6), dp(8));
+        tile.setBackground(bgColor == CARD_HI ? roundedCard(CARD_HI, BORDER, dp(12)) : rounded(bgColor, dp(12)));
+        tile.setTag(tag);
+        tile.setContentDescription(label);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(fgColor);
+        tile.addView(iv, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView tv = text(label, sp(11, 10), fgColor, true);
+        tv.setSingleLine();
+        tv.setPadding(0, dp(3), 0, 0);
+        tile.addView(tv);
+        focusable(tile, dp(12));
+        tile.setOnClickListener(v -> click.run());
+        return tile;
+    }
+
     /** A round icon button with the app's ring when the remote is on it. */
     ImageView button(int icon, String description, Runnable click) {
         ImageView b = new ImageView(this);
@@ -370,8 +364,8 @@ public class DownloadsActivity extends Home {
         int pad = dp(8);
         b.setPadding(pad, pad, pad, pad);
         b.setBackground(rounded(0x1FFFFFFF, dp(18)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        lp.leftMargin = dp(6);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lp.leftMargin = dp(4);
         b.setLayoutParams(lp);
         focusable(b, dp(18));
         b.setOnClickListener(v -> { click.run(); tick(); });
@@ -403,7 +397,8 @@ public class DownloadsActivity extends Home {
                     return;
                 }
                 toast(App.t(R.string.dl_playing_partial, it.percent()));
-                NexusPlayerActivity.openLocalFile(this, uri, it.name, Downloads.mimeOf(it.ext), it.out);
+                PlayerChooser.showOrLaunch(this, uri, it.name, 0L,
+                    () -> NexusPlayerActivity.openLocalFile(this, uri, it.name, Downloads.mimeOf(it.ext), it.out));
             });
         });
     }
@@ -426,7 +421,9 @@ public class DownloadsActivity extends Home {
             }
             uri = android.net.Uri.fromFile(f).toString();
         }
-        NexusPlayerActivity.openLocalFile(this, uri, it.name, Downloads.mimeOf(it.ext), target);
+        final String finalUri = uri;
+        PlayerChooser.showOrLaunch(this, finalUri, it.name, 0L,
+            () -> NexusPlayerActivity.openLocalFile(this, finalUri, it.name, Downloads.mimeOf(it.ext), target));
     }
 
     /** Permite pegar cualquier enlace (MP4, M3U8, MPD, YouTube, TikTok, Vimeo, SoundCloud, Magnet) para reproducir o descargar. */

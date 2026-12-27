@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">Главная</string>
+    <string name="home_tab_movies">Фильмы</string>
+    <string name="home_tab_tv">Сериалы</string>
+    <string name="home_tab_sports">Спорт</string>
+    <string name="home_tab_anime">Аниме</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">Настройки</string>
+    <string name="home_continue_watching">Продолжить</string>
+    <string name="home_favorites_heart">"♥  Избранное"</string>
+    <string name="home_new">Новое</string>
+    <string name="home_popular">Популярное</string>
+    <string name="home_more">Ещё</string>
+    <string name="home_search">Поиск</string>
+    <string name="home_loading">Загрузка…</string>
+    <string name="home_sites">Сайты</string>
+    <string name="home_new_anime">Новое аниме</string>
+    <string name="home_popular_animation">Популярное аниме</string>
+    <string name="home_load_more">Загрузить ещё</string>
+    <string name="home_favorites">Избранное</string>
+    <string name="home_categories">Категории</string>
+    <string name="home_save">Сохранить</string>
+    <string name="home_add">Добавить</string>
+    <string name="home_connection">Подключение</string>
+    <string name="home_region">Регион</string>
+    <string name="home_region_all">Все страны</string>
+    <string name="home_close">Закрыть</string>
+    <string name="home_on">Вкл</string>
+    <string name="home_off">Выкл</string>
+    <string name="home_clear">Очистить</string>
+    <string name="home_your_data">Ваши данные</string>
+</resources>

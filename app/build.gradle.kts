@@ -102,17 +102,15 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j-android-x86:2.0.6-26")
     implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.0.6-26")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("org.videolan.android:libvlc-all:3.6.2")
+    // LibVLC removed to cut ~183 MB uncompressed; ExoPlayer/Media3 + libtorrent4j handle streaming,
+    // while ExternalPlayers recommends VLC / Next Player (FFmpeg) / mpv / MX / Nova for rare codecs.
     // #1 On-Demand Modularization: FFmpeg codecs fetched dynamically per-ABI in OnDemandModules.
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
-    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
-    implementation("com.google.mlkit:translate:17.0.3")
+    // ML Kit Translate (~62 MB) and unused ML Kit OCR (~38 MB) removed so the APK stays lightweight;
+    // TextTranslator uses fast keyless online engines + optional GPU server, and Google Translate / Lens are offered in Módulos.
 
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")

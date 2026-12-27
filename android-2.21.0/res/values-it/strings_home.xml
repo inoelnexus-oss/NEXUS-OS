@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">Home</string>
+    <string name="home_tab_movies">Film</string>
+    <string name="home_tab_tv">Serie TV</string>
+    <string name="home_tab_sports">Sport</string>
+    <string name="home_tab_anime">Anime</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">Impostazioni</string>
+    <string name="home_continue_watching">Continua a guardare</string>
+    <string name="home_favorites_heart">"♥  Preferiti"</string>
+    <string name="home_new">Nuovo</string>
+    <string name="home_popular">Popolare</string>
+    <string name="home_more">Altro</string>
+    <string name="home_search">Cerca</string>
+    <string name="home_loading">Caricamento…</string>
+    <string name="home_sites">Siti</string>
+    <string name="home_new_anime">Nuovi anime</string>
+    <string name="home_popular_animation">Anime popolari</string>
+    <string name="home_load_more">Carica altro</string>
+    <string name="home_favorites">Preferiti</string>
+    <string name="home_categories">Categorie</string>
+    <string name="home_save">Salva</string>
+    <string name="home_add">Aggiungi</string>
+    <string name="home_connection">Connessione</string>
+    <string name="home_region">Regione</string>
+    <string name="home_region_all">Tutti i paesi</string>
+    <string name="home_close">Chiudi</string>
+    <string name="home_on">On</string>
+    <string name="home_off">Off</string>
+    <string name="home_clear">Cancella</string>
+    <string name="home_your_data">I tuoi dati</string>
+</resources>

@@ -161,4 +161,37 @@ class NexusFeaturesUnitTest {
         assertEquals("Anime Ep 2", sorted[0].name)
         assertEquals("Anime Ep 1", sorted[1].name)
     }
+
+    @Test
+    fun externalPlayersCatalogRareCodecsAndPeriodicReminder() {
+        val pkgs = ExternalPlayers.CATALOG.map { it.packageName }
+        assertTrue(pkgs.contains("org.videolan.vlc"))
+        assertTrue(pkgs.contains("dev.anilbeesetti.nextplayer"))
+        assertTrue(pkgs.contains("is.xyz.mpv"))
+        assertTrue(pkgs.contains("com.mxtech.videoplayer.ad"))
+        assertTrue(pkgs.contains("org.courville.nova"))
+        assertEquals(5, ExternalPlayers.CATALOG.size)
+
+        // Rare codecs and extensions
+        assertTrue(ExternalPlayers.isRareCodecOrExtension("file:///storage/emulated/0/Movies/old.avi"))
+        assertTrue(ExternalPlayers.isRareCodecOrExtension("https://cdn.example.com/clip.wmv?token=1"))
+        assertTrue(ExternalPlayers.isRareCodecOrExtension("video.rmvb#t=10"))
+        assertTrue(ExternalPlayers.isRareCodecOrExtension("movie.2026.DTS.mkv"))
+        assertTrue(ExternalPlayers.isRareCodecOrExtension("anime_hi10p.mp4"))
+        assertFalse(ExternalPlayers.isRareCodecOrExtension("https://cdn.example.com/video.mp4"))
+        assertFalse(ExternalPlayers.isRareCodecOrExtension("file:///storage/emulated/0/Movies/ep1.webm"))
+        assertFalse(ExternalPlayers.isRareCodecOrExtension(""))
+
+        // Periodic 7-day reminder + never_remind flag
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ctx.getSharedPreferences(ExternalPlayers.PREFS, android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        val t0 = 1_700_000_000_000L
+        assertTrue(ExternalPlayers.shouldShowPeriodicReminder(ctx, t0))
+        ExternalPlayers.markPromptShown(ctx, t0)
+        assertFalse(ExternalPlayers.shouldShowPeriodicReminder(ctx, t0 + 1000L))
+        assertFalse(ExternalPlayers.shouldShowPeriodicReminder(ctx, t0 + ExternalPlayers.REMINDER_INTERVAL_MS - 1L))
+        assertTrue(ExternalPlayers.shouldShowPeriodicReminder(ctx, t0 + ExternalPlayers.REMINDER_INTERVAL_MS))
+        ExternalPlayers.setNeverRemind(ctx, true)
+        assertFalse(ExternalPlayers.shouldShowPeriodicReminder(ctx, t0 + ExternalPlayers.REMINDER_INTERVAL_MS * 10L))
+    }
 }

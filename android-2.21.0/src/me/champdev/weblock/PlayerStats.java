@@ -114,32 +114,6 @@ final class PlayerStats implements AnalyticsListener {
         return s.toString();
     }
 
-    /** Overlay stats when the active playback engine is LibVLC (MKV/AVI/HEVC/AC3/Torrents). */
-    String vlcText(org.videolan.libvlc.MediaPlayer vp, PlayerActivity a) {
-        StringBuilder s = new StringBuilder();
-        s.append("engine LibVLC 3.6.2 (MKV/AVI/HEVC/DTS/Torrents hw)\n");
-        if (vp != null) {
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] aTracks = vp.getAudioTracks();
-            org.videolan.libvlc.MediaPlayer.TrackDescription[] sTracks = vp.getSpuTracks();
-            s.append("audio track ").append(vp.getAudioTrack()).append(" (")
-                .append(aTracks == null ? 0 : Math.max(0, aTracks.length - 1)).append(" tracks) | spu ")
-                .append(vp.getSpuTrack()).append(" (")
-                .append(sTracks == null ? 0 : Math.max(0, sTracks.length - 1)).append(" tracks)\n");
-            s.append(vp.isPlaying() ? "PLAYING " : "PAUSED ")
-                .append(trim(vp.getRate())).append("x | ")
-                .append(vp.isSeekable() ? "seekable" : "live/linear").append('\n');
-            long pos = Math.max(0L, vp.getTime()), dur = Math.max(0L, vp.getLength());
-            s.append(PlayerActivity.clock(pos)).append(dur > 0 ? " / " + PlayerActivity.clock(dur) : "")
-                .append(a.readyAt > 0 ? String.format(Locale.US, " | opened in %.1f s", (a.readyAt - a.createdAt) / 1000f) : " | opening...").append('\n');
-        }
-        Runtime r = Runtime.getRuntime();
-        s.append("WARP ").append(Warp.state == Warp.State.ON ? "on" : "off")
-            .append(" | view ").append(a.surface.getWidth()).append('x').append(a.surface.getHeight())
-            .append(" | ").append(App.t(PlayerActivity.ZOOMS[a.zoom]))
-            .append(String.format(Locale.US, " | heap %d/%d MB", (r.totalMemory() - r.freeMemory()) >> 20, r.maxMemory() >> 20));
-        return s.toString();
-    }
-
     // ---- plain Java ----
 
     /** 4_200_000 -> "4.2 Mbps"; unknown (zero or less) -> "?". */

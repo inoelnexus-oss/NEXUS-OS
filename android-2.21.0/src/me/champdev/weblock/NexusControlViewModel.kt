@@ -57,6 +57,7 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
     init {
         Warp.listeners.add(warpListener)
         NetSpeedGuard.addListener(netListener)
+        refreshLocalModules()
         refreshAll()
     }
 
@@ -66,13 +67,50 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         super.onCleared()
     }
 
+    fun refreshModules() {
+        refreshLocalModules()
+    }
+
+    private fun refreshLocalModules() {
+        val ctx = getApplication<Application>()
+        val catalog = runCatching { OnDemandModules.catalog(ctx) }.getOrDefault(emptyList())
+        val totalBytes = runCatching { OnDemandModules.totalUsedOrPartialBytes(ctx) }.getOrDefault(0L)
+        val abi = runCatching { OnDemandModules.primaryAbi() }.getOrDefault("arm64-v8a")
+        _uiState.update {
+            it.copy(
+                primaryAbi = abi,
+                modules = catalog.ifEmpty { it.modules },
+                installedDiskText = OnDemandModules.formatBytes(totalBytes)
+            )
+        }
+    }
+
     fun refreshAll() {
         val ctx = getApplication<Application>()
+        refreshLocalModules()
         viewModelScope.launch(Dispatchers.IO) {
-            val catalog = OnDemandModules.catalog(ctx)
-            val totalBytes = OnDemandModules.totalInstalledBytes(ctx)
+            val catalog = runCatching { OnDemandModules.catalog(ctx) }.getOrDefault(emptyList())
+            val totalBytes = runCatching { OnDemandModules.totalUsedOrPartialBytes(ctx) }.getOrDefault(0L)
             val exts = ExternalExtractors.byCategory(_uiState.value.selectedCategory)
             val repoList = ExternalExtractors.syncedRepositories()
+            _uiState.update {
+                it.copy(
+                    warpEnabled = Warp.isEnabled(),
+                    warpStatus = warpStateLabel(),
+                    warpPort = Warp.port,
+                    netMode = NetSpeedGuard.mode(),
+                    netSummary = NetSpeedGuard.statusSummary(),
+                    netReason = NetSpeedGuard.lastReason(),
+                    isSlowNetActive = NetSpeedGuard.isUltraSlow(),
+                    audioBoostUnlocked = true,
+                    primaryAbi = OnDemandModules.primaryAbi(),
+                    modules = catalog.ifEmpty { it.modules },
+                    installedDiskText = OnDemandModules.formatBytes(totalBytes),
+                    isKidProfile = Profiles.isKidActive(),
+                    extractors = exts,
+                    repos = repoList
+                )
+            }
             val cfg = NhostVipManager.getConfig(ctx)
             val vipResult = NhostVipManager.readVipStatus(ctx)
             val loadedState = vipResult.getOrNull()
@@ -88,20 +126,6 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             val topTags = runCatching { LocalTasteEngine.topTagProfile(ctx, 6) }.getOrDefault(emptyList())
             _uiState.update {
                 it.copy(
-                    warpEnabled = Warp.isEnabled(),
-                    warpStatus = warpStateLabel(),
-                    warpPort = Warp.port,
-                    netMode = NetSpeedGuard.mode(),
-                    netSummary = NetSpeedGuard.statusSummary(),
-                    netReason = NetSpeedGuard.lastReason(),
-                    isSlowNetActive = NetSpeedGuard.isUltraSlow(),
-                    audioBoostUnlocked = true,
-                    primaryAbi = OnDemandModules.primaryAbi(),
-                    modules = catalog,
-                    installedDiskText = OnDemandModules.formatBytes(totalBytes),
-                    isKidProfile = Profiles.isKidActive(),
-                    extractors = exts,
-                    repos = repoList,
                     nhostAuthUrl = cfg.authUrl,
                     nhostGraphqlUrl = cfg.graphqlUrl,
                     nhostFunctionsUrl = cfg.functionsUrl,
@@ -196,8 +220,24 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             OnDemandModules.uninstallModule(ctx, id)
+            refreshLocalModules()
+            postMessage("Módulo $id y archivos parciales eliminados")
+        }
+    }
+
+    fun installTranslationPack(langCode: String) {
+        if (_uiState.value.activeModuleId != null) return
+        val ctx = getApplication<Application>()
+        _uiState.update {
+            it.copy(activeModuleId = OnDemandModules.MOD_TRANSLATE, moduleProgress = 3, moduleProgressText = "Preparando paquete de traducción…")
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = OnDemandModules.installTranslationPack(ctx, langCode) { pct, msg ->
+                _uiState.update { s -> s.copy(moduleProgress = pct, moduleProgressText = msg) }
+            }
+            _uiState.update { it.copy(activeModuleId = null, moduleProgress = 0, moduleProgressText = "") }
             refreshAll()
-            postMessage("Módulo $id eliminado del almacenamiento (espacio liberado)")
+            postMessage(res.message)
         }
     }
 

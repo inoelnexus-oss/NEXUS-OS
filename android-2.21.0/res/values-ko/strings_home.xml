@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">홈</string>
+    <string name="home_tab_movies">영화</string>
+    <string name="home_tab_tv">시리즈</string>
+    <string name="home_tab_sports">스포츠</string>
+    <string name="home_tab_anime">애니</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">설정</string>
+    <string name="home_continue_watching">이어보기</string>
+    <string name="home_favorites_heart">"♥  즐겨찾기"</string>
+    <string name="home_new">최신</string>
+    <string name="home_popular">인기</string>
+    <string name="home_more">더보기</string>
+    <string name="home_search">검색</string>
+    <string name="home_loading">불러오는 중…</string>
+    <string name="home_sites">사이트</string>
+    <string name="home_new_anime">신작 애니</string>
+    <string name="home_popular_animation">인기 애니</string>
+    <string name="home_load_more">더 불러오기</string>
+    <string name="home_favorites">즐겨찾기</string>
+    <string name="home_categories">카테고리</string>
+    <string name="home_save">저장</string>
+    <string name="home_add">추가</string>
+    <string name="home_connection">연결</string>
+    <string name="home_region">지역</string>
+    <string name="home_region_all">모든 국가</string>
+    <string name="home_close">닫기</string>
+    <string name="home_on">켜짐</string>
+    <string name="home_off">꺼짐</string>
+    <string name="home_clear">지우기</string>
+    <string name="home_your_data">내 데이터</string>
+</resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">Home</string>
+    <string name="home_tab_movies">Mga Pelikula</string>
+    <string name="home_tab_tv">Mga Serye</string>
+    <string name="home_tab_sports">Isports</string>
+    <string name="home_tab_anime">Anime</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">Settings</string>
+    <string name="home_continue_watching">Ipagpatuloy ang panonood</string>
+    <string name="home_favorites_heart">"♥  Mga Paborito"</string>
+    <string name="home_new">Bago</string>
+    <string name="home_popular">Sikat</string>
+    <string name="home_more">Higit pa</string>
+    <string name="home_search">Maghanap</string>
+    <string name="home_loading">Naglo-load…</string>
+    <string name="home_sites">Mga Site</string>
+    <string name="home_new_anime">Bagong anime</string>
+    <string name="home_popular_animation">Sikat na anime</string>
+    <string name="home_load_more">Mag-load pa</string>
+    <string name="home_favorites">Mga Paborito</string>
+    <string name="home_categories">Mga Kategorya</string>
+    <string name="home_save">I-save</string>
+    <string name="home_add">Idagdag</string>
+    <string name="home_connection">Koneksyon</string>
+    <string name="home_region">Rehiyon</string>
+    <string name="home_region_all">Lahat ng bansa</string>
+    <string name="home_close">Isara</string>
+    <string name="home_on">Naka-on</string>
+    <string name="home_off">Naka-off</string>
+    <string name="home_clear">I-clear</string>
+    <string name="home_your_data">Iyong data</string>
+</resources>

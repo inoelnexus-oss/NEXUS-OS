@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,19 +35,53 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * Visible focus ring + subtle lift for Android TV D-Pad and remote navigation.
+ */
+fun Modifier.nexusTvFocusBorder(
+    shape: Shape = RoundedCornerShape(12.dp),
+    focusColor: Color = Color(0xFF38BDF8),
+    focusedBorderWidth: Dp = 2.5.dp,
+    focusedScale: Float = 1.02f,
+    matchChildFocus: Boolean = false
+): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) focusedScale else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "tv_focus_scale"
+    )
+    this
+        .scale(scale)
+        .onFocusChanged { focused = if (matchChildFocus) it.hasFocus else it.isFocused }
+        .then(
+            if (focused) {
+                Modifier.border(focusedBorderWidth, focusColor, shape)
+            } else {
+                Modifier
+            }
+        )
+}
 
 /**
  * Sección compacta con flecha ">" que gira suavemente hacia abajo al tocar
@@ -83,6 +118,7 @@ fun NexusExpandableTextBox(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
+                    .nexusTvFocusBorder(shape = RoundedCornerShape(12.dp), focusColor = accent, focusedScale = 1.01f)
                     .then(if (toggleTag != null) Modifier.testTag(toggleTag) else Modifier)
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -170,6 +206,7 @@ fun NexusCollapsibleCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 58.dp)
+                    .nexusTvFocusBorder(shape = RoundedCornerShape(12.dp), focusColor = accent, focusedScale = 1.01f)
                     .then(if (headerTag != null) Modifier.testTag(headerTag) else Modifier)
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 16.dp, vertical = 14.dp),

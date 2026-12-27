@@ -95,7 +95,7 @@ public class IntroActivity extends Activity {
         root.addView(textureView, slp);
 
         TextView skip = new TextView(this);
-        skip.setText("Saltar  ⏭");
+        skip.setText("Saltar");
         skip.setTextColor(Color.WHITE);
         skip.setTextSize(13f);
         skip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -105,7 +105,7 @@ public class IntroActivity extends Activity {
         skip.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0x99111827);
-        bg.setStroke(Math.max(1, Home.dp(this, 1)), 0x88FF8A00);
+        bg.setStroke(Math.max(1, Home.dp(this, 1)), 0x8838BDF8);
         bg.setCornerRadius(Home.dp(this, 24));
         skip.setBackground(bg);
         skip.setFocusable(true);
@@ -138,7 +138,8 @@ public class IntroActivity extends Activity {
             @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) { }
         });
 
-        App.main.postDelayed(autoNextTask, 5200);
+        // Safety fallback for the ~9s uploaded Nexus_OS_intro video; Player.STATE_ENDED advances immediately when done.
+        App.main.postDelayed(autoNextTask, 14000);
     }
 
     /** Full-screen edge-to-edge aspect-fill on portrait phones (zero black bars), aspect-fit on wide TVs. */

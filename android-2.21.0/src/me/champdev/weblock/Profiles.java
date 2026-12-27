@@ -1172,6 +1172,122 @@ final class Profiles {
         });
     }
 
+    /** Builds a clean circular avatar for an Nhost account: renders the real photo (URL, file, content, base64) or an initial badge. */
+    static FrameLayout nhostCircularAvatar(Context c, String photoSource, String displayName, int ringColor, int sizeDp, int strokeDp) {
+        int px = Home.dp(c, sizeDp);
+        AnimatedAvatarFrame outer = new AnimatedAvatarFrame(c, ringColor, strokeDp, 1, "default");
+        bindNhostAvatarImage(outer.imageView, photoSource, displayName, Math.max(96, px), ringColor);
+        return outer;
+    }
+
+    static void updateNhostCircularAvatar(FrameLayout container, String photoSource, String displayName, int ringColor, int strokeDp, int reqPx) {
+        if (container instanceof AnimatedAvatarFrame) {
+            AnimatedAvatarFrame af = (AnimatedAvatarFrame) container;
+            af.setBorderStyle(strokeDp, ringColor, 1, "default");
+            bindNhostAvatarImage(af.imageView, photoSource, displayName, Math.max(96, reqPx), ringColor);
+        } else if (container != null && container.getChildCount() > 0 && container.getChildAt(0) instanceof ImageView) {
+            bindNhostAvatarImage((ImageView) container.getChildAt(0), photoSource, displayName, Math.max(96, reqPx), ringColor);
+        }
+    }
+
+    private static Bitmap makeInitialAvatarBitmap(String displayName, int sizePx, int ringColor) {
+        int sz = Math.max(96, sizePx);
+        Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        android.graphics.Paint bg = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        bg.setShader(new android.graphics.LinearGradient(
+            0, 0, sz, sz,
+            new int[]{0xFF1E3A8A, ringColor == 0xFFFACC15 ? 0xFFB45309 : 0xFF0284C7},
+            null,
+            android.graphics.Shader.TileMode.CLAMP
+        ));
+        canvas.drawCircle(sz / 2f, sz / 2f, sz / 2f, bg);
+
+        String clean = displayName == null ? "" : displayName.trim();
+        if (clean.startsWith("@") && clean.length() > 1) clean = clean.substring(1);
+        String letter = "N";
+        for (int i = 0; i < clean.length(); i++) {
+            char ch = clean.charAt(i);
+            if (Character.isLetterOrDigit(ch)) {
+                letter = String.valueOf(Character.toUpperCase(ch));
+                break;
+            }
+        }
+        android.graphics.Paint tp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(android.graphics.Color.WHITE);
+        tp.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tp.setTextAlign(android.graphics.Paint.Align.CENTER);
+        tp.setTextSize(sz * 0.46f);
+        android.graphics.Paint.FontMetrics fm = tp.getFontMetrics();
+        float baseline = sz / 2f - (fm.ascent + fm.descent) / 2f;
+        canvas.drawText(letter, sz / 2f, baseline, tp);
+        return bmp;
+    }
+
+    private static void bindNhostAvatarImage(ImageView img, String photoSource, String displayName, int reqPx, int ringColor) {
+        final String key = (photoSource == null ? "" : photoSource.trim());
+        final int targetPx = Math.max(96, reqPx);
+        String fallbackKey = "nhost_init:" + (displayName == null ? "N" : displayName.trim()) + ":" + ringColor;
+        Bitmap initBmp = AVATAR_MEM_CACHE.get(fallbackKey);
+        if (initBmp == null || initBmp.isRecycled()) {
+            initBmp = makeInitialAvatarBitmap(displayName, targetPx, ringColor);
+            AVATAR_MEM_CACHE.put(fallbackKey, initBmp);
+        }
+        if (key.isEmpty()) {
+            img.setTag(null);
+            img.setImageBitmap(initBmp);
+            return;
+        }
+        Bitmap cached = AVATAR_MEM_CACHE.get("nhost:" + key);
+        if (cached != null && !cached.isRecycled()) {
+            img.setTag(key);
+            img.setImageBitmap(cached);
+            return;
+        }
+        img.setTag(key);
+        img.setImageBitmap(initBmp);
+        final Bitmap fallback = initBmp;
+        AVATAR_IO.execute(() -> {
+            Bitmap decoded = null;
+            try {
+                if (key.startsWith("data:image/")) {
+                    int comma = key.indexOf(',');
+                    if (comma > 0) {
+                        byte[] raw = android.util.Base64.decode(key.substring(comma + 1), android.util.Base64.DEFAULT);
+                        decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                    }
+                } else if (key.startsWith("http://") || key.startsWith("https://")) {
+                    try (InputStream in = Warp.openPublic(key, 7000, 12000, "image/*,*/*;q=0.8")) {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n, total = 0;
+                        while ((n = in.read(buf)) >= 0) {
+                            total += n;
+                            if (total > 4 * 1024 * 1024) break;
+                            baos.write(buf, 0, n);
+                        }
+                        byte[] bytes = baos.toByteArray();
+                        decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    }
+                } else if (key.startsWith("content://") || key.startsWith("file://")) {
+                    try (InputStream in = img.getContext().getContentResolver().openInputStream(Uri.parse(key))) {
+                        if (in != null) decoded = BitmapFactory.decodeStream(in);
+                    }
+                } else {
+                    File f = new File(key);
+                    if (f.isFile() && f.length() > 64L) {
+                        decoded = BitmapFactory.decodeFile(f.getAbsolutePath());
+                    }
+                }
+            } catch (Throwable ignored) { }
+            final Bitmap finalBmp = decoded != null ? decoded : fallback;
+            if (decoded != null) AVATAR_MEM_CACHE.put("nhost:" + key, decoded);
+            App.main.post(() -> {
+                if (key.equals(img.getTag())) img.setImageBitmap(finalBmp);
+            });
+        });
+    }
+
     static String saveUriToAvatarFile(Context c, Uri uri) {
         return "";
     }

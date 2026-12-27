@@ -48,6 +48,18 @@
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="video/*"/>
+        </intent>
+        <package android:name="org.videolan.vlc"/>
+        <package android:name="dev.anilbeesetti.nextplayer"/>
+        <package android:name="is.xyz.mpv"/>
+        <package android:name="com.mxtech.videoplayer.ad"/>
+        <package android:name="com.mxtech.videoplayer.pro"/>
+        <package android:name="org.courville.nova"/>
+        <package android:name="com.google.android.apps.translate"/>
+        <package android:name="com.google.ar.lens"/>
     </queries>
 
     <application android:name=".App" android:label="Nexus OS" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:banner="@drawable/banner"
@@ -115,6 +127,9 @@
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".PlayerActivity" android:exported="false" android:screenOrientation="fullUser"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+        <activity android:name=".LibVlcPlayerActivity" android:exported="false" android:screenOrientation="fullUser"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <activity android:name=".ChromeVideoActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>

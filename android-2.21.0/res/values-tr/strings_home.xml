@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tab_home">Ana Sayfa</string>
+    <string name="home_tab_movies">Filmler</string>
+    <string name="home_tab_tv">Diziler</string>
+    <string name="home_tab_sports">Spor</string>
+    <string name="home_tab_anime">Anime</string>
+    <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_settings">Ayarlar</string>
+    <string name="home_continue_watching">İzlemeye devam et</string>
+    <string name="home_favorites_heart">"♥  Favoriler"</string>
+    <string name="home_new">Yeni</string>
+    <string name="home_popular">Popüler</string>
+    <string name="home_more">Daha fazla</string>
+    <string name="home_search">Ara</string>
+    <string name="home_loading">Yükleniyor…</string>
+    <string name="home_sites">Siteler</string>
+    <string name="home_new_anime">Yeni anime</string>
+    <string name="home_popular_animation">Popüler anime</string>
+    <string name="home_load_more">Daha fazla yükle</string>
+    <string name="home_favorites">Favoriler</string>
+    <string name="home_categories">Kategoriler</string>
+    <string name="home_save">Kaydet</string>
+    <string name="home_add">Ekle</string>
+    <string name="home_connection">Bağlantı</string>
+    <string name="home_region">Bölge</string>
+    <string name="home_region_all">Tüm ülkeler</string>
+    <string name="home_close">Kapat</string>
+    <string name="home_on">Açık</string>
+    <string name="home_off">Kapalı</string>
+    <string name="home_clear">Temizle</string>
+    <string name="home_your_data">Verileriniz</string>
+</resources>

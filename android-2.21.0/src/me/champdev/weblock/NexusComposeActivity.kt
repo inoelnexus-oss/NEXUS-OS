@@ -21,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDownload
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -87,6 +89,10 @@ private data class NavTab(
 class NexusComposeActivity : ComponentActivity() {
 
     private val viewModel: NexusControlViewModel by viewModels()
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(App.wrapContext(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,7 +187,7 @@ private fun NexusComposeShell(
     val tabs = remember {
         listOf(
             NavTab(RouteOverview, "Inicio", Icons.Filled.Dashboard, "nav_overview"),
-            NavTab(RouteModules, "Códecs", Icons.Filled.CloudDownload, "nav_modules"),
+            NavTab(RouteModules, "Módulos", Icons.Filled.CloudDownload, "nav_modules"),
             NavTab(RouteExtractors, "Fuentes", Icons.Filled.Extension, "nav_extractors"),
             NavTab(RouteVip, "VIP", Icons.Filled.WorkspacePremium, "nav_vip"),
             NavTab(RouteGuide, "Guía", Icons.AutoMirrored.Filled.MenuBook, "nav_guide")
@@ -214,7 +220,9 @@ private fun NexusComposeShell(
                     if (!blockNavigation) {
                         IconButton(
                             onClick = onBack,
-                            modifier = Modifier.testTag("compose_back_btn")
+                            modifier = Modifier
+                                .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
+                                .testTag("compose_back_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -260,7 +268,9 @@ private fun NexusComposeShell(
                                 )
                             },
                             label = { Text(tab.label) },
-                            modifier = Modifier.testTag(tab.tag)
+                            modifier = Modifier
+                                .nexusTvFocusBorder(shape = RoundedCornerShape(12.dp))
+                                .testTag(tab.tag)
                         )
                     }
                 }
@@ -301,7 +311,9 @@ private fun NexusComposeShell(
                                 )
                             },
                             label = { Text(tab.label) },
-                            modifier = Modifier.testTag(tab.tag)
+                            modifier = Modifier
+                                .nexusTvFocusBorder(shape = RoundedCornerShape(12.dp))
+                                .testTag(tab.tag)
                         )
                     }
                 }
@@ -369,7 +381,8 @@ private fun NexusComposeShell(
                         state = state,
                         onInstallModule = viewModel::installModule,
                         onInstallAll = viewModel::installAllModules,
-                        onUninstallModule = viewModel::uninstallModule
+                        onUninstallModule = viewModel::uninstallModule,
+                        onRefreshModules = viewModel::refreshModules
                     )
                 }
                 composable<RouteExtractors> {

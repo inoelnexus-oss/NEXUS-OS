@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CloudDone
@@ -187,6 +188,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("quick_nexus_player")
                                 ) {
                                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -198,6 +200,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("quick_doramas")
                                 ) {
                                     Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -214,6 +217,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("quick_youtube")
                                 ) {
                                     Icon(Icons.Filled.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -225,6 +229,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("quick_downloads")
                                 ) {
                                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -296,6 +301,7 @@ fun NexusDashboardScreen(
                                     onClick = onOpenVip,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("dashboard_open_vip"),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn,
@@ -363,7 +369,9 @@ fun NexusDashboardScreen(
                                 Switch(
                                     checked = active,
                                     onCheckedChange = { onToggleWarp() },
-                                    modifier = Modifier.testTag("dashboard_warp_switch")
+                                    modifier = Modifier
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
+                                        .testTag("dashboard_warp_switch")
                                 )
                             }
                             NexusExpandableTextBox(
@@ -509,6 +517,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("dashboard_open_modules"),
                                     colors = ButtonDefaults.buttonColors(containerColor = NexusPalette.CyberCyan)
                                 ) {
@@ -521,6 +530,7 @@ fun NexusDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .nexusTvFocusBorder(shape = RoundedCornerShape(24.dp))
                                         .testTag("dashboard_open_extractors")
                                 ) {
                                     Icon(Icons.Filled.Extension, contentDescription = null)
@@ -552,6 +562,7 @@ private fun ModeChip(
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         modifier = modifier
             .heightIn(min = 48.dp)
+            .nexusTvFocusBorder(shape = RoundedCornerShape(10.dp))
             .testTag(tag),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = NexusPalette.CyberCyan.copy(alpha = 0.22f),

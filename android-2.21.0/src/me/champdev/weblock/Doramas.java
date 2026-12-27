@@ -370,48 +370,64 @@ final class Doramas {
         return filtered;
     }
 
+    private static String fetchMdlJson(String url, int connMs, int readMs) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                String host = "";
+                try { host = java.net.URI.create(url).getHost(); } catch (Exception ignored) { }
+                conn = Warp.connect(url, Warp.proxyFor(host == null ? "" : host), connMs, readMs);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    try (java.io.InputStream in = conn.getInputStream();
+                         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        return bos.toString("UTF-8");
+                    }
+                }
+                if (code < 500) return "";
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) try { conn.disconnect(); } catch (Exception ignored) { }
+            }
+            try { Thread.sleep(250L); } catch (InterruptedException ignored) { break; }
+        }
+        return "";
+    }
+
     static List<Catalog.Title> fetchCategory(String catKey, int skip) {
         String cacheKey = "dorama_cat:" + catKey + ":" + skip;
-        List<Catalog.Title> out;
-        switch (catKey) {
-            case "kdrama":
-                out = fetchTmdbDrama("series", "Korean", skip);
-                break;
-            case "cdrama":
-                out = fetchTmdbDrama("series", "Mandarin", skip);
-                break;
-            case "jdrama":
-                out = fetchTmdbDrama("series", "Japanese", skip);
-                break;
-            case "tdrama":
-                out = fetchTmdbDrama("series", "Thai", skip);
-                break;
-            case "tw_other": {
-                List<Catalog.Title> hk = fetchTmdbDrama("series", "Cantonese", skip);
-                List<Catalog.Title> ph = fetchTmdbDrama("series", "Tagalog", skip);
-                out = interleave(hk, ph);
-                break;
-            }
-            case "kmovies": {
-                List<Catalog.Title> kr = fetchTmdbDrama("movie", "Korean", skip);
-                List<Catalog.Title> cn = fetchTmdbDrama("movie", "Mandarin", skip);
-                List<Catalog.Title> jp = fetchTmdbDrama("movie", "Japanese", skip);
-                out = interleave(kr, cn, jp);
-                break;
-            }
-            default: { // "all"
-                List<Catalog.Title> kr = fetchTmdbDrama("series", "Korean", skip);
-                List<Catalog.Title> cn = fetchTmdbDrama("series", "Mandarin", skip);
-                List<Catalog.Title> jp = fetchTmdbDrama("series", "Japanese", skip);
-                List<Catalog.Title> th = fetchTmdbDrama("series", "Thai", skip);
-                out = interleave(kr, cn, jp, th);
-                break;
-            }
+        List<Catalog.Title> out = new ArrayList<>();
+
+        // 1) Primary fast live MyDramaList (Kuryana) fetch — 100% recognized mdl:<slug> series with real ratings & posters!
+        if (skip == 0) {
+            out = fetchMdlCategoryLive(catKey);
         }
 
-        // If TMDB failed on 50 KB/s or timed out, fallback to live Kuryana MyDramaList query for this category!
-        if ((out == null || out.isEmpty()) && skip == 0) {
-            out = fetchMdlCategoryFallback(catKey);
+        // 2) Secondary / pagination: search broader live queries on Kuryana
+        if (out.size() < 8) {
+            List<Catalog.Title> extra = fetchMdlCategoryFallback(catKey, skip);
+            Map<String, Catalog.Title> merged = new LinkedHashMap<>();
+            for (Catalog.Title t : out) merged.putIfAbsent(t.id, t);
+            for (Catalog.Title t : extra) merged.putIfAbsent(t.id, t);
+            out = new ArrayList<>(merged.values());
+        }
+
+        // 3) Tertiary fallback: TMDB catalogs (only if MyDramaList returned nothing, avoiding slow dead timeouts)
+        if (out.isEmpty()) {
+            switch (catKey) {
+                case "kdrama": out = fetchTmdbDrama("series", "Korean", skip); break;
+                case "cdrama": out = fetchTmdbDrama("series", "Mandarin", skip); break;
+                case "jdrama": out = fetchTmdbDrama("series", "Japanese", skip); break;
+                case "tdrama": out = fetchTmdbDrama("series", "Thai", skip); break;
+                case "tw_other": out = interleave(fetchTmdbDrama("series", "Cantonese", skip), fetchTmdbDrama("series", "Tagalog", skip)); break;
+                case "kmovies": out = interleave(fetchTmdbDrama("movie", "Korean", skip), fetchTmdbDrama("movie", "Mandarin", skip)); break;
+                default: out = interleave(fetchTmdbDrama("series", "Korean", skip), fetchTmdbDrama("series", "Mandarin", skip)); break;
+            }
         }
 
         if (out != null && !out.isEmpty()) {
@@ -421,11 +437,53 @@ final class Doramas {
         return cachedCategory(catKey, skip);
     }
 
+    private static List<Catalog.Title> fetchMdlCategoryLive(String catKey) {
+        String[] queries;
+        switch (catKey) {
+            case "kdrama": queries = new String[]{"crash landing on you", "squid game", "vincenzo", "my demon", "queen of tears", "all of us are dead"}; break;
+            case "cdrama": queries = new String[]{"the untamed", "hidden love", "love between fairy", "meteor garden", "eternal love"}; break;
+            case "jdrama": queries = new String[]{"alice in borderland", "first love", "silent", "good morning call", "my happy marriage"}; break;
+            case "tdrama": queries = new String[]{"kinnporsche", "f4 thailand", "2gether", "bad buddy", "girl from nowhere"}; break;
+            case "tw_other": queries = new String[]{"someday or one day", "light the night", "taipei", "hong kong"}; break;
+            case "kmovies": queries = new String[]{"train to busan", "parasite", "20th century girl", "the roundup"}; break;
+            default: queries = new String[]{"crash landing on you", "the untamed", "alice in borderland", "squid game", "hidden love", "kinnporsche"}; break;
+        }
+        return fetchMdlQueriesParallel(queries, catKey, 24);
+    }
+
+    private static List<Catalog.Title> fetchMdlQueriesParallel(String[] queries, String catKey, int maxResults) {
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(Math.min(4, queries.length));
+        List<java.util.concurrent.Future<List<Catalog.Title>>> futs = new ArrayList<>();
+        for (String q : queries) {
+            futs.add(ex.submit(() -> searchMdlOnly(q, catKey)));
+        }
+        Map<String, Catalog.Title> merged = new LinkedHashMap<>();
+        try {
+            for (java.util.concurrent.Future<List<Catalog.Title>> f : futs) {
+                try {
+                    List<Catalog.Title> hits = f.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                    if (hits != null) {
+                        for (Catalog.Title t : hits) {
+                            if (t.name == null || t.name.toLowerCase(Locale.ROOT).contains("behind the scenes")
+                                || t.name.toLowerCase(Locale.ROOT).contains("special:")
+                                || t.name.toLowerCase(Locale.ROOT).contains("in conversation")) continue;
+                            merged.putIfAbsent(t.id, t);
+                            if (merged.size() >= maxResults) break;
+                        }
+                    }
+                } catch (Exception ignored) { }
+                if (merged.size() >= maxResults) break;
+            }
+        } finally {
+            ex.shutdownNow();
+        }
+        return new ArrayList<>(merged.values());
+    }
+
     private static List<Catalog.Title> fetchTmdbDrama(String mediaType, String lang, int skip) {
         String rest = lang + (skip > 0 ? "&skip=" + skip : "");
         List<Catalog.Title> raw = Catalog.language(mediaType, rest, false, true);
-        if ((raw == null || raw.isEmpty())) {
-            // Backup Stremio TMDB Beamup addon endpoint
+        if (raw == null || raw.isEmpty()) {
             try {
                 String beamupUrl = TMDB_BEAMUP + "/catalog/" + mediaType + "/tmdb.language/genre="
                     + URLEncoder.encode(lang, StandardCharsets.UTF_8.name()).replace("+", "%20")
@@ -447,25 +505,19 @@ final class Doramas {
         return filtered;
     }
 
-    private static List<Catalog.Title> fetchMdlCategoryFallback(String catKey) {
-        String[] queries;
+    private static List<Catalog.Title> fetchMdlCategoryFallback(String catKey, int skip) {
+        String[][] pages;
         switch (catKey) {
-            case "kdrama": queries = new String[]{"love", "king"}; break;
-            case "cdrama": queries = new String[]{"legend", "princess"}; break;
-            case "jdrama": queries = new String[]{"tokyo", "koi"}; break;
-            case "tdrama": queries = new String[]{"bangkok", "heart"}; break;
-            case "tw_other": queries = new String[]{"taipei", "hong kong"}; break;
-            case "kmovies": queries = new String[]{"train", "night"}; break;
-            default: queries = new String[]{"love", "queen"}; break;
+            case "kdrama": pages = new String[][]{{"love", "king"}, {"doctor", "secretary"}, {"moon", "flower"}}; break;
+            case "cdrama": pages = new String[][]{{"legend", "princess"}, {"bloom", "sword"}, {"prince", "moonlight"}}; break;
+            case "jdrama": pages = new String[][]{{"tokyo", "koi"}, {"love", "school"}, {"detect", "night"}}; break;
+            case "tdrama": pages = new String[][]{{"bangkok", "heart"}, {"my love", "star"}, {"boss", "moon"}}; break;
+            case "tw_other": pages = new String[][]{{"taiwan", "hong kong"}, {"taipei", "love"}}; break;
+            case "kmovies": pages = new String[][]{{"busan", "night"}, {"love", "dark"}, {"king", "city"}}; break;
+            default: pages = new String[][]{{"love", "queen"}, {"secret", "prince"}, {"moon", "star"}}; break;
         }
-        Map<String, Catalog.Title> merged = new LinkedHashMap<>();
-        for (String q : queries) {
-            for (Catalog.Title t : searchMdlOnly(q, catKey)) {
-                merged.putIfAbsent(t.id, t);
-            }
-            if (merged.size() >= 12) break;
-        }
-        return new ArrayList<>(merged.values());
+        int pageIdx = Math.abs(skip / 20) % pages.length;
+        return fetchMdlQueriesParallel(pages[pageIdx], catKey, 20);
     }
 
     @SafeVarargs
@@ -504,7 +556,8 @@ final class Doramas {
         List<Catalog.Title> out = new ArrayList<>();
         try {
             String url = MDL_API + "/search/q/" + URLEncoder.encode(clean, StandardCharsets.UTF_8.name()).replace("+", "%20");
-            String body = Sites.readAll(Warp.openPublic(url, 6500, 12000));
+            String body = fetchMdlJson(url, 6500, 12000);
+            if (body.isEmpty()) return out;
             JSONObject root = new JSONObject(body);
             JSONObject results = root.optJSONObject("results");
             JSONArray dramas = results != null ? results.optJSONArray("dramas") : null;
@@ -633,7 +686,8 @@ final class Doramas {
 
         boolean updated = false;
         try {
-            String raw = Sites.readAll(Warp.openPublic(MDL_API + "/id/" + Uri.encode(slug), 6500, 14000));
+            String raw = fetchMdlJson(MDL_API + "/id/" + Uri.encode(slug), 6500, 14000);
+            if (raw.isEmpty()) return false;
             JSONObject data = new JSONObject(raw).optJSONObject("data");
             if (data != null) {
                 String cTitle = data.optString("complete_title").trim();
@@ -686,8 +740,8 @@ final class Doramas {
         // Fetch full episodes list from Kuryana
         if (t.series()) {
             try {
-                String epRaw = Sites.readAll(Warp.openPublic(MDL_API + "/id/" + Uri.encode(slug) + "/episodes", 6500, 14000));
-                JSONObject epData = new JSONObject(epRaw).optJSONObject("data");
+                String epRaw = fetchMdlJson(MDL_API + "/id/" + Uri.encode(slug) + "/episodes", 6500, 14000);
+                JSONObject epData = epRaw.isEmpty() ? null : new JSONObject(epRaw).optJSONObject("data");
                 JSONArray eps = epData != null ? epData.optJSONArray("episodes") : null;
                 if (eps != null && eps.length() > 0) {
                     t.episodes.clear();
