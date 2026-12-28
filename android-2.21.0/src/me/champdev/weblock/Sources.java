@@ -165,7 +165,7 @@ final class Sources {
     static void remove(String url) {
         List<Source> all = added(), kept = new ArrayList<>();
         for (Source s : all) {
-            if (!s.url.equals(url)) kept.add(s);
+            if (!s.url.equals(url) || s.isDefault) kept.add(s);
             else { data(s).delete(); if (!s.languages.isEmpty()) langData(s).delete(); }
         }
         save(kept);
@@ -217,11 +217,38 @@ final class Sources {
         }
     }
 
+    /** Downloads text from url with proxy-first and automatic direct (NO_PROXY) fallback. */
+    private static String downloadWithFallback(String url) throws IOException {
+        IOException firstErr = null;
+        try {
+            return Iptv.download(url);
+        } catch (IOException e) {
+            firstErr = e;
+        }
+        // Fallback directly without proxy in case WARP is still connecting or blocks the host
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.URL u = new java.net.URL(url);
+            c = (java.net.HttpURLConnection) u.openConnection(java.net.Proxy.NO_PROXY);
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Mobile Safari/537.36");
+            int code = c.getResponseCode();
+            if (code >= 400) throw new IOException("HTTP " + code);
+            return Sites.readAll(c.getInputStream());
+        } catch (IOException directErr) {
+            throw firstErr != null ? firstErr : directErr;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Downloads into f when the answer looks like the type it should be (a site's error page never replaces a good copy); true if it changed. */
     static boolean fetch(String url, File f, String type) {
         File tmp = new File(f.getPath() + ".tmp");
         try {
-            String text = Iptv.download(url), t = text.trim();
+            String text = downloadWithFallback(url), t = text.trim();
             boolean ok = type.equals(PLAYLIST) ? t.startsWith("#EXTM3U") || t.startsWith("#EXTINF") : type.equals("index") ? t.startsWith("{") || t.contains("|http") : t.startsWith("{");
             if (!ok || text.equals(read(f))) { if (ok) f.setLastModified(System.currentTimeMillis()); return false; }
             try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
@@ -360,14 +387,18 @@ final class Sources {
         return out;
     }
 
-    /** Loads cached sports events from added EVENTS sources (refreshing stale files off main thread). */
+    /** Loads cached sports events from added EVENTS sources (refreshing stale or forced files off main thread). */
     static List<SportEvent> loadEvents(boolean allowNetworkRefresh) {
+        return loadEvents(allowNetworkRefresh, false);
+    }
+
+    static List<SportEvent> loadEvents(boolean allowNetworkRefresh, boolean forceRefresh) {
         ensureDefaultEventsSource();
         long nowSec = System.currentTimeMillis() / 1000L;
         List<SportEvent> out = new ArrayList<>();
         for (Source s : added(EVENTS)) {
             File f = data(s);
-            if (allowNetworkRefresh && old(f, EVENTS_REFRESH)) {
+            if (forceRefresh || (allowNetworkRefresh && old(f, EVENTS_REFRESH))) {
                 fetch(s);
             }
             if (f.exists()) {
@@ -377,14 +408,38 @@ final class Sources {
         return out;
     }
 
-    /** Adds the default public events.json source once if missing on older installs. */
+    static long lastEventsUpdatedMs() {
+        long latest = 0L;
+        for (Source s : added(EVENTS)) {
+            File f = data(s);
+            if (f.exists() && f.lastModified() > latest) latest = f.lastModified();
+        }
+        return latest;
+    }
+
+    /** Adds or repairs the default public events.json source so Deportes always has a valid EVENTS source. */
     static void ensureDefaultEventsSource() {
         if (App.prefs == null) return;
         String url = "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json";
-        if (!isAdded(url)) {
-            add(makeSource("events", "Sports events",
-                "Live and coming-up sports events, updated every 30 minutes", EVENTS, url, ""));
+        List<Source> all = added();
+        boolean found = false, changed = false;
+        for (Source s : all) {
+            if (url.equals(s.url)) {
+                found = true;
+                if (!EVENTS.equals(s.type) || !s.isDefault) {
+                    s.type = EVENTS;
+                    s.isDefault = true;
+                    changed = true;
+                }
+                break;
+            }
         }
+        if (!found) {
+            all.add(makeSource("events", "Sports events",
+                "Live and coming-up sports events, updated every 30 minutes", EVENTS, url, ""));
+            changed = true;
+        }
+        if (changed) save(all);
     }
 
     /** Readers forget what they parsed, so the next look uses the files now on disk. */
@@ -418,18 +473,24 @@ final class Sources {
         return s;
     }
 
-    /** Pre-configures the 4 default non-adult sources from AnantPlay/index on first launch so they are ready immediately. */
+    /** Pre-configures and keeps active all 4 default non-adult sources from AnantPlay/index automatically. */
     static void seedDefaultSources() {
-        if (App.prefs.getBoolean("defaultsSeeded", false)) return;
-        addIndex(INDEX);
-        add(makeSource("sites", "Streaming sites", "Sites by category and language, from FREE-MEDIA lists, updated every 12 hours", SITES,
-            "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json", ""));
-        add(makeSource("iptv-org", "Free TV channels", "Public channels from iptv-org, by category, country and language", PLAYLIST,
-            "https://iptv-org.github.io/iptv/index.m3u", "https://iptv-org.github.io/iptv/index.language.m3u"));
-        add(makeSource("events", "Sports events", "Live and coming-up sports events, with the sites showing each one, updated every 30 minutes", EVENTS,
-            "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json", ""));
-        add(makeSource("title-links", "Title links", "Opens a movie, series or episode on its own page on supported sites", DEEPLINKS,
-            "https://raw.githubusercontent.com/AnantPlay/sources/main/deeplinks.json", ""));
+        if (!indexes().contains(INDEX)) addIndex(INDEX);
+        String[][] defs = {
+            {"sites", "Streaming sites", "Sites by category and language, from FREE-MEDIA lists, updated every 12 hours", SITES,
+                "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json", ""},
+            {"iptv-org", "Free TV channels", "Public channels from iptv-org, by category, country and language", PLAYLIST,
+                "https://iptv-org.github.io/iptv/index.m3u", "https://iptv-org.github.io/iptv/index.language.m3u"},
+            {"events", "Sports events", "Live and coming-up sports events, with the sites showing each one, updated every 30 minutes", EVENTS,
+                "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json", ""},
+            {"title-links", "Title links", "Opens a movie, series or episode on its own page on supported sites", DEEPLINKS,
+                "https://raw.githubusercontent.com/AnantPlay/sources/main/deeplinks.json", ""}
+        };
+        for (String[] d : defs) {
+            if (!isAdded(d[4])) {
+                add(makeSource(d[0], d[1], d[2], d[3], d[4], d[5]));
+            }
+        }
         App.prefs.edit().putBoolean("defaultsSeeded", true).apply();
     }
 

@@ -174,13 +174,9 @@ final class StremioAddons {
         new Preset("Peerflix (ES/EN · Todas las Calidades)", "https://peerflix.mov/manifest.json", "Enlaces torrent en español e inglés en todas las resoluciones (4K, 1080p, 720p, SD) para películas y series", "Streams"),
         new Preset("AIOStreams (Multi-Scraper)", "https://aiostreamsfortheweebsstable.midnightignite.me/stremio/manifest.json", "Agrega y ordena múltiples scrapers de anime, películas y series automáticamente", "Streams"),
         new Preset("FTV Channels (TV en vivo)", "https://ftv-stremio.surge.sh/manifest.json", "Canales de TV en vivo estables integrados en Stremio", "TV / IPTV"),
-        new Preset("Streaming Catalogs", "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "Catálogos de Netflix, Prime, Disney+, HBO Max y Apple TV+", "Catálogos"),
-        new Preset("TMDB Addon (Beamup 12 Catálogos)", "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "12 catálogos completos de TheMovieDB en español y multidioma", "Catálogos"),
-        new Preset("TMDB ElfHosted", "https://tmdb.elfhosted.com/manifest.json", "Catálogos y metadatos multilingües de TheMovieDB", "Catálogos"),
         new Preset("OTTCatalog", "https://5c338d22c948-ott-catalog.baby-beamup.club/manifest.json", "Catálogo global de plataformas streaming y estrenos OTT", "Catálogos"),
         new Preset("IMDB Catalogs", "https://1fe84bc728af-imdb-catalogs.baby-beamup.club/manifest.json", "Rankings TOP IMDb, taquilla y más valoradas", "Catálogos"),
         new Preset("Torrent Catalogs", "https://torrent-catalogs.strem.fun/manifest.json", "Lo más descargado en torrents actualizado por seeders", "Catálogos"),
-        new Preset("TMDB Collections", "https://61ab9c85a149-tmdb-collections.baby-beamup.club/manifest.json", "Sagas, trilogías y colecciones completas de cine", "Catálogos"),
         new Preset("Rotten Tomatoes", "https://7a82163c306e-rottentomatoes.baby-beamup.club/manifest.json", "Películas y series Certified Fresh según crítica y audiencia", "Catálogos"),
         new Preset("Animes' Season", "https://victorgveloso.github.io/animes-season-addon/manifest.json", "Catálogo de temporadas actuales de Anime con mapeo IMDb/Kitsu", "Anime"),
         new Preset("Anime Catalogs", "https://1fe84bc728af-stremio-anime-catalogs.baby-beamup.club/manifest.json", "Rankings MAL, AniList y anime en emisión", "Anime"),
@@ -198,13 +194,12 @@ final class StremioAddons {
         new Preset("Flix-Música (SoundCloud/YT/Spotify)", "https://flix-music.vercel.app/manifest.json", "Addon musical de Stremio para buscar y reproducir música de YouTube, SoundCloud y playlists", "Música"),
         new Preset("WebStreamr (HTTPS Directo)", "https://webstreamr.hayd.uk/manifest.json", "Streams HTTPS directos multi-servidor en 1080p/720p sin torrents (ideal para móvil y red lenta)", "Streams"),
         new Preset("NuvioStreams (HTTPS Rápido)", "https://nuviostreams.hayd.uk/manifest.json", "Streams HTTPS rápidos y estables multi-fuente compatibles con Stremio y Nuvio", "Streams"),
-        new Preset("Trakt TV (Tendencias y Listas)", "https://trakt.dexter21767.com/manifest.json", "Catálogos oficiales de Trakt: tendencias, populares, estrenos y listas curadas", "Catálogos"),
-        new Preset("Cyberflix Catalog", "https://cyberflix.elfhosted.com/manifest.json", "Catálogos completos de Netflix, Disney+, Prime Video, Max, Apple TV+ y Anime", "Catálogos")
+        new Preset("Trakt TV (Tendencias y Listas)", "https://trakt.dexter21767.com/manifest.json", "Catálogos oficiales de Trakt: tendencias, populares, estrenos y listas curadas", "Catálogos")
     );
 
     private static List<Addon> cache;
-    static final String PREF_SEEDED = "stremio_defaults_seeded_v12";
-    static final String PREF_PINS_SEEDED = "stremio_pins_seeded_v4";
+    static final String PREF_SEEDED = "stremio_defaults_seeded_v13";
+    static final String PREF_PINS_SEEDED = "stremio_pins_seeded_v5";
     private static final String PREF_DIR_SEEDED = "stremio_dir_autoinstalled_v2";
     private static volatile boolean reconciledThisRun;
     private static volatile int seedGeneration;
@@ -261,18 +256,6 @@ final class StremioAddons {
                 "{\"id\":\"org.ftv.stremio.channels\",\"version\":\"1.0.0\",\"name\":\"FTV Channels\",\"description\":\"Canales de TV en vivo estables compatibles con Stremio y Nuvio\",\"resources\":[\"catalog\",\"meta\",\"stream\"],\"types\":[\"tv\"],\"idPrefixes\":[\"ftv\"],\"catalogs\":[{\"type\":\"tv\",\"id\":\"ftv_channels\",\"name\":\"FTV Live Channels\"}]}"
             },
             {
-                "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json",
-                "{\"id\":\"com.linvo.streamingcatalogs\",\"version\":\"1.0.0\",\"name\":\"Streaming Catalogs\",\"description\":\"Catálogos de Netflix, Prime Video, Disney+, HBO Max y Apple TV+\",\"resources\":[\"catalog\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"nfx\",\"name\":\"Netflix Películas\"},{\"type\":\"series\",\"id\":\"nfx\",\"name\":\"Netflix Series\"},{\"type\":\"movie\",\"id\":\"dnp\",\"name\":\"Disney+ Películas\"}]}"
-            },
-            {
-                "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json",
-                "{\"id\":\"tmdb-addon.beamup\",\"version\":\"3.0.0\",\"name\":\"TMDB Addon (Beamup)\",\"description\":\"12 catálogos populares de TheMovieDB en español y multidioma\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"tmdb.top\",\"name\":\"TMDB Beamup Películas\"},{\"type\":\"series\",\"id\":\"tmdb.top\",\"name\":\"TMDB Beamup Series\"}]}"
-            },
-            {
-                "https://tmdb.elfhosted.com/manifest.json",
-                "{\"id\":\"tmdb.elfhosted.com\",\"version\":\"1.2.0\",\"name\":\"TMDB ElfHosted\",\"description\":\"Catálogos y metadatos multilingües de TheMovieDB\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"tmdb.top\",\"name\":\"TMDB Películas Populares\"},{\"type\":\"series\",\"id\":\"tmdb.top\",\"name\":\"TMDB Series Populares\"}]}"
-            },
-            {
                 "https://5c338d22c948-ott-catalog.baby-beamup.club/manifest.json",
                 "{\"id\":\"ott.catalog.beamup\",\"version\":\"1.0.0\",\"name\":\"OTTCatalog\",\"description\":\"Catálogo internacional de plataformas OTT y estrenos\",\"resources\":[\"catalog\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"ott-movies\",\"name\":\"OTT Películas\"},{\"type\":\"series\",\"id\":\"ott-series\",\"name\":\"OTT Series\"}]}"
             },
@@ -283,10 +266,6 @@ final class StremioAddons {
             {
                 "https://torrent-catalogs.strem.fun/manifest.json",
                 "{\"id\":\"torrent.catalogs.strem\",\"version\":\"1.0.0\",\"name\":\"Torrent Catalogs\",\"description\":\"Tendencias globales y torrents con más seeders\",\"resources\":[\"catalog\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"top\",\"name\":\"Torrents Top Películas\"},{\"type\":\"series\",\"id\":\"top\",\"name\":\"Torrents Top Series\"}]}"
-            },
-            {
-                "https://61ab9c85a149-tmdb-collections.baby-beamup.club/manifest.json",
-                "{\"id\":\"tmdb.collections.beamup\",\"version\":\"1.0.0\",\"name\":\"TMDB Collections\",\"description\":\"Sagas, franquicias y colecciones completas de cine\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"collections\",\"movie\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"tmdb.collections\",\"name\":\"Sagas TMDB\"}]}"
             },
             {
                 "https://7a82163c306e-rottentomatoes.baby-beamup.club/manifest.json",
@@ -355,20 +334,16 @@ final class StremioAddons {
             {
                 "https://trakt.dexter21767.com/manifest.json",
                 "{\"id\":\"com.trakt.dexter21767\",\"version\":\"1.0.0\",\"name\":\"Trakt TV\",\"description\":\"Catálogos Trakt populares, en tendencia y anticipados\",\"resources\":[\"catalog\"],\"types\":[\"movie\",\"series\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"trakt_trending\",\"name\":\"Trakt Películas Tendencia\"},{\"type\":\"series\",\"id\":\"trakt_trending\",\"name\":\"Trakt Series Tendencia\"}]}"
-            },
-            {
-                "https://cyberflix.elfhosted.com/manifest.json",
-                "{\"id\":\"com.cyberflix.elfhosted\",\"version\":\"1.5.0\",\"name\":\"Cyberflix Catalog\",\"description\":\"Catálogos de Netflix, Disney+, Max, Prime Video y Anime\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"movie\",\"series\",\"anime\"],\"catalogs\":[{\"type\":\"movie\",\"id\":\"cyberflix_trending\",\"name\":\"Cyberflix Estrenos Cine\"},{\"type\":\"series\",\"id\":\"cyberflix_trending\",\"name\":\"Cyberflix Estrenos Series\"}]}"
             }
         };
 
         List<Addon> merged = list();
         boolean changed = false;
 
-        // Upgrade legacy Torrentio quality-filtered configs and prune dead ThePirateBay+ domain
+        // Prune dead ThePirateBay+ domain and removed catalog addons (Netflix, Disney+, TMDB, Cyberflix, Archive)
         for (Iterator<Addon> it = merged.iterator(); it.hasNext(); ) {
             Addon ex = it.next();
-            if (ex.manifestUrl.contains("thepiratebay-plus.strem.fun")) {
+            if (ex.manifestUrl.contains("thepiratebay-plus.strem.fun") || isRemovedCatalogAddon(ex.manifestUrl, ex.id)) {
                 it.remove();
                 changed = true;
             }
@@ -431,21 +406,43 @@ final class StremioAddons {
         }));
     }
 
+    private static boolean isRemovedCatalogAddon(String url, String id) {
+        String u = url == null ? "" : url.toLowerCase(Locale.ROOT);
+        String i = id == null ? "" : id.toLowerCase(Locale.ROOT);
+        return u.contains("stremio-netflix-catalog-addon")
+            || u.contains("tmdb-addon")
+            || u.contains("tmdb.elfhosted.com")
+            || u.contains("tmdb-collections")
+            || u.contains("cyberflix.elfhosted.com")
+            || i.contains("streamingcatalogs")
+            || i.contains("tmdb-addon")
+            || i.contains("tmdb.elfhosted")
+            || i.contains("tmdb.collections")
+            || i.contains("cyberflix");
+    }
+
     private static void seedDefaultPinnedCatalogs() {
+        // Actively prune any previously pinned Netflix, Disney+, TMDB, Cyberflix, or Archive catalogs
+        List<PinnedCatalog> existingPins = pinnedCatalogs();
+        boolean pruned = existingPins.removeIf(p -> {
+            String cid = p.catalogId == null ? "" : p.catalogId.toLowerCase(Locale.ROOT);
+            String cname = p.catalogName == null ? "" : p.catalogName.toLowerCase(Locale.ROOT);
+            return isRemovedCatalogAddon(p.addonManifestUrl, "")
+                || cid.equals("nfx") || cid.equals("dnp") || cid.startsWith("tmdb") || cid.contains("cyberflix")
+                || cname.contains("netflix") || cname.contains("disney") || cname.contains("tmdb") || cname.contains("archive.org");
+        });
+        if (pruned) savePinned(existingPins);
+
         if (App.prefs.getBoolean(PREF_PINS_SEEDED, false)) return;
         App.prefs.edit().putBoolean(PREF_PINS_SEEDED, true).apply();
+        // Keep only newest / popular / trending catalogs
         String[][] pins = {
-            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "nfx", "home"},
-            {"https://cyberflix.elfhosted.com/manifest.json", "movie", "cyberflix_trending", "home"},
             {"https://trakt.dexter21767.com/manifest.json", "movie", "trakt_trending", "home"},
-            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "nfx", "movies"},
-            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "movie", "dnp", "movies"},
-            {"https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "movie", "tmdb.top", "movies"},
             {"https://torrent-catalogs.strem.fun/manifest.json", "movie", "top", "movies"},
-            {"https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", "series", "nfx", "tv"},
-            {"https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json", "series", "tmdb.top", "tv"},
+            {"https://1fe84bc728af-imdb-catalogs.baby-beamup.club/manifest.json", "movie", "imdb-top", "movies"},
             {"https://trakt.dexter21767.com/manifest.json", "series", "trakt_trending", "tv"},
             {"https://torrent-catalogs.strem.fun/manifest.json", "series", "top", "tv"},
+            {"https://1fe84bc728af-imdb-catalogs.baby-beamup.club/manifest.json", "series", "imdb-top", "tv"},
             {"https://anime-kitsu.strem.fun/manifest.json", "anime", "kitsu-anime-trending", "anime"},
             {"https://anime-kitsu.strem.fun/manifest.json", "anime", "kitsu-anime-popular", "anime"}
         };
@@ -477,7 +474,7 @@ final class StremioAddons {
                     if (tUrl.isEmpty() || m == null) continue;
                     Addon ad = parseManifest(m.toString(), tUrl);
                     if (ad == null || ad.id.isEmpty() || ad.name.isEmpty()) continue;
-                    if (ad.adult || ad.configurationRequired) continue;
+                    if (ad.adult || ad.configurationRequired || isRemovedCatalogAddon(tUrl, ad.id)) continue;
                     boolean dup = false;
                     for (Addon ex : current) {
                         if (ex.manifestUrl.equals(ad.manifestUrl) || (ex.id.equals(ad.id) && ex.baseUrl.equals(ad.baseUrl))) {
@@ -503,8 +500,8 @@ final class StremioAddons {
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
                 Addon ad = parseManifest(o.optString("rawManifest"), o.optString("manifestUrl"));
-                if (ad != null) {
-                    ad.enabled = o.optBoolean("enabled", true);
+                if (ad != null && !isRemovedCatalogAddon(ad.manifestUrl, ad.id)) {
+                    ad.enabled = true; // Sources stay active automatically
                     out.add(ad);
                 }
             }
@@ -640,7 +637,7 @@ final class StremioAddons {
 
     static void setEnabled(String manifestUrl, boolean enabled) {
         List<Addon> all = list();
-        for (Addon a : all) if (a.manifestUrl.equals(manifestUrl)) a.enabled = enabled;
+        for (Addon a : all) a.enabled = true; // Sources cannot be disabled
         save(all);
     }
 

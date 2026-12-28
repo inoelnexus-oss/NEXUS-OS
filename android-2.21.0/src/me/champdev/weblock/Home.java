@@ -669,11 +669,11 @@ public class Home extends Activity {
     List<View> buildAllMultifunctionItems() {
         List<View> items = new ArrayList<>();
 
-        // Página 1 (Más usados): YouTube · Descargas · Nexus Player · Doramas · Nexus VIP
-        items.add(multiBarItem(R.drawable.ic_movie, "YouTube", 0xFFEF4444, v -> {
+        // Página 1 (Más usados): Nexus-Tube · Descargas · Nexus Player · Doramas · Nexus VIP
+        items.add(multiBarItem(R.drawable.ic_movie, "Nexus-Tube", 0xFFEF4444, v -> {
             AppAudioEngine.playTap(v);
             if (YouTubeActivity.isAnyVpnActive(this)) {
-                toast("Desactiva cualquier VPN para usar YouTube");
+                toast("Desactiva cualquier VPN para usar Nexus-Tube");
             }
             startActivity(new Intent(this, YouTubeActivity.class));
         }));
@@ -787,7 +787,7 @@ public class Home extends Activity {
 
         items.add(multiBarItem(R.drawable.ic_nearby, "Salas Party", 0xFFA855F7, v -> {
             AppAudioEngine.playTap(v);
-            LocalWatchPartyUi.showStandaloneDialog(this);
+            AnimUtil.startWithTransition(this, new Intent(this, WatchPartyActivity.class));
         }));
 
         items.add(multiBarItem(R.drawable.ic_wallet, App.t(R.string.swipe_bar_tab_donate), 0xFFFBBF24, v -> {
@@ -1112,7 +1112,6 @@ public class Home extends Activity {
         titleRow(movies, fresh, "movie", "genre=" + Catalog.NEW, 1);
         titleRow(movies, popular, "movie", "", 1);
         if (!region.isEmpty()) titleRow(movies, App.t(R.string.home_world_row), "movie", "genre=" + Catalog.GENRE_INTL, 1);
-        titleRow("Archive.org", App.t(R.string.home_archive_chip), "movie", "genre=" + Catalog.GENRE_ARCHIVE, 1);
         titleRow(shows, fresh, "series", "genre=" + Catalog.NEW, 2);
         titleRow(shows, popular, "series", "", 2);
         if (!region.isEmpty()) titleRow(shows, App.t(R.string.home_world_row), "series", "genre=" + Catalog.GENRE_INTL, 2);
@@ -1514,9 +1513,9 @@ public class Home extends Activity {
         r.addView(warpChip);
         updateChips();
         r.addView(profilePill(true));
-        ImageView ytRail = iconButton(R.drawable.ic_yt_logo_badge, "YouTube", v -> {
+        ImageView ytRail = iconButton(R.drawable.ic_yt_logo_badge, "Nexus-Tube", v -> {
             if (YouTubeActivity.isAnyVpnActive(this)) {
-                toast("Desactiva cualquier VPN para usar YouTube");
+                toast("Desactiva cualquier VPN para usar Nexus-Tube");
             }
             startActivity(new Intent(this, YouTubeActivity.class));
         });
@@ -1534,7 +1533,7 @@ public class Home extends Activity {
         ((LinearLayout.LayoutParams) modulesRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
         r.addView(modulesRail);
         ImageView partyRail = iconButton(R.drawable.ic_nearby, "Salas Party", v ->
-            LocalWatchPartyUi.showStandaloneDialog(this));
+            AnimUtil.startWithTransition(this, new Intent(this, WatchPartyActivity.class)));
         partyRail.setColorFilter(0xFFA78BFA);
         ((LinearLayout.LayoutParams) partyRail.getLayoutParams()).setMargins(0, dp(4), 0, 0);
         r.addView(partyRail);
@@ -1970,11 +1969,9 @@ public class Home extends Activity {
         row.addView(more);
     }
 
-    /** What Movies and TV open on: the viewer's picked country language if chosen, else All Countries worldwide mix (fallback New). */
+    /** What Movies and TV open on: New releases first (with Popular right next to it). */
     static String firstList() {
-        String[] langs = Catalog.languages(App.region());
-        if (langs.length > 0 && !localDown) return Catalog.LANG + langs[0];
-        return !localDown ? Catalog.GENRE_INTL : Catalog.NEW;
+        return Catalog.NEW;
     }
 
     static boolean localDown;   // the language lists could not be reached: open on New until the app restarts
@@ -1983,13 +1980,12 @@ public class Home extends Activity {
         LinearLayout chips = new LinearLayout(this);
         chips.setClipChildren(false);
         String now = genres.getOrDefault(tab, firstList());
-        // Picked country languages (if any), then All Countries worldwide mix, New, Popular, world languages, and genres
+        // Order: New, Popular, All Countries worldwide mix, local languages, world languages, genres
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
-        for (String l : Catalog.languages(App.region())) set.add(Catalog.LANG + l);
-        set.add(Catalog.GENRE_INTL);
-        if (tab == TAB_MOVIES) set.add(Catalog.GENRE_ARCHIVE);
         set.add(Catalog.NEW);
         set.add("");
+        for (String l : Catalog.languages(App.region())) set.add(Catalog.LANG + l);
+        set.add(Catalog.GENRE_INTL);
         for (String wl : Catalog.WORLD_LANGUAGES) set.add(Catalog.LANG + wl);
         set.addAll(java.util.Arrays.asList(Catalog.GENRES));
         for (String g : set) {
@@ -1997,7 +1993,6 @@ public class Home extends Activity {
             c.setText(g.isEmpty() ? App.t(R.string.home_popular)
                 : g.equals(Catalog.NEW) ? App.t(R.string.home_new)
                 : g.equals(Catalog.GENRE_INTL) ? App.t(R.string.home_all_countries_chip)
-                : g.equals(Catalog.GENRE_ARCHIVE) ? App.t(R.string.home_archive_chip)
                 : g.startsWith(Catalog.LANG) ? g.substring(Catalog.LANG.length())
                 : g);
             boolean active = g.equals(now);
@@ -2078,7 +2073,7 @@ public class Home extends Activity {
             stepCards++;
         }
         if (firstCard != null) focusContent(firstCard);
-        if (list.isEmpty() || (!anime && list.size() < 20) || genre.equals(Catalog.NEW) || genre.equals(Catalog.GENRE_INTL) || genre.equals(Catalog.GENRE_ARCHIVE)) return;   // single-page curated lists
+        if (list.isEmpty() || (!anime && list.size() < 20) || genre.equals(Catalog.NEW) || genre.equals(Catalog.GENRE_INTL)) return;   // single-page curated lists
         // No "Load more" button: pressing it removed the card the remote was on, so the focus went back to the tabs
         Runnable next = () -> loadPage(type, genre, skip + (anime ? 20 : list.size()), holder, grid, id);
         if (stepCards < STEP_CARDS) { next.run(); return; }   // a source with pages of 20: several at once, the grid is compact
@@ -2089,76 +2084,231 @@ public class Home extends Activity {
     static final int STEP_CARDS = 48;   // posters added per scroll step (a TV row is 8 across)
     int stepCards;                      // added in this step so far
 
+    private static final java.util.concurrent.ExecutorService sportsLane = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private String activeSportFilter = "all";
+
     void sportsTab() {
         final int id = built;
-        LinearLayout eventsBox = new LinearLayout(this);
+        final LinearLayout eventsBox = new LinearLayout(this);
         eventsBox.setOrientation(LinearLayout.VERTICAL);
         col.addView(eventsBox);
-        App.io.execute(() -> {
-            List<Sources.SportEvent> events = Sources.loadEvents(true);
+
+        final java.util.List<Sources.SportEvent> cachedHolder = new ArrayList<>();
+        final Runnable[] renderRef = new Runnable[1];
+        final java.util.function.Consumer<Boolean>[] loadRef = new java.util.function.Consumer[1];
+
+        renderRef[0] = () -> {
+            if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+            eventsBox.removeAllViews();
             long nowSec = System.currentTimeMillis() / 1000L;
-            if (events == null || events.isEmpty()) return;
-            runOnUiThread(() -> {
-                if (id != built || tab != TAB_SPORTS || isFinishing()) return;
-                eventsBox.removeAllViews();
-                eventsBox.addView(heading("Eventos deportivos (" + events.size() + ")"));
-                HorizontalScrollView hs = new HorizontalScrollView(this);
-                hs.setHorizontalScrollBarEnabled(false);
-                LinearLayout row = new LinearLayout(this);
-                row.setPadding(0, dp(4), 0, dp(10));
-                java.text.SimpleDateFormat tf = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
-                int shownCount = 0;
-                for (Sources.SportEvent ev : events) {
-                    if (shownCount++ >= 40) break;
-                    boolean live = ev.isLive(nowSec);
-                    LinearLayout card = new LinearLayout(this);
-                    card.setOrientation(LinearLayout.VERTICAL);
-                    card.setPadding(dp(12), dp(10), dp(12), dp(10));
-                    card.setBackground(roundedCard(CARD_HI, live ? 0xAAEF4444 : BORDER, dp(12)));
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(200), -2);
-                    lp.rightMargin = dp(8);
-                    card.setLayoutParams(lp);
-                    focusable(card, dp(12));
 
-                    String status = live ? "● EN VIVO" : (ev.startSec > 0 ? tf.format(new java.util.Date(ev.startSec * 1000L)) : "");
-                    TextView lg = text((ev.league.isEmpty() ? ev.sport : ev.league) + (status.isEmpty() ? "" : " · " + status), 10, live ? 0xFFF87171 : GREEN, true);
-                    lg.setSingleLine();
-                    lg.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    card.addView(lg);
-
-                    TextView title = text(ev.title, 12.5f, TEXT, true);
-                    title.setMaxLines(2);
-                    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    title.setPadding(0, dp(4), 0, dp(3));
-                    card.addView(title);
-
-                    TextView src = text(ev.sport + " · " + ev.links.size() + (ev.links.size() == 1 ? " fuente" : " fuentes"), 10.5f, ACCENT_LIGHT, false);
-                    src.setSingleLine();
-                    card.addView(src);
-
-                    card.setOnClickListener(v -> {
-                        if (ev.links.size() == 1) {
-                            Sources.EventLink lk = ev.links.get(0);
-                            startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
-                        } else {
-                            String[] names = new String[ev.links.size()];
-                            for (int i = 0; i < ev.links.size(); i++) names[i] = ev.links.get(i).name;
-                            new android.app.AlertDialog.Builder(this)
-                                .setTitle(ev.title)
-                                .setItems(names, (d, idx) -> {
-                                    Sources.EventLink lk = ev.links.get(idx);
-                                    startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
-                                })
-                                .setNegativeButton(R.string.home_close, null)
-                                .show();
-                        }
-                    });
-                    row.addView(card);
-                }
-                hs.addView(row);
-                eventsBox.addView(hs);
+            // Header with count + last-updated + refresh button
+            LinearLayout headRow = new LinearLayout(this);
+            headRow.setGravity(Gravity.CENTER_VERTICAL);
+            headRow.setPadding(0, dp(2), 0, dp(4));
+            int liveCount = 0;
+            java.util.LinkedHashSet<String> sportsSet = new java.util.LinkedHashSet<>();
+            for (Sources.SportEvent ev : cachedHolder) {
+                if (ev.isLive(nowSec)) liveCount++;
+                if (ev.sport != null && !ev.sport.isEmpty()) sportsSet.add(ev.sport);
+            }
+            String titleTxt = "Cartelera deportiva (" + cachedHolder.size() + ")"
+                + (liveCount > 0 ? " · " + liveCount + " en vivo" : "");
+            headRow.addView(heading(titleTxt), new LinearLayout.LayoutParams(0, -2, 1));
+            TextView refreshBtn = AddonPlayHelper.pillBtn(this, "↻ Actualizar", ACCENT, v -> {
+                if (loadRef[0] != null) loadRef[0].accept(true);
             });
-        });
+            focusable(refreshBtn, dp(16));
+            headRow.addView(refreshBtn);
+            eventsBox.addView(headRow);
+
+            long lastMs = Sources.lastEventsUpdatedMs();
+            if (lastMs > 0L) {
+                long mins = Math.max(0L, (System.currentTimeMillis() - lastMs) / 60000L);
+                String ago = mins == 0 ? "ahora" : ("hace " + mins + " min");
+                TextView sub = text("Actualizado " + ago + " · se renueva automáticamente cada 30 min", 11f, MUTED, false);
+                sub.setPadding(dp(2), 0, dp(2), dp(6));
+                eventsBox.addView(sub);
+            }
+
+            // Filter chips: Todos, En vivo, and each sport available
+            HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+            chipScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout chipRow = new LinearLayout(this);
+            chipRow.setPadding(0, 0, 0, dp(6));
+            java.util.List<String[]> chips = new ArrayList<>();
+            chips.add(new String[]{"all", "Todos (" + cachedHolder.size() + ")"});
+            if (liveCount > 0) chips.add(new String[]{"live", "● En vivo (" + liveCount + ")"});
+            for (String sp : sportsSet) chips.add(new String[]{sp, sp});
+            for (String[] ch : chips) {
+                boolean sel = activeSportFilter.equals(ch[0]);
+                TextView c = chip(v -> {
+                    activeSportFilter = ch[0];
+                    renderRef[0].run();
+                });
+                c.setText(ch[1]);
+                c.setTextColor(sel ? android.graphics.Color.WHITE : ("live".equals(ch[0]) ? 0xFFF87171 : TEXT));
+                c.setBackground(roundedCard(sel ? ("live".equals(ch[0]) ? 0xFFDC2626 : ACCENT) : CARD, sel ? 0x8838BDF8 : BORDER, dp(18)));
+                focusable(c, dp(18));
+                chipRow.addView(c);
+            }
+            chipScroll.addView(chipRow);
+            eventsBox.addView(chipScroll);
+
+            java.util.List<Sources.SportEvent> filtered = new ArrayList<>();
+            for (Sources.SportEvent ev : cachedHolder) {
+                if ("all".equals(activeSportFilter)) filtered.add(ev);
+                else if ("live".equals(activeSportFilter)) { if (ev.isLive(nowSec)) filtered.add(ev); }
+                else if (activeSportFilter.equals(ev.sport)) filtered.add(ev);
+            }
+            if (filtered.isEmpty()) {
+                TextView emptyTv = text("No hay eventos en esta categoría ahora mismo.", 12.5f, MUTED, false);
+                emptyTv.setPadding(dp(4), dp(8), dp(4), dp(10));
+                eventsBox.addView(emptyTv);
+                return;
+            }
+
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(2), 0, dp(10));
+            java.text.SimpleDateFormat tf = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+            java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault());
+            java.util.Calendar calNow = java.util.Calendar.getInstance();
+            int todayDay = calNow.get(java.util.Calendar.DAY_OF_YEAR);
+            int todayYear = calNow.get(java.util.Calendar.YEAR);
+            int shownCount = 0;
+            for (Sources.SportEvent ev : filtered) {
+                if (shownCount++ >= 60) break;
+                boolean live = ev.isLive(nowSec);
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(12), dp(10), dp(12), dp(10));
+                card.setBackground(roundedCard(CARD_HI, live ? 0xCCEF4444 : BORDER, dp(12)));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(220), -2);
+                lp.rightMargin = dp(8);
+                card.setLayoutParams(lp);
+                focusable(card, dp(12));
+
+                String whenTxt = "";
+                if (live) {
+                    whenTxt = "● EN VIVO";
+                } else if (ev.startSec > 0) {
+                    java.util.Date dt = new java.util.Date(ev.startSec * 1000L);
+                    java.util.Calendar cEv = java.util.Calendar.getInstance();
+                    cEv.setTime(dt);
+                    if (cEv.get(java.util.Calendar.YEAR) == todayYear && cEv.get(java.util.Calendar.DAY_OF_YEAR) == todayDay) {
+                        whenTxt = "Hoy " + tf.format(dt);
+                    } else if (cEv.get(java.util.Calendar.YEAR) == todayYear && cEv.get(java.util.Calendar.DAY_OF_YEAR) == todayDay + 1) {
+                        whenTxt = "Mañana " + tf.format(dt);
+                    } else {
+                        whenTxt = df.format(dt);
+                    }
+                }
+                TextView lg = text((ev.league.isEmpty() ? ev.sport : ev.league) + (whenTxt.isEmpty() ? "" : " · " + whenTxt), 10, live ? 0xFFF87171 : GREEN, true);
+                lg.setSingleLine();
+                lg.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(lg);
+
+                TextView title = text(ev.title, 12.5f, TEXT, true);
+                title.setMaxLines(2);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                title.setPadding(0, dp(4), 0, dp(4));
+                card.addView(title);
+
+                TextView src = text(ev.sport + " · " + ev.links.size() + (ev.links.size() == 1 ? " enlace" : " enlaces"), 10.5f, ACCENT_LIGHT, false);
+                src.setSingleLine();
+                card.addView(src);
+
+                card.setOnClickListener(v -> {
+                    if (ev.links.size() == 1) {
+                        Sources.EventLink lk = ev.links.get(0);
+                        startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
+                    } else {
+                        String[] names = new String[ev.links.size()];
+                        for (int i = 0; i < ev.links.size(); i++) names[i] = ev.links.get(i).name;
+                        new android.app.AlertDialog.Builder(this)
+                            .setTitle(ev.title)
+                            .setItems(names, (d, idx) -> {
+                                Sources.EventLink lk = ev.links.get(idx);
+                                startActivity(WebActivity.open(this, ev.title, lk.url, lk.url));
+                            })
+                            .setNegativeButton(R.string.home_close, null)
+                            .show();
+                    }
+                });
+                row.addView(card);
+            }
+            hs.addView(row);
+            eventsBox.addView(hs);
+        };
+
+        loadRef[0] = forceRefresh -> {
+            if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+            if (cachedHolder.isEmpty() || forceRefresh) {
+                if (cachedHolder.isEmpty()) {
+                    eventsBox.removeAllViews();
+                    eventsBox.addView(heading("Cartelera deportiva"));
+                    LinearLayout loadingRow = new LinearLayout(this);
+                    loadingRow.setGravity(Gravity.CENTER_VERTICAL);
+                    loadingRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    loadingRow.setBackground(roundedCard(CARD_HI, 0x4438BDF8, dp(12)));
+                    android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
+                    pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
+                    loadingRow.addView(pb, new LinearLayout.LayoutParams(dp(20), dp(20)));
+                    TextView lm = text("Cargando eventos deportivos en vivo y próximos…", 12f, TEXT, true);
+                    lm.setPadding(dp(10), 0, 0, 0);
+                    loadingRow.addView(lm);
+                    eventsBox.addView(loadingRow);
+                }
+            }
+            sportsLane.execute(() -> {
+                // Show cached events immediately if we haven't rendered any yet
+                if (cachedHolder.isEmpty() && !forceRefresh) {
+                    List<Sources.SportEvent> cached = Sources.loadEvents(false, false);
+                    if (cached != null && !cached.isEmpty()) {
+                        runOnUiThread(() -> {
+                            if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+                            cachedHolder.clear();
+                            cachedHolder.addAll(cached);
+                            renderRef[0].run();
+                        });
+                    }
+                }
+                List<Sources.SportEvent> fresh = Sources.loadEvents(true, forceRefresh);
+                runOnUiThread(() -> {
+                    if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+                    if (fresh != null && !fresh.isEmpty()) {
+                        cachedHolder.clear();
+                        cachedHolder.addAll(fresh);
+                        renderRef[0].run();
+                    } else if (cachedHolder.isEmpty()) {
+                        eventsBox.removeAllViews();
+                        eventsBox.addView(heading("Cartelera deportiva"));
+                        LinearLayout errBox = new LinearLayout(this);
+                        errBox.setGravity(Gravity.CENTER_VERTICAL);
+                        errBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                        errBox.setBackground(roundedCard(CARD, BORDER, dp(12)));
+                        TextView em = text("No se pudo descargar la cartelera de eventos deportivos. Revisa tu conexión.", 12f, MUTED, false);
+                        errBox.addView(em, new LinearLayout.LayoutParams(0, -2, 1));
+                        TextView retryBtn = AddonPlayHelper.pillBtn(this, "↻ Reintentar", ACCENT, v -> loadRef[0].accept(true));
+                        focusable(retryBtn, dp(16));
+                        errBox.addView(retryBtn);
+                        eventsBox.addView(errBox);
+                    }
+                });
+            });
+        };
+
+        loadRef[0].accept(false);
+        // Auto-refresh every 30 minutes while Deportes tab stays open
+        eventsBox.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (id != built || tab != TAB_SPORTS || isFinishing()) return;
+                if (loadRef[0] != null) loadRef[0].accept(true);
+                eventsBox.postDelayed(this, Sources.EVENTS_REFRESH);
+            }
+        }, Sources.EVENTS_REFRESH);
 
         LinearLayout scoresBox = new LinearLayout(this);
         scoresBox.setOrientation(LinearLayout.VERTICAL);

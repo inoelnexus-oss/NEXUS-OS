@@ -298,14 +298,14 @@ public class YouTubeActivity extends Home {
 
         ImageView logoBadge = new ImageView(this);
         logoBadge.setImageResource(R.drawable.ic_yt_logo_badge);
-        logoBadge.setContentDescription("YouTube");
+        logoBadge.setContentDescription("Nexus-Tube");
         LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(28), dp(20));
         lbLp.leftMargin = dp(4);
         lbLp.rightMargin = dp(6);
         topBar.addView(logoBadge, lbLp);
 
         TextView brandTv = new TextView(this);
-        brandTv.setText("YouTube");
+        brandTv.setText("Nexus-Tube");
         brandTv.setTextColor(YT_TEXT);
         brandTv.setTextSize(19f);
         brandTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
@@ -1996,7 +1996,7 @@ public class YouTubeActivity extends Home {
     static Intent buildPlayIntent(android.content.Context ctx, YouTubeEngine.VideoItem v, YouTubeEngine.PlaybackBundle bundle) {
         Intent in = new Intent(ctx, PlayerActivity.class);
         String vid = !bundle.videoId.isEmpty() ? bundle.videoId : (v != null ? v.videoId : "");
-        String title = !bundle.title.isEmpty() ? bundle.title : (v != null ? v.title : "YouTube");
+        String title = !bundle.title.isEmpty() ? bundle.title : (v != null ? v.title : "Nexus-Tube");
         String thumb = !bundle.thumbnail.isEmpty() ? bundle.thumbnail : (v != null ? v.bestThumb() : "");
         in.putExtra("url", bundle.bestPlayUrl);
         in.putExtra("mime", bundle.bestPlayMime);
@@ -2010,7 +2010,7 @@ public class YouTubeActivity extends Home {
         in.putExtra("ytLive", (v != null && v.isLive) || bundle.isLive);
         in.putExtra("title", title);
         in.putExtra("pageTitle", title);
-        in.putExtra("site", bundle.sourceUsed.isEmpty() ? "YouTube" : bundle.sourceUsed);
+        in.putExtra("site", bundle.sourceUsed.isEmpty() ? "Nexus-Tube" : bundle.sourceUsed);
         in.putExtra("siteUrl", "https://www.youtube.com");
         in.putExtra("pageUrl", "https://www.youtube.com/watch?v=" + vid);
         in.putExtra("image", thumb);
@@ -2133,10 +2133,10 @@ public class YouTubeActivity extends Home {
     private void downloadVideoDialog(YouTubeEngine.VideoItem v) {
         if (v == null || v.videoId.isEmpty()) return;
         if (YouTubeEngine.requiresLoginForOpenVideo()) {
-            requireLoginForAction("descargar este video de YouTube", () -> downloadVideoDialog(v));
+            requireLoginForAction("descargar este video de Nexus-Tube", () -> downloadVideoDialog(v));
             return;
         }
-        resolveWithProgress(v.videoId, "Extrayendo calidades, audio y subtítulos...", bundle -> {
+        resolveWithProgress(v.videoId, "Extrayendo calidades, idiomas de audio y subtítulos...", bundle -> {
             List<YouTubeEngine.StreamOption> videoOpts = YouTubeEngine.filterVideoDownloadOptions(bundle.streams);
             List<YouTubeEngine.StreamOption> audioOpts = YouTubeEngine.filterAudioDownloadOptions(bundle.streams);
             List<YouTubeEngine.SubTrack> subOpts = bundle.subtitles;
@@ -2148,8 +2148,8 @@ public class YouTubeActivity extends Home {
             boolean vipUnlocked = NexusVipEntitlements.isVipUnlocked(this);
             int maxThreads = NexusVipEntitlements.effectiveDownloadThreads(this);
             String speedLabel = vipUnlocked ? "Velocidad ilimitada" : "Máx 50 MB/s";
-            String srcTag = bundle.sourceUsed.isEmpty() ? "NEXUS Video" : bundle.sourceUsed;
-            String baseName = v.title.isEmpty() ? ("YouTube_" + v.videoId) : v.title;
+            String srcTag = bundle.sourceUsed.isEmpty() ? "Nexus-Tube" : bundle.sourceUsed;
+            String baseName = v.title.isEmpty() ? ("NexusTube_" + v.videoId) : v.title;
 
             LinearLayout container = new LinearLayout(this);
             container.setOrientation(LinearLayout.VERTICAL);
@@ -2233,18 +2233,9 @@ public class YouTubeActivity extends Home {
                                 }
                                 if (!opt.audioUrl.isEmpty()) {
                                     List<YouTubeEngine.AudioTrackOption> dubs = collectDistinctAudioForExt(bundle.audioTracks, opt.ext);
-                                    if (dubs.size() > 1) {
-                                        String[] dLabels = new String[dubs.size()];
-                                        for (int k = 0; k < dubs.size(); k++) {
-                                            YouTubeEngine.AudioTrackOption ao = dubs.get(k);
-                                            String sz = ao.sizeBytes > 0L ? (" · " + Downloads.formatSize(ao.sizeBytes)) : "";
-                                            dLabels[k] = ao.label + sz;
-                                        }
-                                        new AlertDialog.Builder(YouTubeActivity.this)
-                                            .setTitle("Pista de audio (" + (opt.height > 0 ? opt.height + "p" : opt.ext) + ")")
-                                            .setItems(dLabels, (d2, k) -> startStreamDownload(opt, dubs.get(k).url, baseName))
-                                            .setNegativeButton(R.string.home_close, null)
-                                            .show();
+                                    String transBase = YouTubeEngine.findTranslatableBaseUrl(subOpts);
+                                    if (dubs.size() > 1 || !transBase.isEmpty() || !subOpts.isEmpty()) {
+                                        showVideoLanguageDownloadPicker(opt, dubs, subOpts, transBase, baseName);
                                         return;
                                     }
                                 }
@@ -2271,6 +2262,19 @@ public class YouTubeActivity extends Home {
                             listBox.addView(row);
                         }
                     } else {
+                        String transBase = YouTubeEngine.findTranslatableBaseUrl(subOpts);
+                        if (!transBase.isEmpty()) {
+                            View autoRow = buildDownloadOptionCard(
+                                "Auto-traducir subtítulos a otro idioma",
+                                "Genera y descarga .SRT / .VTT traducido automáticamente por Nexus-Tube",
+                                false,
+                                () -> {
+                                    if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                    pickAutoTranslateSubtitleLang(baseName, transBase);
+                                }
+                            );
+                            listBox.addView(autoRow);
+                        }
                         if (subOpts.isEmpty()) {
                             listBox.addView(emptyLine("Este video no incluye pistas de subtítulos."));
                             return;
@@ -2354,6 +2358,152 @@ public class YouTubeActivity extends Home {
                 toast(dl != null
                     ? ("Subtítulo ." + fmt.toUpperCase(Locale.US) + " (" + st.label + ") en " + Downloads.folder())
                     : "No se pudo descargar el subtítulo.");
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
+    }
+
+    private void pickAutoTranslateSubtitleLang(String baseName, String transBaseUrl) {
+        String[] labels = new String[YouTubeEngine.AUTO_TRANSLATE_LANGS.length];
+        for (int i = 0; i < YouTubeEngine.AUTO_TRANSLATE_LANGS.length; i++) {
+            labels[i] = YouTubeEngine.AUTO_TRANSLATE_LANGS[i][1] + " (" + YouTubeEngine.AUTO_TRANSLATE_LANGS[i][0] + ")";
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Idioma de subtítulo auto-traducido")
+            .setItems(labels, (d, idx) -> {
+                String code = YouTubeEngine.AUTO_TRANSLATE_LANGS[idx][0];
+                String lbl = YouTubeEngine.AUTO_TRANSLATE_LANGS[idx][1];
+                YouTubeEngine.SubTrack tr = YouTubeEngine.makeTranslatedSubTrack(transBaseUrl, code, lbl);
+                if (tr != null) chooseSubtitleFormatAndDownload(baseName, tr);
+            })
+            .setNegativeButton(R.string.home_close, null)
+            .show();
+    }
+
+    private void showVideoLanguageDownloadPicker(
+            YouTubeEngine.StreamOption opt,
+            List<YouTubeEngine.AudioTrackOption> dubs,
+            List<YouTubeEngine.SubTrack> subOpts,
+            String transBaseUrl,
+            String baseName) {
+        final String[] chosenAudioUrl = { opt.audioUrl };
+        final String[] chosenAudioLabel = { "Audio original" };
+        final YouTubeEngine.SubTrack[] chosenSub = { null };
+        if (dubs != null && !dubs.isEmpty()) {
+            chosenAudioUrl[0] = dubs.get(0).url;
+            chosenAudioLabel[0] = dubs.get(0).label;
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(YT_BG);
+        box.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        TextView aBtn = new TextView(this);
+        aBtn.setTextColor(YT_TEXT);
+        aBtn.setTextSize(13.5f);
+        aBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
+        aBtn.setBackground(roundedCard(YT_SURFACE, 0x33FFFFFF, dp(10)));
+        aBtn.setMinimumHeight(dp(48));
+        focusable(aBtn, dp(10));
+
+        TextView sBtn = new TextView(this);
+        sBtn.setTextColor(YT_TEXT);
+        sBtn.setTextSize(13.5f);
+        sBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
+        sBtn.setBackground(roundedCard(YT_SURFACE, 0x33FFFFFF, dp(10)));
+        sBtn.setMinimumHeight(dp(48));
+        focusable(sBtn, dp(10));
+
+        Runnable refreshLabels = () -> {
+            aBtn.setText("Audio: " + chosenAudioLabel[0] + (dubs != null && dubs.size() > 1 ? "  ▾" : ""));
+            sBtn.setText("Subtítulos: " + (chosenSub[0] == null ? "Ninguno (solo video)" : chosenSub[0].label) + "  ▾");
+        };
+        refreshLabels.run();
+
+        if (dubs != null && dubs.size() > 1) {
+            aBtn.setOnClickListener(v -> {
+                String[] dLabels = new String[dubs.size()];
+                for (int k = 0; k < dubs.size(); k++) {
+                    YouTubeEngine.AudioTrackOption ao = dubs.get(k);
+                    String sz = ao.sizeBytes > 0L ? (" · " + Downloads.formatSize(ao.sizeBytes)) : "";
+                    dLabels[k] = ao.label + sz;
+                }
+                new AlertDialog.Builder(this)
+                    .setTitle("Idioma del audio")
+                    .setItems(dLabels, (d2, k) -> {
+                        chosenAudioUrl[0] = dubs.get(k).url;
+                        chosenAudioLabel[0] = dubs.get(k).label;
+                        refreshLabels.run();
+                    })
+                    .setNegativeButton(R.string.home_close, null)
+                    .show();
+            });
+        }
+
+        sBtn.setOnClickListener(v -> {
+            List<String> items = new ArrayList<>();
+            List<YouTubeEngine.SubTrack> tracks = new ArrayList<>();
+            items.add("Ninguno (solo video)");
+            tracks.add(null);
+            if (subOpts != null) {
+                for (YouTubeEngine.SubTrack st : subOpts) {
+                    if (st == null) continue;
+                    String kind = st.isAutoTranslated ? " · Auto-trad." : (st.isAutoGenerated ? " · Auto-gen." : "");
+                    items.add(st.label + kind);
+                    tracks.add(st);
+                }
+            }
+            if (transBaseUrl != null && !transBaseUrl.isEmpty()) {
+                for (String[] pair : YouTubeEngine.AUTO_TRANSLATE_LANGS) {
+                    YouTubeEngine.SubTrack tr = YouTubeEngine.makeTranslatedSubTrack(transBaseUrl, pair[0], pair[1]);
+                    if (tr != null) {
+                        items.add("Traducir a " + pair[1] + " (" + pair[0] + ")");
+                        tracks.add(tr);
+                    }
+                }
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("Idioma de subtítulos (incluye auto-traducción)")
+                .setItems(items.toArray(new String[0]), (d2, k) -> {
+                    chosenSub[0] = tracks.get(k);
+                    refreshLabels.run();
+                })
+                .setNegativeButton(R.string.home_close, null)
+                .show();
+        });
+
+        TextView hint = new TextView(this);
+        hint.setText("El video se descarga con la pista de audio elegida. Si eliges subtítulos, se guardan traducidos (.srt) en la sección Subtítulos.");
+        hint.setTextColor(YT_MUTED);
+        hint.setTextSize(11.5f);
+        hint.setPadding(dp(2), dp(8), dp(2), 0);
+
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(-1, -2);
+        lp1.bottomMargin = dp(8);
+        box.addView(aBtn, lp1);
+        box.addView(sBtn, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(hint);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Idioma de descarga · " + opt.label)
+            .setView(box)
+            .setPositiveButton("Descargar", (d, w) -> {
+                startStreamDownload(opt, chosenAudioUrl[0], baseName);
+                if (chosenSub[0] != null) {
+                    Downloads.Plan sp = new Downloads.Plan();
+                    sp.ext = "srt";
+                    sp.kind = "file";
+                    sp.height = 0;
+                    sp.total = chosenSub[0].sizeBytes;
+                    String tag = chosenSub[0].langCode != null && !chosenSub[0].langCode.isEmpty() ? ("_" + chosenSub[0].langCode) : "";
+                    String subUrl = YouTubeEngine.ensureSubtitleUrlFormat(chosenSub[0].url, "srt");
+                    Downloads.Item subDl = Downloads.enqueue(subUrl, "{}", baseName + tag + "_subs", false, sp);
+                    if (subDl != null) {
+                        subDl.category = Downloads.CAT_SUBTITLES;
+                        App.io.execute(Downloads::save);
+                    }
+                }
             })
             .setNegativeButton(R.string.home_close, null)
             .show();

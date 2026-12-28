@@ -43,6 +43,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -116,7 +117,7 @@ fun ExternalExtractorsScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Prende o apaga de dónde busca videos la app (${state.extractors.size} listas).",
+                                    text = "Todas las fuentes se agregan y se mantienen activas automáticamente (${state.extractors.size} listas).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = NexusPalette.TextMuted
                                 )
@@ -321,11 +322,20 @@ fun ExternalExtractorsScreen(
                                     color = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.CyberCyan
                                 )
                             }
-                            Switch(
-                                checked = ext.enabled,
-                                onCheckedChange = { onToggleExtractor(ext.id, it) },
-                                modifier = Modifier.testTag("extractor_switch_${ext.id}")
-                            )
+                            Surface(
+                                color = NexusPalette.CyberCyan.copy(alpha = 0.16f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, NexusPalette.CyberCyan.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("extractor_active_${ext.id}")
+                            ) {
+                                Text(
+                                    text = "Activa",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = NexusPalette.CyberCyan,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
 
                         NexusExpandableTextBox(

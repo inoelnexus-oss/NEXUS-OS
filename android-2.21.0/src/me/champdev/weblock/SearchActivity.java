@@ -42,8 +42,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 5) Watch History, IPTV Channels, and Sites
  */
 public class SearchActivity extends Home {
-    static final int MAX_SITES = 120, DEBOUNCE = 400;
-    static final ExecutorService lane = Executors.newFixedThreadPool(10);
+    static final int MAX_SITES = 120, DEBOUNCE = 380;
+    // Separate pools so slow P2P/Seanime scrapers never starve fast catalog searches
+    static final ExecutorService catalogLane = Executors.newFixedThreadPool(8);
+    static final ExecutorService mediaLane = Executors.newFixedThreadPool(4);
+    static final ExecutorService p2pLane = Executors.newFixedThreadPool(8);
 
     private static final class TorrentHit {
         SeanimeExtensions.Extension ext;
@@ -82,6 +85,9 @@ public class SearchActivity extends Home {
     List<RepoAddonHit> addonHits = new ArrayList<>();
     String titlesFor = "", extraFor = "", mangaFor = "";
     boolean titlesFailed, titlesLoading, extraLoading, mangaLoading;
+    String activeCategory = "all"; // all, movie, series, anime, dorama, manga, nexustube, torrent, channel, site
+    String activeSort = "relevance"; // relevance, newest, popular
+    LinearLayout filterBar;
 
     @Override boolean tabs() { return false; }
 
@@ -178,6 +184,11 @@ public class SearchActivity extends Home {
         bar.addView(mic);
         col.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
+        filterBar = new LinearLayout(this);
+        filterBar.setOrientation(LinearLayout.VERTICAL);
+        col.addView(filterBar, new LinearLayout.LayoutParams(-1, -2));
+        renderFilterChips();
+
         results = new LinearLayout(this);
         results.setOrientation(LinearLayout.VERTICAL);
         col.addView(results, new LinearLayout.LayoutParams(-1, -2));
@@ -216,6 +227,105 @@ public class SearchActivity extends Home {
         mangaLoading = false;
         searchCanceled = true;
         showResults();
+    }
+
+    private void renderFilterChips() {
+        if (filterBar == null) return;
+        filterBar.removeAllViews();
+
+        String[][] cats = {
+            {"all", "Todo"},
+            {"movie", "Películas"},
+            {"series", "Series"},
+            {"anime", "Anime"},
+            {"dorama", "Doramas"},
+            {"manga", "Mangas"},
+            {"nexustube", "Nexus-Tube"},
+            {"torrent", "Torrents"},
+            {"channel", "Canales"},
+            {"site", "Sitios"}
+        };
+        android.widget.HorizontalScrollView catScroll = new android.widget.HorizontalScrollView(this);
+        catScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout catRow = new LinearLayout(this);
+        catRow.setPadding(0, dp(8), 0, dp(4));
+        for (String[] c : cats) {
+            boolean sel = activeCategory.equals(c[0]);
+            TextView tv = chip(v -> {
+                activeCategory = c[0];
+                renderFilterChips();
+                showResults();
+            });
+            tv.setText(c[1]);
+            tv.setTextColor(sel ? android.graphics.Color.WHITE : TEXT);
+            tv.setBackground(roundedCard(sel ? ACCENT : CARD, sel ? 0x6638BDF8 : BORDER, dp(18)));
+            focusable(tv, dp(18));
+            catRow.addView(tv);
+        }
+        catScroll.addView(catRow);
+        filterBar.addView(catScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        String[][] sorts = {
+            {"relevance", "Relevancia"},
+            {"newest", "Más nuevo"},
+            {"popular", "Popular"}
+        };
+        android.widget.HorizontalScrollView sortScroll = new android.widget.HorizontalScrollView(this);
+        sortScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setPadding(0, dp(2), 0, dp(4));
+        TextView sortLbl = text("Ordenar: ", 11.5f, MUTED, true);
+        sortLbl.setGravity(Gravity.CENTER_VERTICAL);
+        sortLbl.setPadding(dp(4), 0, dp(4), 0);
+        sortRow.addView(sortLbl);
+        for (String[] s : sorts) {
+            boolean sel = activeSort.equals(s[0]);
+            TextView tv = chip(v -> {
+                activeSort = s[0];
+                renderFilterChips();
+                showResults();
+            });
+            tv.setText(s[1]);
+            tv.setTextColor(sel ? android.graphics.Color.WHITE : MUTED);
+            tv.setBackground(roundedCard(sel ? 0xFF0EA5E9 : CARD_HI, sel ? 0x8838BDF8 : BORDER, dp(14)));
+            focusable(tv, dp(14));
+            sortRow.addView(tv);
+        }
+        sortScroll.addView(sortRow);
+        filterBar.addView(sortScroll, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private boolean matchesTitleCategory(Catalog.Title t) {
+        if (t == null) return false;
+        if ("all".equals(activeCategory)) return true;
+        if ("movie".equals(activeCategory)) return !t.series() && !t.anime;
+        if ("series".equals(activeCategory)) return t.series() && !t.anime;
+        if ("anime".equals(activeCategory)) return t.anime;
+        if ("dorama".equals(activeCategory)) return t.id != null && t.id.startsWith("mdl:");
+        return false;
+    }
+
+    private void sortTitlesForDisplay(List<Catalog.Title> list, String[] words) {
+        list.sort((a, b) -> {
+            if ("newest".equals(activeSort)) {
+                int yc = Integer.compare(Catalog.startYear(b.year), Catalog.startYear(a.year));
+                if (yc != 0) return yc;
+            } else if ("popular".equals(activeSort)) {
+                int pc = Double.compare(parseRating(b.rating), parseRating(a.rating));
+                if (pc != 0) return pc;
+            }
+            boolean ma = matches(a.name, words);
+            boolean mb = matches(b.name, words);
+            if (ma != mb) return ma ? -1 : 1;
+            int yc = Integer.compare(Catalog.startYear(b.year), Catalog.startYear(a.year));
+            if (yc != 0) return yc;
+            return Double.compare(parseRating(b.rating), parseRating(a.rating));
+        });
+    }
+
+    private static double parseRating(String r) {
+        if (r == null || r.isEmpty()) return 0.0;
+        try { return Double.parseDouble(r.replaceAll("[^0-9.]", "")); } catch (Exception e) { return 0.0; }
     }
 
     void showResults() {
@@ -264,7 +374,6 @@ public class SearchActivity extends Home {
 
         boolean haveMangas = (mangaFor.equals(q) || mangaLoading) && !mangaHits.isEmpty();
         boolean isAnyLoading = titlesLoading || extraLoading || mangaLoading;
-        String userLang = NexusVipEntitlements.detectedUserLanguageCode().toUpperCase(Locale.ROOT);
 
         if (isAnyLoading) {
             LinearLayout activeBar = new LinearLayout(this);
@@ -272,20 +381,20 @@ public class SearchActivity extends Home {
             activeBar.setPadding(dp(10), dp(8), dp(10), dp(8));
             activeBar.setBackground(roundedCard(CARD_HI, 0x4438BDF8, dp(12)));
             LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(-1, -2);
-            ablp.topMargin = dp(8);
-            ablp.bottomMargin = dp(4);
+            ablp.topMargin = dp(6);
+            ablp.bottomMargin = dp(6);
             activeBar.setLayoutParams(ablp);
             ImageView mascot = new ImageView(this);
             mascot.setImageResource(R.drawable.mascot_inoel_loading);
             mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
             mascot.setContentDescription("Inoel Nexus");
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(30), dp(30));
             mlp.rightMargin = dp(8);
             activeBar.addView(mascot, mlp);
             android.widget.ProgressBar sp = new android.widget.ProgressBar(this);
             sp.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT_LIGHT));
             activeBar.addView(sp, new LinearLayout.LayoutParams(dp(18), dp(18)));
-            TextView stMsg = text("🌐 Idioma " + userLang + " · Buscando torrents, catálogo, mangas y canales…", 12f, TEXT, true);
+            TextView stMsg = text("Buscando en todos los catálogos, Nexus-Tube, mangas y torrents…", 12f, TEXT, true);
             stMsg.setPadding(dp(8), 0, dp(8), 0);
             activeBar.addView(stMsg, new LinearLayout.LayoutParams(0, -2, 1));
             TextView cancelBtn = AddonPlayHelper.pillBtn(this, "✕ Cancelar", 0xFFDC2626, v -> cancelActiveSearch());
@@ -310,21 +419,43 @@ public class SearchActivity extends Home {
             results.addView(canceledBar);
         }
 
+        boolean showCatalogs = "all".equals(activeCategory) || "movie".equals(activeCategory)
+            || "series".equals(activeCategory) || "anime".equals(activeCategory) || "dorama".equals(activeCategory);
+        boolean showStreams = "all".equals(activeCategory) || "nexustube".equals(activeCategory);
+        boolean showTorrents = "all".equals(activeCategory) || "torrent".equals(activeCategory);
+        boolean showMangas = "all".equals(activeCategory) || "manga".equals(activeCategory);
+        boolean showChannels = "all".equals(activeCategory) || "channel".equals(activeCategory);
+        boolean showSites = "all".equals(activeCategory) || "site".equals(activeCategory);
+        int shownSections = 0;
+
         // 1) Movies, Series, Anime, Doramas Catalogs
-        if (haveTitles) {
-            for (boolean series : new boolean[]{false, true}) {
+        if (showCatalogs && haveTitles) {
+            if ("all".equals(activeCategory)) {
+                for (boolean series : new boolean[]{false, true}) {
+                    List<Catalog.Title> kind = new ArrayList<>();
+                    for (Catalog.Title t : titles) if (t.series() == series && Profiles.isTitleAllowedForCurrent(t)) kind.add(t);
+                    sortTitlesForDisplay(kind, words);
+                    if (kind.isEmpty()) continue;
+                    results.addView(heading(App.t(series ? R.string.search_series_n : R.string.search_movies_n, kind.size())));
+                    LinearLayout row = row(results);
+                    for (Catalog.Title t : kind) row.addView(posterCard(t, posterW()));
+                    shownSections++;
+                }
+            } else {
                 List<Catalog.Title> kind = new ArrayList<>();
-                for (Catalog.Title t : titles) if (t.series() == series && Profiles.isTitleAllowedForCurrent(t)) kind.add(t);
-                if (kind.isEmpty()) continue;
-                results.addView(heading(App.t(series ? R.string.search_series_n : R.string.search_movies_n, kind.size())));
-                LinearLayout row = row(results);
-                for (Catalog.Title t : kind) row.addView(posterCard(t, posterW()));
+                for (Catalog.Title t : titles) if (matchesTitleCategory(t) && Profiles.isTitleAllowedForCurrent(t)) kind.add(t);
+                sortTitlesForDisplay(kind, words);
+                if (!kind.isEmpty()) {
+                    String titleLabel = "movie".equals(activeCategory) ? "Películas"
+                        : "series".equals(activeCategory) ? "Series"
+                        : "anime".equals(activeCategory) ? "Anime" : "Doramas";
+                    results.addView(heading(titleLabel + " (" + kind.size() + ")"));
+                    Grid grid = new Grid(results);
+                    for (Catalog.Title t : kind) grid.add(posterCard(t, grid.cell));
+                    shownSections++;
+                }
             }
-            if (pendingTitles) results.addView(searching(App.t(R.string.search_searching)));
-        } else if (pendingTitles) {
-            results.addView(heading(App.t(R.string.search_movies_series)));
-            results.addView(searching(App.t(R.string.search_searching)));
-        } else if (failed) {
+        } else if (showCatalogs && failed && !isAnyLoading) {
             results.addView(heading(App.t(R.string.search_movies_series)));
             LinearLayout failRow = new LinearLayout(this);
             failRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -346,77 +477,79 @@ public class SearchActivity extends Home {
             focusable(retryBtn, dp(16));
             failRow.addView(retryBtn);
             results.addView(failRow);
+            shownSections++;
         }
 
-        // 2) Direct Streaming Online & YouTube Sin Anuncios
-        if (haveStreams) {
+        // 2) Direct Streaming Online & Nexus-Tube
+        if (showStreams && haveStreams) {
             List<StreamHit> safeStreams = new ArrayList<>();
-            for (StreamHit sh : streamHits) if (!kid || Profiles.isSafeQuery(sh.title + " " + sh.sub)) safeStreams.add(sh);
+            for (StreamHit sh : streamHits) {
+                if (kid && !Profiles.isSafeQuery(sh.title + " " + sh.sub)) continue;
+                if ("nexustube".equals(activeCategory) && sh.ytVideo == null) continue;
+                safeStreams.add(sh);
+            }
             if (!safeStreams.isEmpty()) {
-                results.addView(heading(App.t(R.string.search_streaming_n, safeStreams.size())));
+                results.addView(heading("nexustube".equals(activeCategory)
+                    ? ("Nexus-Tube (" + safeStreams.size() + ")")
+                    : App.t(R.string.search_streaming_n, safeStreams.size())));
                 LinearLayout row = row(results);
                 for (StreamHit sh : safeStreams) row.addView(streamCard(sh));
+                shownSections++;
             }
         }
 
         // 3) Torrents & Magnet results (Stremio, Seanime, Knaben, Nyaa, YTS, Torrents-CSV, Apibay)
-        if (haveTorrents) {
+        if (showTorrents && haveTorrents) {
             List<TorrentHit> safeTor = new ArrayList<>();
             for (TorrentHit th : torrentHits) if (!kid || Profiles.isSafeQuery(th.title + " " + th.meta)) safeTor.add(th);
             if (!safeTor.isEmpty()) {
+                if ("popular".equals(activeSort) || "relevance".equals(activeSort)) {
+                    safeTor.sort((a, b) -> Integer.compare(b.seeders, a.seeders));
+                }
                 results.addView(heading(App.t(R.string.search_torrents_n, safeTor.size())));
                 LinearLayout row = row(results);
                 for (TorrentHit th : safeTor) row.addView(torrentCard(th));
+                shownSections++;
             }
         }
 
-        if (pendingExtra && (!haveStreams || !haveTorrents)) {
-            results.addView(searching(App.t(R.string.search_searching_more)));
-        }
-
         // 4) Mangas & Manhwas
-        if (haveMangas) {
+        if (showMangas && haveMangas) {
             List<MangaManager.MangaEntry> safeMangas = new ArrayList<>();
             for (MangaManager.MangaEntry m : mangaHits) if (!kid || Profiles.isSafeQuery(m.title)) safeMangas.add(m);
             if (!safeMangas.isEmpty()) {
                 results.addView(heading("Mangas y Manhwas (" + safeMangas.size() + ")"));
                 LinearLayout row = row(results);
                 for (MangaManager.MangaEntry m : safeMangas) row.addView(mangaCoverCard(m, m.sourceName, posterW()));
+                shownSections++;
             }
         }
 
         // 5) Addons JavaScript, Stremio, Seanime & Repos Kodi/CloudStream
-        if (!addonHits.isEmpty()) {
+        if ("all".equals(activeCategory) && !addonHits.isEmpty()) {
             results.addView(heading("Addons JS, Stremio, Seanime y Repos Kodi (" + addonHits.size() + ")"));
             LinearLayout row = row(results);
             for (RepoAddonHit ah : addonHits) row.addView(addonRepoCard(ah, q));
+            shownSections++;
         }
 
         List<Iptv.Channel> chans = new ArrayList<>();
-        for (Iptv.Channel c : Iptv.list("all", "")) {
-            String hay = (c.name + " " + c.group + " " + c.source).toLowerCase(Locale.ROOT);
-            boolean all = true;
-            for (String w : words) if (!w.isEmpty() && !hay.contains(w)) { all = false; break; }
-            if (all) chans.add(c);
+        if (showChannels) {
+            for (Iptv.Channel c : Iptv.list("all", "")) {
+                String hay = (c.name + " " + c.group + " " + c.source).toLowerCase(Locale.ROOT);
+                boolean all = true;
+                for (String w : words) if (!w.isEmpty() && !hay.contains(w)) { all = false; break; }
+                if (all) chans.add(c);
+            }
         }
 
-        if (seen.isEmpty() && found.isEmpty() && chans.isEmpty() && addonHits.isEmpty()
-            && !haveTitles && !pendingTitles && !failed
-            && !haveStreams && !haveTorrents && !pendingExtra && !haveMangas) {
-            LinearLayout noneCard = Home.inoelMascotCard(this, R.drawable.mascot_inoel_error, App.t(R.string.search_nothing, q), ACCENT_LIGHT, false, false);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
-            nlp.topMargin = dp(12);
-            noneCard.setLayoutParams(nlp);
-            results.addView(noneCard);
-            return;
-        }
-
-        if (!seen.isEmpty()) {
+        if ("all".equals(activeCategory) && !seen.isEmpty()) {
             results.addView(heading(App.t(R.string.search_you_watched)));
             LinearLayout row = row(results);
             for (History.Entry e : seen) row.addView(historyCard(e));
+            shownSections++;
         }
-        if (!chans.isEmpty()) {
+        if (showChannels && !chans.isEmpty()) {
             results.addView(heading(App.t(R.string.search_channels_n, chans.size())));
             int cols = App.tv ? 8 : 3;
             LinearLayout row = row(results);
@@ -431,12 +564,22 @@ public class SearchActivity extends Home {
                     .putExtra("title", App.t(R.string.search_channels_for, q)).putExtra("q", q)));
                 row.addView(more);
             }
+            shownSections++;
         }
-        if (!found.isEmpty()) {
+        if (showSites && !found.isEmpty()) {
             boolean cut = found.size() > MAX_SITES;
             results.addView(heading(cut ? App.t(R.string.search_sites_cut, found.size(), MAX_SITES) : App.t(R.string.search_sites_n, found.size())));
             Grid grid = new Grid(results);
             for (Sites.Site s : cut ? found.subList(0, MAX_SITES) : found) grid.add(s);
+            shownSections++;
+        }
+
+        if (shownSections == 0 && !isAnyLoading && !pendingTitles && !pendingExtra) {
+            LinearLayout noneCard = Home.inoelMascotCard(this, R.drawable.mascot_inoel_error, App.t(R.string.search_nothing, q), ACCENT_LIGHT, false, false);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+            nlp.topMargin = dp(12);
+            noneCard.setLayoutParams(nlp);
+            results.addView(noneCard);
         }
     }
 
@@ -707,14 +850,13 @@ public class SearchActivity extends Home {
         }
 
         List<CompletableFuture<List<Catalog.Title>>> tasks = new ArrayList<>();
-        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.list("movie", extra), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.list("series", extra), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.searchKitsuTitles(q), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> StremioAddons.searchCatalogs(q), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> Doramas.searchAll(q, "all"), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> ApiDeposuProviders.searchArchive(q, 10), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> ApiDeposuProviders.searchTvMaze(q), lane));
-        tasks.add(CompletableFuture.supplyAsync(() -> ApiDeposuProviders.searchShikimori(q), lane));
+        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.list("movie", extra), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.list("series", extra), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> Catalog.searchKitsuTitles(q), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> StremioAddons.searchCatalogs(q), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> Doramas.searchAll(q, "all"), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> ApiDeposuProviders.searchTvMaze(q), catalogLane));
+        tasks.add(CompletableFuture.supplyAsync(() -> ApiDeposuProviders.searchShikimori(q), catalogLane));
 
         final AtomicInteger done = new AtomicInteger(0);
         final int total = tasks.size();
@@ -724,8 +866,7 @@ public class SearchActivity extends Home {
             if (gen != searchGen.get() || !q.equals(query.trim())) return;
             List<Catalog.Title> snap;
             synchronized (shared) { snap = new ArrayList<>(shared); }
-            snap.sort(java.util.Comparator.<Catalog.Title, Boolean>comparing(t -> !matches(t.name, words))
-                .thenComparing(t -> -Catalog.startYear(t.year)));
+            sortTitlesForDisplay(snap, words);
             if (!snap.isEmpty()) OfflineCache.saveTitleList(cacheKey, snap);
             titles = snap;
             titlesFor = q;
@@ -754,7 +895,7 @@ public class SearchActivity extends Home {
             });
         }
 
-        CompletableFuture.supplyAsync(() -> Catalog.animeIds(q), lane).whenComplete((ids, err) -> {
+        CompletableFuture.supplyAsync(() -> Catalog.animeIds(q), catalogLane).whenComplete((ids, err) -> {
             if (gen != searchGen.get() || ids == null || ids.isEmpty()) return;
             boolean tagged = false;
             synchronized (shared) {
@@ -764,10 +905,10 @@ public class SearchActivity extends Home {
         });
 
         App.main.postDelayed(() -> {
-            if (gen == searchGen.get() && finished.compareAndSet(false, true) && done.get() < total) {
+            if (gen == searchGen.get() && finished.compareAndSet(false, true)) {
                 publish.run();
             }
-        }, 6500L);
+        }, 7000L);
     }
 
     private final Set<String> stremioQueriedFor = Collections.synchronizedSet(new HashSet<>());
@@ -783,7 +924,7 @@ public class SearchActivity extends Home {
             final String useId = !imdb.isEmpty() ? imdb : t.id;
             final String useType = t.series() ? "series" : "movie";
             final String videoId = t.series() ? (useId + ":1:1") : useId;
-            lane.execute(() -> {
+            p2pLane.execute(() -> {
                 try {
                     List<StremioAddons.StreamItem> items = StremioAddons.fetchStreams(useType, videoId);
                     if (gen != searchGen.get() || items.isEmpty()) return;
@@ -824,21 +965,16 @@ public class SearchActivity extends Home {
     }
 
     private static List<SeanimeExtensions.Extension> prioritizeExtensions(List<SeanimeExtensions.Extension> list, int limit) {
-        String userLang = NexusVipEntitlements.detectedUserLanguageCode();
         List<SeanimeExtensions.Extension> sorted = new ArrayList<>(list);
-        sorted.sort((a, b) -> {
-            int pa = a.id.startsWith("nexus-") ? 0 : (userLang.equalsIgnoreCase(a.lang) ? 1 : ("es".equalsIgnoreCase(a.lang) ? 2 : 3));
-            int pb = b.id.startsWith("nexus-") ? 0 : (userLang.equalsIgnoreCase(b.lang) ? 1 : ("es".equalsIgnoreCase(b.lang) ? 2 : 3));
-            return Integer.compare(pa, pb);
-        });
+        sorted.sort((a, b) -> Integer.compare(a.id.startsWith("nexus-") ? 0 : 1, b.id.startsWith("nexus-") ? 0 : 1));
         return sorted.size() > limit ? sorted.subList(0, limit) : sorted;
     }
 
-    /** Searches prioritized Seanime OnlineStream / Custom / JS / Torrent extensions, YouTube Ad-Free, and P2P indexers. */
+    /** Searches Seanime OnlineStream / Custom / JS / Torrent extensions, Nexus-Tube, and P2P indexers without language gating. */
     void searchTorrentsAndStreaming(final String q, final int gen) {
-        List<SeanimeExtensions.Extension> onlineExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_ONLINESTREAM), 16);
-        List<SeanimeExtensions.Extension> customExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_CUSTOM), 10);
-        List<SeanimeExtensions.Extension> torrentExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_TORRENT), 14);
+        List<SeanimeExtensions.Extension> onlineExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_ONLINESTREAM), 8);
+        List<SeanimeExtensions.Extension> customExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_CUSTOM), 6);
+        List<SeanimeExtensions.Extension> torrentExts = prioritizeExtensions(SeanimeExtensions.byType(SeanimeExtensions.TYPE_TORRENT), 8);
 
         List<CompletableFuture<List<StreamHit>>> streamFuts = new ArrayList<>();
         for (SeanimeExtensions.Extension ext : onlineExts) {
@@ -856,7 +992,7 @@ public class SearchActivity extends Home {
                     }
                 } catch (Exception ignored) { }
                 return out;
-            }, lane));
+            }, p2pLane));
         }
         for (SeanimeExtensions.Extension ext : customExts) {
             streamFuts.add(CompletableFuture.supplyAsync(() -> {
@@ -873,25 +1009,25 @@ public class SearchActivity extends Home {
                     }
                 } catch (Exception ignored) { }
                 return out;
-            }, lane));
+            }, p2pLane));
         }
-        // Ad-free YouTube videos for the searched query
+        // Ad-free Nexus-Tube videos on dedicated mediaLane
         streamFuts.add(CompletableFuture.supplyAsync(() -> {
             List<StreamHit> out = new ArrayList<>();
             try {
                 YouTubeEngine.FeedResult yt = YouTubeEngine.search(q, "all", "");
-                for (int i = 0; i < Math.min(8, yt.videos.size()); i++) {
+                for (int i = 0; i < Math.min(10, yt.videos.size()); i++) {
                     YouTubeEngine.VideoItem yv = yt.videos.get(i);
                     StreamHit h = new StreamHit();
                     h.ytVideo = yv;
                     h.title = yv.title;
-                    h.sub = "YouTube · " + yv.channelName + (yv.durationText.isEmpty() ? "" : " · " + yv.durationText);
-                    h.badge = "▶ YT";
+                    h.sub = "Nexus-Tube · " + yv.channelName + (yv.durationText.isEmpty() ? "" : " · " + yv.durationText);
+                    h.badge = "▶ NT";
                     out.add(h);
                 }
             } catch (Exception ignored) { }
             return out;
-        }, lane));
+        }, mediaLane));
 
         List<CompletableFuture<List<TorrentHit>>> torFuts = new ArrayList<>();
         for (SeanimeExtensions.Extension ext : torrentExts) {
@@ -912,7 +1048,7 @@ public class SearchActivity extends Home {
                     }
                 } catch (Exception ignored) { }
                 return out;
-            }, lane));
+            }, p2pLane));
         }
         torFuts.add(CompletableFuture.supplyAsync(() -> {
             List<TorrentHit> out = new ArrayList<>();
@@ -928,7 +1064,7 @@ public class SearchActivity extends Home {
                 out.add(th);
             }
             return out;
-        }, lane));
+        }, p2pLane));
         torFuts.add(CompletableFuture.supplyAsync(() -> {
             List<TorrentHit> out = new ArrayList<>();
             for (SeanimeExtensions.TorrentResult tr : AddonPlayHelper.searchPublicTorrents(q)) {
@@ -942,7 +1078,7 @@ public class SearchActivity extends Home {
                 out.add(th);
             }
             return out;
-        }, lane));
+        }, p2pLane));
         torFuts.add(CompletableFuture.supplyAsync(() -> {
             List<TorrentHit> out = new ArrayList<>();
             for (AddonPlayHelper.TitleTorrent tt : AddonPlayHelper.searchYtsTorrents(q, q)) {
@@ -956,7 +1092,7 @@ public class SearchActivity extends Home {
                 out.add(th);
             }
             return out;
-        }, lane));
+        }, p2pLane));
         torFuts.add(CompletableFuture.supplyAsync(() -> {
             List<TorrentHit> out = new ArrayList<>();
             for (AddonPlayHelper.TitleTorrent tt : AddonPlayHelper.searchTorrentsCsv(q)) {
@@ -980,7 +1116,7 @@ public class SearchActivity extends Home {
                 out.add(th);
             }
             return out;
-        }, lane));
+        }, p2pLane));
 
         final Map<String, TorrentHit> dedup = Collections.synchronizedMap(new LinkedHashMap<>());
         final String torCacheKey = "q:" + q.toLowerCase(Locale.ROOT);
@@ -1012,13 +1148,7 @@ public class SearchActivity extends Home {
             if (gen != searchGen.get() || !q.equals(query.trim())) return;
             List<TorrentHit> tSnap;
             synchronized (dedup) { tSnap = new ArrayList<>(dedup.values()); }
-            final String userLang = NexusVipEntitlements.detectedUserLanguageCode();
-            tSnap.sort((a, b) -> {
-                int la = NexusVipEntitlements.languageMatchScore(a.title + " " + a.meta, userLang);
-                int lb = NexusVipEntitlements.languageMatchScore(b.title + " " + b.meta, userLang);
-                int lc = Integer.compare(lb, la);
-                return lc != 0 ? lc : Integer.compare(b.seeders, a.seeders);
-            });
+            tSnap.sort((a, b) -> Integer.compare(b.seeders, a.seeders));
             if (tSnap.size() > 45) tSnap = new ArrayList<>(tSnap.subList(0, 45));
             boolean allDone = done.get() >= totalTasks || finalized.get();
             if (!tSnap.isEmpty() && allDone) {
@@ -1036,11 +1166,6 @@ public class SearchActivity extends Home {
             }
             List<StreamHit> sSnap;
             synchronized (sAll) { sSnap = new ArrayList<>(sAll); }
-            sSnap.sort((a, b) -> {
-                int la = NexusVipEntitlements.languageMatchScore(a.title + " " + a.sub, userLang);
-                int lb = NexusVipEntitlements.languageMatchScore(b.title + " " + b.sub, userLang);
-                return Integer.compare(lb, la);
-            });
             streamHits = sSnap;
             torrentHits = tSnap;
             extraFor = q;
@@ -1081,18 +1206,20 @@ public class SearchActivity extends Home {
         }
 
         App.main.postDelayed(() -> {
-            if (gen == searchGen.get() && finalized.compareAndSet(false, true) && done.get() < totalTasks) {
+            if (gen == searchGen.get() && finalized.compareAndSet(false, true)) {
                 flush.run();
             }
-        }, 6000L);
+        }, 7000L);
     }
 
     private void searchMangas(final String q, final int gen) {
-        lane.execute(() -> {
+        final AtomicBoolean done = new AtomicBoolean(false);
+        mediaLane.execute(() -> {
             List<MangaManager.MangaEntry> list = Collections.emptyList();
             try {
                 list = MangaManager.searchAllProviders(q);
             } catch (Exception ignored) { }
+            if (!done.compareAndSet(false, true)) return;
             final List<MangaManager.MangaEntry> snap = list == null ? Collections.emptyList() : list;
             runOnUiThread(() -> {
                 if (gen != searchGen.get() || !q.equals(query.trim())) return;
@@ -1102,6 +1229,12 @@ public class SearchActivity extends Home {
                 showResults();
             });
         });
+        App.main.postDelayed(() -> {
+            if (gen == searchGen.get() && done.compareAndSet(false, true)) {
+                mangaLoading = false;
+                showResults();
+            }
+        }, 7500L);
     }
 
     LinearLayout searching(String msg) {

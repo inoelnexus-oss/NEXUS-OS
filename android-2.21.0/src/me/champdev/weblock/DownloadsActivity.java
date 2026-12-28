@@ -78,7 +78,7 @@ public class DownloadsActivity extends Home {
         iconBar.setLayoutParams(iblp);
 
         View linkAction = compactIconAction(R.drawable.ic_add_link, "Enlace", 0xFF38BDF8, 0xFF061326, this::showLinkPlayDownloadDialog, "dl_action_link");
-        View partyAction = compactIconAction(R.drawable.ic_nearby, "Party", 0xFFA855F7, 0xFFFFFFFF, () -> LocalWatchPartyUi.showStandaloneDialog(this), "dl_action_party");
+        View partyAction = compactIconAction(R.drawable.ic_nearby, "Party", 0xFFA855F7, 0xFFFFFFFF, () -> startActivity(new android.content.Intent(this, WatchPartyActivity.class)), "dl_action_party");
         View wifiAction = compactIconAction(R.drawable.ic_download, "Wi-Fi", CARD_HI, TEXT, () -> startActivity(new android.content.Intent(this, NearbyShareActivity.class)), "dl_action_wifi");
         String threadLabel = runningCount + "/" + maxThreads + (vipUnlocked ? " VIP" : "");
         View threadAction = compactIconAction(R.drawable.ic_flash_on, threadLabel, CARD_HI, vipUnlocked ? GREEN : AMBER, () -> {

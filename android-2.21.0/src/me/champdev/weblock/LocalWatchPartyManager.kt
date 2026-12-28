@@ -47,6 +47,7 @@ object LocalWatchPartyManager {
     private const val TAG = "LocalWatchParty"
     const val TCP_PORT = 45930
     const val UDP_DISCOVERY_PORT = 45931
+    const val TCP_FILE_PORT = 45932
     const val MAX_JSON_BYTES = 64 * 1024
     const val MAX_MEDIA_BYTES = 2 * 1024 * 1024
     private const val DISCOVERY_MAGIC = "NEXUS_LOCAL_PARTY_V1"
@@ -63,6 +64,17 @@ object LocalWatchPartyManager {
         val hostTs: Long,
         val title: String,
         val sender: String
+    )
+
+    data class VideoOffer(
+        val fileId: String,
+        val title: String,
+        val fileName: String,
+        val ext: String,
+        val mimeType: String,
+        val sizeBytes: Long,
+        val hostIp: String,
+        val filePort: Int
     )
 
     data class ChatMessage(
@@ -84,11 +96,21 @@ object LocalWatchPartyManager {
         val lastSeenMs: Long
     )
 
+    data class SharedVideoSource(
+        val offer: VideoOffer,
+        val localFile: File?,
+        val contentUri: android.net.Uri?
+    )
+
     interface Listener {
         fun onStatusChanged(active: Boolean, isHost: Boolean, peerCount: Int, roomLabel: String)
         fun onSyncReceived(state: SyncState)
         fun onChatMessage(msg: ChatMessage)
         fun onError(message: String)
+        fun onVideoOffer(offer: VideoOffer) {}
+        fun onVideoTransferProgress(fileId: String, receivedBytes: Long, totalBytes: Long, speedBps: Long) {}
+        fun onVideoReady(localFile: File, offer: VideoOffer) {}
+        fun onVideoTransferError(message: String) {}
     }
 
     private class PeerConn(
@@ -142,6 +164,7 @@ object LocalWatchPartyManager {
     private val sessionGen = AtomicInteger(0)
 
     @Volatile private var tcpServer: ServerSocket? = null
+    @Volatile private var fileServer: ServerSocket? = null
     @Volatile private var udpSocket: DatagramSocket? = null
     @Volatile private var btServer: BluetoothServerSocket? = null
     @Volatile private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
@@ -150,6 +173,303 @@ object LocalWatchPartyManager {
     @Volatile private var currentRoomLabel: String = ""
     @Volatile private var appCtx: Context? = null
     @Volatile private var stateSupplier: (() -> Pair<Long, Boolean>)? = null
+    @Volatile private var sharedVideo: SharedVideoSource? = null
+    @Volatile private var lastReceivedVideoFile: File? = null
+    @Volatile private var lastVideoOffer: VideoOffer? = null
+    @Volatile private var lastHostIp: String = ""
+    private val transferGen = AtomicInteger(0)
+
+    @JvmStatic fun isWifiEnabled(ctx: Context): Boolean {
+        return try {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+            if (wm != null && wm.isWifiEnabled) return true
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork
+                val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                if (caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return true
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JvmStatic fun isBluetoothEnabled(ctx: Context): Boolean {
+        return try {
+            val mgr = ctx.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = mgr?.adapter ?: return false
+            adapter.isEnabled
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JvmStatic fun areWifiAndBtActive(ctx: Context): Boolean = isWifiEnabled(ctx) && isBluetoothEnabled(ctx)
+
+    @JvmStatic fun currentVideoOffer(): VideoOffer? = sharedVideo?.offer ?: lastVideoOffer
+    @JvmStatic fun currentReceivedVideoFile(): File? = lastReceivedVideoFile
+
+    @JvmStatic fun retryVideoTransfer(): Boolean {
+        val offer = lastVideoOffer ?: return false
+        if (!active.get() || isHostFlag.get()) return false
+        downloadVideoFromHost(offer)
+        return true
+    }
+
+    @JvmStatic fun videoDir(ctx: Context): File {
+        val dir = File(ctx.cacheDir, "local_party_videos")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    @JvmStatic fun sanitizeVideoExt(rawExt: String?): String {
+        val e = rawExt?.lowercase()?.replace(Regex("[^a-z0-9]"), "").orEmpty()
+        return when (e) {
+            "mp4", "mkv", "webm", "mov", "m4v", "ts", "3gp", "avi" -> e
+            else -> "mp4"
+        }
+    }
+
+    @JvmStatic fun safeVideoFile(baseDir: File, fileId: String, rawExt: String): File {
+        val safeExt = sanitizeVideoExt(rawExt)
+        val safeId = fileId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(32).ifBlank {
+            System.currentTimeMillis().toString()
+        }
+        val candidate = File(baseDir, "party_vid_$safeId.$safeExt")
+        val baseCanon = baseDir.canonicalPath
+        val candCanon = candidate.canonicalPath
+        require(candCanon.startsWith(baseCanon + File.separator)) {
+            "Ruta de video no permitida"
+        }
+        return candidate
+    }
+
+    @JvmStatic fun setSharedVideo(
+        ctx: Context,
+        title: String,
+        fileName: String,
+        ext: String,
+        mimeType: String,
+        sizeBytes: Long,
+        localFile: File?,
+        contentUri: android.net.Uri?
+    ): VideoOffer {
+        appCtx = ctx.applicationContext
+        val cleanExt = sanitizeVideoExt(ext)
+        val ip = getLocalIpv4()
+        val idSource = (localFile?.absolutePath ?: contentUri?.toString() ?: title) + "_" + sizeBytes
+        val fileId = UUID.nameUUIDFromBytes(idSource.toByteArray(Charsets.UTF_8)).toString().replace("-", "").take(16)
+        val offer = VideoOffer(
+            fileId = fileId,
+            title = title.trim().ifEmpty { fileName.ifEmpty { "Video Local" } }.take(120),
+            fileName = fileName.ifEmpty { "video.$cleanExt" }.take(120),
+            ext = cleanExt,
+            mimeType = mimeType.ifEmpty { "video/$cleanExt" },
+            sizeBytes = sizeBytes.coerceAtLeast(0L),
+            hostIp = ip,
+            filePort = TCP_FILE_PORT
+        )
+        sharedVideo = SharedVideoSource(offer, localFile, contentUri)
+        lastVideoOffer = offer
+        currentTitle = offer.title
+        if (isHostFlag.get() && active.get()) {
+            val gen = sessionGen.get()
+            if (fileServer == null || fileServer?.isClosed == true) {
+                ioExec.execute { runFileServer(gen) }
+            }
+            broadcastVideoOffer(offer, null)
+            postSystemMessage("Video listo para compartir: ${offer.title}")
+        }
+        return offer
+    }
+
+    private fun broadcastVideoOffer(offer: VideoOffer, onlyTo: PeerConn?) {
+        val json = JSONObject()
+            .put("t", "VIDEO_OFFER")
+            .put("fileId", offer.fileId)
+            .put("title", offer.title)
+            .put("fileName", offer.fileName)
+            .put("ext", offer.ext)
+            .put("mimeType", offer.mimeType)
+            .put("sizeBytes", offer.sizeBytes)
+            .put("hostIp", offer.hostIp.ifEmpty { getLocalIpv4() })
+            .put("filePort", offer.filePort)
+            .toString()
+        if (onlyTo != null) {
+            onlyTo.sendFrame(json, ByteArray(0))
+        } else {
+            broadcastRaw(json, ByteArray(0), exclude = null)
+        }
+    }
+
+    private fun runFileServer(gen: Int) {
+        try {
+            val srv = ServerSocket()
+            srv.reuseAddress = true
+            srv.bind(InetSocketAddress(TCP_FILE_PORT))
+            fileServer = srv
+            while (gen == sessionGen.get()) {
+                val sock = srv.accept()
+                sock.tcpNoDelay = true
+                sock.soTimeout = 30000
+                ioExec.execute { serveVideoClient(sock) }
+            }
+        } catch (t: Throwable) {
+            if (gen == sessionGen.get()) {
+                Log.w(TAG, "File server error: ${t.message}")
+            }
+        }
+    }
+
+    private fun serveVideoClient(sock: Socket) {
+        try {
+            val src = sharedVideo ?: return
+            val ctx = appCtx ?: return
+            val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            val reqFileId = input.readUTF()
+            val startOffset = input.readLong().coerceAtLeast(0L)
+            if (reqFileId != src.offer.fileId) return
+
+            val out = BufferedOutputStream(sock.getOutputStream(), 128 * 1024)
+            val dataOut = DataOutputStream(out)
+            val total = src.offer.sizeBytes
+            dataOut.writeLong(total)
+            dataOut.flush()
+
+            val buf = ByteArray(128 * 1024)
+            val stream: java.io.InputStream = when {
+                src.localFile != null && src.localFile.exists() -> {
+                    val fis = java.io.FileInputStream(src.localFile)
+                    if (startOffset > 0L) fis.channel.position(startOffset)
+                    fis
+                }
+                src.contentUri != null -> {
+                    val raw = ctx.contentResolver.openInputStream(src.contentUri) ?: return
+                    if (startOffset > 0L) {
+                        var toSkip = startOffset
+                        while (toSkip > 0L) {
+                            val s = raw.skip(toSkip)
+                            if (s <= 0L) break
+                            toSkip -= s
+                        }
+                    }
+                    raw
+                }
+                else -> return
+            }
+            stream.use { ins ->
+                while (active.get() && !sock.isClosed) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.flush()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "serveVideoClient error: ${t.message}")
+        } finally {
+            try { sock.close() } catch (_: Throwable) { }
+        }
+    }
+
+    private fun downloadVideoFromHost(offer: VideoOffer) {
+        val ctx = appCtx ?: return
+        val myGen = transferGen.incrementAndGet()
+        val targetIp = offer.hostIp.ifEmpty { lastHostIp }
+        if (targetIp.isEmpty()) {
+            mainHandler.post { for (l in listeners) l.onVideoTransferError("No se encontró la IP Wi-Fi del anfitrión.") }
+            return
+        }
+        val destFile = safeVideoFile(videoDir(ctx), offer.fileId, offer.ext)
+        // Reuse already downloaded complete file immediately
+        if (offer.sizeBytes > 0L && destFile.exists() && destFile.length() == offer.sizeBytes) {
+            lastReceivedVideoFile = destFile
+            notifyVideoReady(destFile, offer)
+            return
+        }
+
+        ioExec.execute {
+            val partFile = File(destFile.parentFile, destFile.name + ".part")
+            var sock: Socket? = null
+            try {
+                val startOffset = if (partFile.exists() && partFile.length() < offer.sizeBytes) partFile.length() else 0L
+                sock = Socket()
+                sock.tcpNoDelay = true
+                sock.soTimeout = 25000
+                sock.connect(InetSocketAddress(targetIp, offer.filePort), 8000)
+
+                val dataOut = DataOutputStream(sock.getOutputStream())
+                dataOut.writeUTF(offer.fileId)
+                dataOut.writeLong(startOffset)
+                dataOut.flush()
+
+                val dataIn = DataInputStream(BufferedInputStream(sock.getInputStream(), 128 * 1024))
+                val totalBytes = dataIn.readLong().let { if (it > 0L) it else offer.sizeBytes }
+                var received = startOffset
+                val buf = ByteArray(128 * 1024)
+                var lastReportAt = 0L
+                var windowStartAt = System.currentTimeMillis()
+                var windowBytes = 0L
+
+                FileOutputStream(partFile, startOffset > 0L).use { fos ->
+                    while (myGen == transferGen.get() && active.get()) {
+                        val n = dataIn.read(buf)
+                        if (n <= 0) break
+                        fos.write(buf, 0, n)
+                        received += n
+                        windowBytes += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportAt >= 200L || (totalBytes > 0L && received >= totalBytes)) {
+                            val elapsed = (now - windowStartAt).coerceAtLeast(1L)
+                            val speedBps = (windowBytes * 1000L) / elapsed
+                            if (elapsed >= 1000L) {
+                                windowStartAt = now
+                                windowBytes = 0L
+                            }
+                            lastReportAt = now
+                            val rSnap = received
+                            val tSnap = totalBytes
+                            mainHandler.post {
+                                for (l in listeners) l.onVideoTransferProgress(offer.fileId, rSnap, tSnap, speedBps)
+                            }
+                        }
+                    }
+                    fos.flush()
+                }
+                if (myGen != transferGen.get() || !active.get()) return@execute
+                if (totalBytes > 0L && received < totalBytes) {
+                    throw java.io.IOException("Transferencia incompleta (${received / (1024 * 1024)} / ${totalBytes / (1024 * 1024)} MB)")
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = true)
+                    partFile.delete()
+                }
+                lastReceivedVideoFile = destFile
+                notifyVideoReady(destFile, offer)
+            } catch (t: Throwable) {
+                if (myGen == transferGen.get() && active.get()) {
+                    Log.w(TAG, "Video transfer failed: ${t.message}")
+                    val msg = t.message ?: "Error al recibir el archivo de video"
+                    mainHandler.post { for (l in listeners) l.onVideoTransferError(msg) }
+                }
+            } finally {
+                try { sock?.close() } catch (_: Throwable) { }
+            }
+        }
+    }
+
+    private fun notifyVideoReady(file: File, offer: VideoOffer) {
+        val readyJson = JSONObject()
+            .put("t", "VIDEO_READY")
+            .put("fileId", offer.fileId)
+            .put("sender", localDisplayName.take(32))
+            .toString()
+        broadcastRaw(readyJson, ByteArray(0), exclude = null)
+        postSystemMessage("Video listo y sincronizado: ${offer.title}")
+        mainHandler.post { for (l in listeners) l.onVideoReady(file, offer) }
+    }
 
     /** Parses '192.168.1.10', '192.168.1.10:45930', or 'http://192.168.1.10:45930' cleanly. */
     @JvmStatic fun parseHostAndPort(raw: String, defaultPort: Int = TCP_PORT): Pair<String, Int>? {
@@ -353,6 +673,9 @@ object LocalWatchPartyManager {
             acquireMulticastLock(ctx)
             ioExec.execute { runTcpServer(gen) }
             ioExec.execute { runUdpBeacon(gen) }
+            if (sharedVideo != null) {
+                ioExec.execute { runFileServer(gen) }
+            }
         }
         if (enableBt) {
             ioExec.execute { runBtServer(ctx.applicationContext, gen) }
@@ -394,6 +717,7 @@ object LocalWatchPartyManager {
                     output = DataOutputStream(BufferedOutputStream(sock.getOutputStream())),
                     closeAction = { sock.close() }
                 )
+                lastHostIp = cleanIp
                 currentRoomLabel = "Conectado · $cleanIp"
                 attachPeer(gen, conn)
                 sendHello(conn)
@@ -532,13 +856,19 @@ object LocalWatchPartyManager {
 
     @JvmStatic fun leave() {
         sessionGen.incrementAndGet()
+        transferGen.incrementAndGet()
         active.set(false)
         isHostFlag.set(false)
         currentRoomLabel = ""
+        lastVideoOffer = null
+        lastReceivedVideoFile = null
+        lastHostIp = ""
         heartbeatExec?.shutdownNow()
         heartbeatExec = null
         try { tcpServer?.close() } catch (_: Throwable) { }
         tcpServer = null
+        try { fileServer?.close() } catch (_: Throwable) { }
+        fileServer = null
         try { udpSocket?.close() } catch (_: Throwable) { }
         udpSocket = null
         try { btServer?.close() } catch (_: Throwable) { }
@@ -643,6 +973,7 @@ object LocalWatchPartyManager {
                     attachPeer(gen, conn)
                     sendHello(conn)
                     postSystemMessage("$ip conectado (Wi-Fi)")
+                    sharedVideo?.offer?.let { broadcastVideoOffer(it, conn) }
                     sendImmediateSnapshot(conn)
                     readLoop(gen, conn)
                 }
@@ -676,6 +1007,7 @@ object LocalWatchPartyManager {
                     attachPeer(gen, conn)
                     sendHello(conn)
                     postSystemMessage("$label conectado (BT)")
+                    sharedVideo?.offer?.let { broadcastVideoOffer(it, conn) }
                     sendImmediateSnapshot(conn)
                     readLoop(gen, conn)
                 }
@@ -807,6 +1139,33 @@ object LocalWatchPartyManager {
                 val title = obj.optString("title", "")
                 if (title.isNotEmpty() && !isHostFlag.get()) {
                     currentTitle = title
+                }
+            }
+            "VIDEO_OFFER" -> {
+                if (isHostFlag.get()) return
+                val offer = VideoOffer(
+                    fileId = obj.optString("fileId", ""),
+                    title = obj.optString("title", "Video"),
+                    fileName = obj.optString("fileName", "video.mp4"),
+                    ext = sanitizeVideoExt(obj.optString("ext", "mp4")),
+                    mimeType = obj.optString("mimeType", "video/mp4"),
+                    sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
+                    hostIp = obj.optString("hostIp", lastHostIp),
+                    filePort = obj.optInt("filePort", TCP_FILE_PORT)
+                )
+                if (offer.fileId.isNotEmpty()) {
+                    lastVideoOffer = offer
+                    currentTitle = offer.title
+                    postSystemMessage("Preparando video: ${offer.title}…")
+                    mainHandler.post { for (l in listeners) l.onVideoOffer(offer) }
+                    downloadVideoFromHost(offer)
+                }
+            }
+            "VIDEO_READY" -> {
+                val who = obj.optString("sender", from.label).take(32)
+                postSystemMessage("$who ya tiene el video listo y sincronizado")
+                if (isHostFlag.get()) {
+                    sendImmediateSnapshot(from)
                 }
             }
             "SYNC" -> {

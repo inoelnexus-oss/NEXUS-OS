@@ -43,14 +43,16 @@ public class SourcesActivity extends Home {
 
     void indexCard(String index) {
         boolean added = Sources.indexes().contains(index);
+        if (!added && index.equals(Sources.INDEX)) {
+            Sources.addIndex(index);
+            Sources.seedDefaultSources();
+            added = true;
+        }
         section(indexName(index), R.drawable.ic_folder, true);
-        String help = index.equals(Sources.INDEX) ? App.t(R.string.sources_index_help) : index;
-        secBox.addView(settingRow(R.drawable.ic_language, App.t(added ? R.string.sources_index_added : R.string.sources_index_add), help, null, v -> {
+        String help = index.equals(Sources.INDEX) ? "Todas las fuentes se agregan y se mantienen activas automáticamente." : index;
+        secBox.addView(settingRow(R.drawable.ic_language, added ? "Activa automáticamente" : App.t(R.string.sources_index_add), help, null, v -> {
             if (!Sources.indexes().contains(index)) { Sources.addIndex(index); fetchIndex(index); }
-            else confirm(App.t(R.string.sources_remove_index_title), App.t(R.string.sources_remove_index_msg, indexName(index)), App.t(R.string.home_remove), () -> {
-                Sources.removeIndex(index);
-                build();
-            });
+            else fetchIndex(index);
         }));
         if (!added) return;
 
@@ -64,6 +66,9 @@ public class SourcesActivity extends Home {
         boolean adult = App.prefs.getBoolean("adult", false);
         for (Sources.Source s : listed) {
             if (s.adult && !adult) continue;
+            if (s.known() && !Sources.isAdded(s.url)) {
+                Sources.add(s);
+            }
             boolean on = Sources.isAdded(s.url), loading = busy.contains(s.url);
             TextView value = new TextView(this);
             String name = s.name.isEmpty() ? App.t(R.string.sources_title_links) : s.name;
@@ -75,10 +80,9 @@ public class SourcesActivity extends Home {
             int icon = s.type.equals(Sources.EVENTS) ? R.drawable.ic_trophy : s.type.equals(Sources.PLAYLIST) ? R.drawable.ic_live : s.type.equals(Sources.SITES) ? R.drawable.ic_language : R.drawable.ic_movie;
             secBox.addView(settingRow(icon, name, about, value, v -> {
                 if (!s.known() || busy.contains(s.url)) return;
-                if (Sources.isAdded(s.url)) { Sources.remove(s.url); build(); }
-                else add(s);
+                add(s);
             }));
-            value.setText(App.t(!s.known() ? R.string.home_none : loading ? R.string.sources_loading : on ? R.string.sources_added : R.string.sources_add));
+            value.setText(!s.known() ? App.t(R.string.home_none) : loading ? App.t(R.string.sources_loading) : (on ? "Activa" : App.t(R.string.sources_add)));
             value.setTextColor(on ? GREEN : s.known() ? ACCENT : MUTED);
         }
     }

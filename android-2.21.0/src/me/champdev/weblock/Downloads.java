@@ -307,7 +307,7 @@ final class Downloads {
     };
 
     static String sectionLabel(String cat) {
-        if (CAT_YOUTUBE.equals(cat)) return "▶ YouTube";
+        if (CAT_YOUTUBE.equals(cat)) return "▶ Nexus-Tube";
         if (CAT_SUBTITLES.equals(cat)) return "💬 Subtítulos";
         if (CAT_MEDIA.equals(cat)) return "🎬 Movies, Series, Animes...";
         if (CAT_MANGA.equals(cat)) return "📚 Mangas";
@@ -766,6 +766,34 @@ final class Downloads {
 
     static void resume(Item it) {
         if (!it.status.equals("paused") && !it.status.equals("failed")) return;
+        // If a previous run stalled because the server rejected Range or temp files vanished, reset safely so Resume progresses
+        String prevErr = it.error == null ? "" : it.error;
+        if ("file".equals(it.kind) && prevErr.contains("no permite reanudar")) {
+            it.pos = null;
+            it.to = null;
+            it.done = 0L;
+        } else if ("hls".equals(it.kind) || "dash".equals(it.kind)) {
+            File vf = tmp(it, "v");
+            boolean outOk = it.out != null && !it.out.isEmpty() && !it.out.startsWith("content://") && new File(it.out).length() > 0;
+            if (it.segDone > 0 && !outOk && (!vf.exists() || vf.length() == 0)) {
+                it.segDone = 0;
+                it.done = 0L;
+            }
+            if (it.aSegDone > 0) {
+                File af = tmp(it, "a");
+                if (!af.exists() || af.length() == 0) {
+                    it.aSegDone = 0;
+                    it.aDone = 0L;
+                }
+            }
+        } else if ("av".equals(it.kind)) {
+            // av() uses temp files; if already done downloading video+audio and merge failed, retry merge cleanly
+            File vf = tmp(it, "v");
+            if (it.total > 0 && (!vf.exists() || vf.length() == 0)) {
+                it.done = 0L;
+                it.aDone = 0L;
+            }
+        }
         it.stop = false;
         it.error = "";
         it.status = "queued";
@@ -999,14 +1027,44 @@ final class Downloads {
                 if (code == 403 || code == 410) {
                     throw new IOException("Enlace caducado (HTTP " + code + ") · " + it.percent() + "% guardado");
                 }
-                if (code == 416 && from > 0 && to >= 0 && from > to) {
+                if (code == 416 && from > 0) {
+                    // Range reached or passed EOF on server (prevents 99% loop)
+                    if (to < 0 || from >= to || (it.total > 0 && from >= it.total - 4096)) {
+                        return;
+                    }
+                    // Otherwise server length shrank; accept current progress
                     return;
                 }
+                boolean restartFromZero = false;
                 if (ranged ? code != 206 : code != 200 && code != 206) {
                     if (ranged && code == 200 && from > 0) {
-                        throw new IOException("Servidor no permite reanudar (HTTP 200) · " + it.percent() + "% guardado");
+                        if (it.pos.length == 1) {
+                            // Server ignores Range headers: transparently restart from 0 using this HTTP 200 stream
+                            try { sink.ch.truncate(0); } catch (IOException ignored) { }
+                            it.pos[0] = 0L;
+                            it.done = 0L;
+                            from = 0L;
+                            restartFromZero = true;
+                        } else {
+                            throw new IOException("Servidor no permite reanudar (HTTP 200) · " + it.percent() + "% guardado");
+                        }
+                    } else {
+                        throw new IOException("HTTP " + code + (ranged ? " (range unsupported)" : ""));
                     }
-                    throw new IOException("HTTP " + code + (ranged ? " (range unsupported)" : ""));
+                }
+                if (code == 206) {
+                    long realTotal = parseTotalLength(c, code);
+                    if (realTotal > 0 && (it.total <= 0 || realTotal < it.total)) {
+                        it.total = realTotal;
+                        if (p == it.to.length - 1) to = it.to[p] = realTotal - 1;
+                    }
+                } else if (restartFromZero) {
+                    long newLen = c.getContentLengthLong();
+                    if (newLen > 0) {
+                        it.total = newLen;
+                        it.to[0] = newLen - 1;
+                        to = newLen - 1;
+                    }
                 }
                 InputStream in = c.getInputStream();
                 int r;
@@ -1020,6 +1078,12 @@ final class Downloads {
                 }
                 if (to < 0) { it.to[p] = it.pos[p] - 1; it.total = it.pos[p]; return; }
                 if (it.pos[p] > to) return;
+                // Tolerate tiny trailing length mismatch (1-2 KB) at EOF so downloads don't stall at 99%
+                if (to - it.pos[p] < 4096 && tries >= 1) {
+                    it.to[p] = it.pos[p] - 1;
+                    if (p == it.to.length - 1 && it.total > it.pos[p]) it.total = it.pos[p];
+                    return;
+                }
                 throw new IOException("connection closed early");
             } catch (Stopped e) {
                 throw e;
@@ -1076,7 +1140,16 @@ final class Downloads {
         ExecutorService pool = Executors.newFixedThreadPool(conns);
         boolean completed = false;
         try {
-            long pos = it.segDone == 0 ? 0 : it.done;
+            // Clamp resume pointers and verify backing files actually exist so resume never stalls at 99%
+            if (it.segDone > segs.size()) it.segDone = segs.size();
+            long sinkSize = 0L;
+            try { sinkSize = sink.ch.size(); } catch (IOException ignored) { }
+            if (it.segDone > 0 && sinkSize <= 0L) {
+                it.segDone = 0;
+                it.done = 0L;
+            }
+            long pos = it.segDone == 0 ? 0 : (sinkSize > 0L ? sinkSize : it.done);
+            it.done = pos;
             if (it.segDone == 0 && map != null) {
                 byte[] init = get(it, map);
                 Sink.write(sink.ch, ByteBuffer.wrap(init), 0);
@@ -1096,7 +1169,17 @@ final class Downloads {
             }
             if (it.scale > 0 && it.sizes.length != segs.size()) it.scale = 0;
 
-            long apos = it.aSegDone == 0 ? 0 : it.aDone;
+            if (at != null && it.aSegDone > at.segs.size()) it.aSegDone = at.segs.size();
+            long aSinkSize = 0L;
+            if (asink != null) {
+                try { aSinkSize = asink.ch.size(); } catch (IOException ignored) { }
+            }
+            if (at != null && it.aSegDone > 0 && aSinkSize <= 0L) {
+                it.aSegDone = 0;
+                it.aDone = 0L;
+            }
+            long apos = it.aSegDone == 0 ? 0 : (aSinkSize > 0L ? aSinkSize : it.aDone);
+            it.aDone = apos;
             if (at != null && asink != null && it.aSegDone == 0 && at.map != null) {
                 byte[] aInit = get(it, at.map);
                 Sink.write(asink.ch, ByteBuffer.wrap(aInit), 0);
@@ -1174,7 +1257,14 @@ final class Downloads {
                 sink.close();
                 sink = null;
                 it.total = it.done + it.aDone;
-                merge(it, vfile, afile);
+                try {
+                    merge(it, vfile, afile);
+                } catch (Stopped s) {
+                    throw s;
+                } catch (Exception muxErr) {
+                    Log.w(TAG, "HLS merge failed, keeping standalone video stream", muxErr);
+                    copyTempToOutput(it, vfile);
+                }
                 vfile.delete();
                 afile.delete();
                 tmp(it, "partial.mp4").delete();
@@ -1253,9 +1343,15 @@ final class Downloads {
         int conns = connections();
         ExecutorService pool = Executors.newFixedThreadPool(conns);
         try {
-            long pos = it.segDone > 0 && it.done > 0 ? it.done : 0L;
+            long vSize = 0L;
+            try { vSize = vsink.ch.size(); } catch (IOException ignored) { }
+            if (it.segDone > 0 && vSize <= 0L) {
+                it.segDone = 0;
+                it.done = 0L;
+            }
+            long pos = it.segDone > 0 && vSize > 0 ? vSize : 0L;
             if (!dp.video.directUrl.isEmpty() && vUrls.size() == 1) {
-                if (it.segDone == 0) {
+                if (it.segDone == 0 || vSize <= 0L) {
                     downloadSingleToSink(it, dp.video.directUrl, vsink, true);
                     it.segDone = 1;
                 }
@@ -1323,7 +1419,14 @@ final class Downloads {
                     asink.close();
                 }
                 it.total = it.done + it.aDone;
-                merge(it, vfile, afile);
+                try {
+                    merge(it, vfile, afile);
+                } catch (Stopped s) {
+                    throw s;
+                } catch (Exception muxErr) {
+                    Log.w(TAG, "DASH merge failed, keeping standalone video stream", muxErr);
+                    copyTempToOutput(it, vfile);
+                }
                 vfile.delete();
                 afile.delete();
             } else {
@@ -1376,28 +1479,32 @@ final class Downloads {
         } catch (Exception muxErr) {
             Log.w(TAG, "merge failed, keeping standalone video stream", muxErr);
             if (!vExt.isEmpty()) it.ext = "mkv".equals(vExt) ? "webm" : vExt;
-            Sink out = Sink.open(it);
-            try {
-                out.ch.truncate(0);
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(vfile)) {
-                    byte[] buf = new byte[128 * 1024];
-                    long off = 0L;
-                    int r;
-                    while ((r = fis.read(buf)) > 0) {
-                        if (it.stop) throw new Stopped();
-                        Sink.write(out.ch, ByteBuffer.wrap(buf, 0, r), off);
-                        off += r;
-                    }
-                    it.total = off;
-                    it.done = off;
-                }
-                out.finish();
-            } finally {
-                out.close();
-            }
+            copyTempToOutput(it, vfile);
         }
         vfile.delete();
         afile.delete();
+    }
+
+    private static void copyTempToOutput(Item it, File srcFile) throws IOException {
+        Sink out = Sink.open(it);
+        try {
+            out.ch.truncate(0);
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(srcFile)) {
+                byte[] buf = new byte[128 * 1024];
+                long off = 0L;
+                int r;
+                while ((r = fis.read(buf)) > 0) {
+                    if (it.stop) throw new Stopped();
+                    Sink.write(out.ch, ByteBuffer.wrap(buf, 0, r), off);
+                    off += r;
+                }
+                it.total = off;
+                it.done = off;
+            }
+            out.finish();
+        } finally {
+            out.close();
+        }
     }
 
     private static String magicExtOfFile(File f) {
@@ -1539,7 +1646,7 @@ final class Downloads {
                         if (isVideo) it.done = off; else it.aDone = off;
                     }
                 }
-                if (totalLen <= 0L || off >= totalLen) {
+                if (totalLen <= 0L || off >= totalLen || (totalLen - off < 4096 && attempt >= 1)) {
                     return;
                 }
                 last = new IOException("Truncated stream at " + off + "/" + totalLen);

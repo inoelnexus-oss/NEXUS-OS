@@ -72,6 +72,10 @@
         <activity android:name=".NearbyShareActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".WatchPartyActivity" android:exported="false"
+            android:supportsPictureInPicture="false" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".PlayerActivity" android:exported="false" android:screenOrientation="fullUser"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>

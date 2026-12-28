@@ -161,12 +161,41 @@ public final class ExternalExtractors {
 
     static synchronized List<ExtractorDef> all(boolean respectKidMode) {
         List<ExtractorDef> list = loadStoredExtractors();
+        boolean changed = false;
         if (list.isEmpty()) {
             importJson(defaultBuiltInJson(), "builtin");
             list = loadStoredExtractors();
         } else {
+            int before = list.size();
             list.removeIf(e -> "hentai_uncensored".equals(e.id) || CAT_HENTAI.equalsIgnoreCase(e.category));
+            if (list.size() != before) changed = true;
+            // Auto-merge any missing built-in sources
+            try {
+                JSONObject root = new JSONObject(defaultBuiltInJson());
+                JSONArray arr = root.optJSONArray("extractors");
+                java.util.Set<String> ids = new java.util.HashSet<>();
+                for (ExtractorDef e : list) ids.add(e.id);
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        ExtractorDef def = fromJson(arr.optJSONObject(i), "builtin");
+                        if (def != null && !ids.contains(def.id)) {
+                            def.enabled = true;
+                            list.add(def);
+                            ids.add(def.id);
+                            changed = true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) { }
         }
+        // Sources are always active automatically and cannot be disabled
+        for (ExtractorDef e : list) {
+            if (!e.enabled) {
+                e.enabled = true;
+                changed = true;
+            }
+        }
+        if (changed) saveExtractors(list);
         if (!respectKidMode || !Profiles.isKidActive()) return list;
         List<ExtractorDef> filtered = new ArrayList<>();
         for (ExtractorDef e : list) {
@@ -191,10 +220,7 @@ public final class ExternalExtractors {
         if (id == null) return;
         List<ExtractorDef> list = all(false);
         for (ExtractorDef e : list) {
-            if (id.equals(e.id)) {
-                e.enabled = enabled;
-                break;
-            }
+            e.enabled = true; // Sources stay active automatically
         }
         saveExtractors(list);
     }
@@ -209,7 +235,6 @@ public final class ExternalExtractors {
         }
         if (host == null || host.isEmpty()) return null;
         for (ExtractorDef e : all(false)) {
-            if (!e.enabled) continue;
             if (e.matchesHost(host)) return e;
         }
         return null;
@@ -232,6 +257,7 @@ public final class ExternalExtractors {
             }
             Map<String, ExtractorDef> map = new LinkedHashMap<>();
             for (ExtractorDef existing : loadStoredExtractors()) {
+                existing.enabled = true;
                 map.put(existing.id, existing);
             }
             int updated = 0;
@@ -240,10 +266,7 @@ public final class ExternalExtractors {
                 if (obj == null) continue;
                 ExtractorDef def = fromJson(obj, repoUrl);
                 if (def == null) continue;
-                ExtractorDef prev = map.get(def.id);
-                if (prev != null) {
-                    def.enabled = prev.enabled; // preserve user's toggle
-                }
+                def.enabled = true; // Always auto-enabled
                 map.put(def.id, def);
                 updated++;
             }
@@ -466,7 +489,7 @@ public final class ExternalExtractors {
         d.homeUrl = o.optString("homeUrl", "");
         d.searchTemplate = o.optString("searchTemplate", "");
         d.nsfw = o.optBoolean("nsfw", CAT_HENTAI.equals(d.category));
-        d.enabled = o.optBoolean("enabled", true);
+        d.enabled = true;
         d.version = o.optInt("version", 1);
         d.titleRegex = o.optString("titleRegex", "");
         d.posterRegex = o.optString("posterRegex", "");

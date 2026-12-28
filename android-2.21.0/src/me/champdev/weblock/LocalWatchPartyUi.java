@@ -734,4 +734,9 @@ final class LocalWatchPartyUi implements LocalWatchPartyManager.Listener {
     private void toast(String s) {
         Toast.makeText(activity, s, Toast.LENGTH_SHORT).show();
     }
+
+    @Override public void onVideoOffer(@androidx.annotation.NonNull LocalWatchPartyManager.VideoOffer offer) {}
+    @Override public void onVideoTransferProgress(@androidx.annotation.NonNull String fileId, long receivedBytes, long totalBytes, long speedBps) {}
+    @Override public void onVideoReady(@androidx.annotation.NonNull java.io.File localFile, @androidx.annotation.NonNull LocalWatchPartyManager.VideoOffer offer) {}
+    @Override public void onVideoTransferError(@androidx.annotation.NonNull String message) {}
 }

@@ -222,7 +222,7 @@ fun NexusDashboardScreen(
                                 ) {
                                     Icon(Icons.Filled.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("YouTube")
+                                    Text("Nexus-Tube")
                                 }
                                 OutlinedButton(
                                     onClick = { context.startActivity(Intent(context, DownloadsActivity::class.java)) },

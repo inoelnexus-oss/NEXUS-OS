@@ -207,6 +207,7 @@ public class App extends Application {
         NetSpeedGuard.startMonitor(this);
         if (Warp.isEnabled()) Warp.start();
         io.execute(AdBlock::load);
+        io.execute(() -> { try { Sources.loadEvents(true); } catch (Throwable ignored) { } });
         // The TV listens for casts from phones (not in the WebView's sandboxed processes, which also start an App)
         if (android.os.Build.VERSION.SDK_INT < 28 || getPackageName().equals(getProcessName())) {
             NhostVipManager.bootstrapSessionOnLaunch(this);
