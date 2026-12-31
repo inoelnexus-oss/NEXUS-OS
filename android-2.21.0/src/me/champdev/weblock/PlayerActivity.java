@@ -537,9 +537,11 @@ public class PlayerActivity extends Activity {
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setClipChildren(false);
+        hs.setClipToPadding(false);
         LinearLayout row = new LinearLayout(this);
         row.setClipChildren(false);
-        row.setPadding(dp(20), dp(6), dp(20), dp(4));
+        row.setClipToPadding(false);
+        row.setPadding(dp(20), dp(10), dp(20), dp(8));
         int w = dp(posters ? 92 : 128), h = dp(posters ? 138 : 72);
         View[] start = {null};
         int[] built = {0};
@@ -572,13 +574,30 @@ public class PlayerActivity extends Activity {
                 GradientDrawable ring = Home.rounded(0, dp(10));
                 ring.setStroke(dp(i == current ? 2 : 3), i == current ? Home.ACCENT : Color.WHITE);
                 if (i == current) art.setForeground(ring);
+                name.setAlpha(i == current ? 1f : 0.8f);
                 card.setFocusable(true);
                 card.setFocusableInTouchMode(App.tv);
                 card.setDefaultFocusHighlightEnabled(false);
-                GradientDrawable white = Home.rounded(0, dp(10));
-                white.setStroke(dp(3), Color.WHITE);
+                GradientDrawable glowOuter = Home.rounded(0x1A38BDF8, dp(10));
+                glowOuter.setStroke(dp(4), Home.ACCENT_LIGHT);
+                GradientDrawable glowInner = Home.rounded(0, dp(8));
+                glowInner.setStroke(dp(2), Color.WHITE);
+                android.graphics.drawable.LayerDrawable focusLayers = new android.graphics.drawable.LayerDrawable(
+                    new android.graphics.drawable.Drawable[]{glowOuter, glowInner});
+                int ins = dp(2);
+                focusLayers.setLayerInset(1, ins, ins, ins, ins);
                 card.setOnFocusChangeListener((v, has) -> {
-                    art.setForeground(has ? white : at == current ? ring : null);
+                    art.setForeground(has ? focusLayers : at == current ? ring : null);
+                    float s = has ? 1.06f : 1f;
+                    v.animate()
+                        .scaleX(s)
+                        .scaleY(s)
+                        .translationZ(has ? dp(10) : 0f)
+                        .setDuration(has ? 130 : 90)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+                    name.setAlpha(has || at == current ? 1f : 0.78f);
+                    name.setTextColor(has ? Color.WHITE : at == current ? Home.ACCENT : 0xFFE2E8F0);
                     if (has) hs.smoothScrollTo(Math.max(0, v.getLeft() - hs.getWidth() / 2 + w / 2), 0);
                     if (has && at >= built[0] - 8 && built[0] < n) grow[0].accept(Math.min(n, built[0] + 60));
                 });

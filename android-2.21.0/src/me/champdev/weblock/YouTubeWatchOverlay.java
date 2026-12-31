@@ -340,10 +340,20 @@ final class YouTubeWatchOverlay {
         ui.removeCallbacks(tick);
         ui.post(tick);
 
-        // Fetch metadata/comments + resolve stream in parallel
+        // Fetch metadata/comments + real dislike count + resolve stream in parallel
         App.io.execute(() -> {
             YouTubeEngine.VideoDetail detail = YouTubeEngine.fetchVideoDetail(v.videoId);
             YouTubeEngine.FeedResult rel = YouTubeEngine.fetchFeed("for_you", "all", YouTubeEngine.defaultRegionCode(), "");
+            YouTubeEngine.RydVotes votes = YouTubeEngine.fetchDislikesRyd(v.videoId);
+            if (detail != null && votes != null) {
+                detail.dislikesCount = votes.dislikes;
+                detail.dislikesText = YouTubeEngine.formatCompactCount(votes.dislikes);
+                detail.dislikesExactText = YouTubeEngine.formatExactCount(votes.dislikes);
+                if (votes.likes >= 0L) {
+                    detail.likesCount = votes.likes;
+                    if (detail.likesText.isEmpty()) detail.likesText = YouTubeEngine.formatCompactCount(votes.likes);
+                }
+            }
             act.runOnUiThread(() -> {
                 if (runId != watchGen || act.isFinishing() || act.isDestroyed()) return;
                 currentDetail = detail;
@@ -632,21 +642,31 @@ final class YouTubeWatchOverlay {
         vDiv.setBackgroundColor(0x33FFFFFF);
 
         LinearLayout disHalf = new LinearLayout(act);
-        disHalf.setGravity(Gravity.CENTER);
+        disHalf.setGravity(Gravity.CENTER_VERTICAL);
         disHalf.setPadding(dp(10), 0, dp(12), 0);
         ImageView disIv = new ImageView(act);
         disIv.setContentDescription("No me gusta");
         disHalf.addView(disIv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView disTv = new TextView(act);
+        disTv.setTextSize(12.5f);
+        disTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        disTv.setPadding(dp(5), 0, 0, 0);
+        disHalf.addView(disTv);
+
+        final String dislikeLbl = (d != null && !d.dislikesText.isEmpty()) ? d.dislikesText : "—";
 
         Runnable refreshLd = () -> {
             boolean l = "LIKE".equals(likeSt[0]);
             boolean di = "DISLIKE".equals(likeSt[0]);
             likeIv.setImageResource(l ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline);
-            likeIv.setColorFilter(l ? YT_TEXT : YT_TEXT);
+            likeIv.setColorFilter(YT_TEXT);
             likeTv.setText(likeLbl);
             likeTv.setTextColor(YT_TEXT);
             disIv.setImageResource(di ? R.drawable.ic_thumb_down_filled : R.drawable.ic_thumb_down_outline);
-            disIv.setColorFilter(YT_TEXT);
+            disIv.setColorFilter(di ? 0xFFF87171 : YT_TEXT);
+            disTv.setText(dislikeLbl);
+            disTv.setTextColor(di ? 0xFFF87171 : YT_TEXT);
+            disTv.setVisibility(View.VISIBLE);
         };
         refreshLd.run();
         likeHalf.setOnClickListener(x -> host.onRequireLogin("dar Me gusta", () -> {
@@ -777,10 +797,13 @@ final class YouTubeWatchOverlay {
         t.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(t);
 
-        // Metrics row: Likes | Views | Date
+        // Metrics row: Likes | Dislikes | Views | Date
         LinearLayout stats = new LinearLayout(act);
         stats.setPadding(0, dp(12), 0, dp(12));
         stats.addView(metricCol((d != null && !d.likesText.isEmpty()) ? d.likesText : "—", "Me gusta"), new LinearLayout.LayoutParams(0, -2, 1f));
+        String disExact = (d != null && !d.dislikesExactText.isEmpty()) ? d.dislikesExactText
+            : (d != null && !d.dislikesText.isEmpty() ? d.dislikesText : "—");
+        stats.addView(metricCol(disExact, "No me gusta"), new LinearLayout.LayoutParams(0, -2, 1f));
         stats.addView(metricCol((d != null && !d.viewsText.isEmpty()) ? d.viewsText : v.viewsText, "Vistas"), new LinearLayout.LayoutParams(0, -2, 1f));
         stats.addView(metricCol((d != null && !d.publishedText.isEmpty()) ? d.publishedText : v.publishedText, "Fecha"), new LinearLayout.LayoutParams(0, -2, 1f));
         box.addView(stats);

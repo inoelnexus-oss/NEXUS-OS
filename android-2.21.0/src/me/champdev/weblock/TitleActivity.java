@@ -1,16 +1,36 @@
 package me.champdev.weblock;
 
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.TextureView;
 import android.view.View;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** One movie or series: poster, details, episodes by season, and Watch on the site you picked (its search box is filled in for you). */
 public class TitleActivity extends Home {
@@ -18,6 +38,13 @@ public class TitleActivity extends Home {
     static final int PAGE = 100;   // episode rows added at a time as the page is scrolled
     int season = 1, shownEps = PAGE;
     boolean refocus = true;   // TV: land on Watch when the screen first appears, not after every season click
+    private FrameLayout inlineTrailerBox;
+    private ExoPlayer trailerExo;
+    private WebView trailerWeb;
+    private String activeTrailerId = "";
+    private boolean trailerMuted = false;
+    private int trailerGen = 0;
+    private boolean userToggledOriginal = false;
 
     @Override boolean tabs() { return false; }
 
@@ -100,13 +127,8 @@ public class TitleActivity extends Home {
             info.addView(genres);
             autoTranslateTextView(genres, t.genres, false);
         }
-        if (App.tv) {
-            TextView overview = text(t.overview, 15, TEXT, false);
-            overview.setPadding(0, dp(12), 0, 0);
-            overview.setMaxLines(6);
-            overview.setEllipsize(TextUtils.TruncateAt.END);
-            info.addView(overview);
-            autoTranslateTextView(overview, t.overview, true);
+        if (App.tv && !t.overview.isEmpty()) {
+            info.addView(buildOverviewWithTranslate(t.overview, 15, 6, dp(12)));
         }
         hero.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         // The title's wide picture runs edge to edge behind the top of the page and fades into it
@@ -132,10 +154,7 @@ public class TitleActivity extends Home {
         col.addView(top, tl);
 
         if (!App.tv && !t.overview.isEmpty()) {
-            TextView overview = text(t.overview, 13, TEXT, false);
-            overview.setPadding(0, dp(6), 0, dp(2));
-            col.addView(overview);
-            autoTranslateTextView(overview, t.overview, true);
+            col.addView(buildOverviewWithTranslate(t.overview, 13, Integer.MAX_VALUE, dp(6)));
         }
         // Who made it and who is in it, where it is from, awards, and for a series whether it still runs and how much there is
         List<String[]> facts = new ArrayList<>();
@@ -238,17 +257,28 @@ public class TitleActivity extends Home {
         col.addView(scroller);
         if (firstCard == null) firstCard = watch;
 
+        // Inline mini-player slot positioned RIGHT BETWEEN "Ver en…/Addons…" and "Ver en:" heading
+        inlineTrailerBox = new FrameLayout(this);
+        inlineTrailerBox.setBackground(roundedCard(0xFF060B16, BORDER, dp(14)));
+        inlineTrailerBox.setClipToOutline(true);
+        inlineTrailerBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams itlp = new LinearLayout.LayoutParams(-1, -2);
+        itlp.setMargins(0, dp(10), 0, dp(4));
+        col.addView(inlineTrailerBox, itlp);
+
         if (SmartFeatures.isAutoTrailersEnabled()) {
             LinearLayout trailerCard = new LinearLayout(this);
             trailerCard.setGravity(Gravity.CENTER_VERTICAL);
-            trailerCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+            trailerCard.setPadding(dp(12), dp(8), dp(12), dp(8));
             trailerCard.setBackground(roundedCard(0x2238BDF8, ACCENT_LIGHT, dp(14)));
             LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(-1, -2);
             tclp.setMargins(0, dp(8), 0, dp(4));
-            TextView tLabel = text("🎬 Auto-Tráiler sin anuncios · Buscando…", sp(13, 12), TEXT, true);
+            TextView tLabel = text("Tráiler · Buscando…", sp(13, 12), TEXT, true);
             trailerCard.addView(tLabel, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView tGo = text("▶ Ver", sp(12, 11), 0xFFFFFFFF, true);
+            TextView tGo = text("▶ Ver aquí", sp(12, 11), 0xFFFFFFFF, true);
             tGo.setPadding(dp(12), dp(6), dp(12), dp(6));
+            tGo.setMinimumHeight(dp(40));
+            tGo.setGravity(Gravity.CENTER);
             tGo.setBackground(rounded(ACCENT, dp(16)));
             tGo.setVisibility(View.GONE);
             trailerCard.addView(tGo);
@@ -260,11 +290,12 @@ public class TitleActivity extends Home {
                     if (vid.isEmpty()) {
                         trailerCard.setVisibility(View.GONE);
                     } else {
-                        tLabel.setText("🎬 Auto-Tráiler sin anuncios disponible (" + t.name + ")");
+                        tLabel.setText("Tráiler disponible");
                         tGo.setVisibility(View.VISIBLE);
-                        View.OnClickListener goPlay = v -> playTrailerAdFree(vid);
+                        View.OnClickListener goPlay = v -> playTrailerInline(vid);
                         tGo.setOnClickListener(goPlay);
                         trailerCard.setOnClickListener(goPlay);
+                        focusable(trailerCard, dp(14));
                     }
                 });
             });
@@ -311,6 +342,9 @@ public class TitleActivity extends Home {
 
     @Override protected void onPause() {
         if (col != null) col.removeCallbacks(torrentTick);
+        if (trailerExo != null) {
+            try { trailerExo.setPlayWhenReady(false); } catch (Throwable ignored) { }
+        }
         super.onPause();
     }
 
@@ -845,6 +879,104 @@ public class TitleActivity extends Home {
         launchSiteWatch(s, e);
     }
 
+    private View buildOverviewWithTranslate(String rawOverview, int textSizeSp, int maxLines, int topPadPx) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, topPadPx, 0, dp(2));
+
+        TextView overview = text(rawOverview, textSizeSp, TEXT, false);
+        if (maxLines < Integer.MAX_VALUE) {
+            overview.setMaxLines(maxLines);
+            overview.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        wrap.addView(overview);
+
+        LinearLayout toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        toolRow.setGravity(Gravity.CENTER_VERTICAL);
+        toolRow.setPadding(0, dp(6), 0, 0);
+
+        final String[] translatedHolder = {""};
+        final boolean[] showingTranslated = {false};
+
+        TextView trBtn = text("Traducir", sp(12.5f, 11.5f), ACCENT_LIGHT, true);
+        icon(trBtn, R.drawable.ic_language);
+        trBtn.setCompoundDrawablePadding(dp(5));
+        trBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        trBtn.setMinimumHeight(dp(40));
+        trBtn.setGravity(Gravity.CENTER_VERTICAL);
+        trBtn.setBackground(roundedCard(0x2238BDF8, 0x5538BDF8, dp(18)));
+        trBtn.setContentDescription("Traducir descripción");
+        trBtn.setTag("title_translate_btn");
+        focusable(trBtn, dp(18));
+
+        // Seed from cache immediately if already translated
+        final String target = TextTranslator.deviceTargetLang();
+        final String src = TextTranslator.detectSourceLang(rawOverview, "auto");
+        if (target != null && !target.isEmpty() && !target.equalsIgnoreCase(src) && !(target.startsWith(src) && src.length() == 2)) {
+            String cached = TextTranslator.peekCache(rawOverview, src, target);
+            if (cached != null && !cached.trim().isEmpty() && !userToggledOriginal) {
+                translatedHolder[0] = cached.trim();
+                showingTranslated[0] = true;
+                overview.setText(translatedHolder[0]);
+                trBtn.setText("Original");
+            }
+        }
+
+        trBtn.setOnClickListener(v -> {
+            if (showingTranslated[0]) {
+                showingTranslated[0] = false;
+                userToggledOriginal = true;
+                overview.setText(rawOverview);
+                trBtn.setText("Traducir");
+                return;
+            }
+            if (!translatedHolder[0].isEmpty()) {
+                showingTranslated[0] = true;
+                userToggledOriginal = false;
+                overview.setText(translatedHolder[0]);
+                trBtn.setText("Original");
+                return;
+            }
+            trBtn.setText("Traduciendo…");
+            trBtn.setEnabled(false);
+            final String tgt = (target == null || target.isEmpty()) ? "es" : target;
+            final String effectiveSrc = tgt.equalsIgnoreCase(src) ? "auto" : src;
+            App.io.execute(() -> {
+                boolean[] failed = {false};
+                String out = "";
+                try {
+                    out = TextTranslator.translate(rawOverview, effectiveSrc, tgt, failed);
+                } catch (Throwable ignored) {
+                    failed[0] = true;
+                }
+                final String finalOut = out == null ? "" : out.trim();
+                final boolean didFail = failed[0] || finalOut.isEmpty();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    trBtn.setEnabled(true);
+                    if (didFail) {
+                        trBtn.setText("Traducir");
+                        toast("No se pudo traducir ahora. Revisa tu conexión.");
+                    } else {
+                        translatedHolder[0] = finalOut;
+                        showingTranslated[0] = true;
+                        userToggledOriginal = false;
+                        overview.setText(finalOut);
+                        trBtn.setText("Original");
+                    }
+                });
+            });
+        });
+
+        toolRow.addView(trBtn);
+        wrap.addView(toolRow);
+        if (!showingTranslated[0] && !userToggledOriginal) {
+            autoTranslateTextView(overview, rawOverview, true);
+        }
+        return wrap;
+    }
+
     private void autoTranslateTextView(TextView tv, String rawText, boolean isSynopsis) {
         if (tv == null || rawText == null || rawText.trim().isEmpty()) return;
         final String target = TextTranslator.deviceTargetLang();
@@ -861,7 +993,7 @@ public class TitleActivity extends Home {
             if (tr != null && !tr.trim().isEmpty() && !tr.trim().equals(rawText.trim())) {
                 final String out = tr.trim();
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) {
+                    if (!isFinishing() && !isDestroyed() && (!isSynopsis || !userToggledOriginal)) {
                         tv.setText(out);
                     }
                 });
@@ -889,24 +1021,201 @@ public class TitleActivity extends Home {
     }
 
     void playTrailerAdFree(String ytId) {
+        playTrailerInline(ytId);
+    }
+
+    /** Plays trailer in an inline 16:9 mini-window right between "Ver en…/Addons…" and "Ver en:". */
+    void playTrailerInline(String ytId) {
         if (ytId == null || ytId.trim().isEmpty()) return;
-        toast("Abriendo tráiler sin anuncios…");
+        final String cleanId = ytId.trim();
+        if (inlineTrailerBox == null) {
+            openTrailerFullscreen(cleanId, null);
+            return;
+        }
+        stopInlineTrailer();
+        activeTrailerId = cleanId;
+        final int gen = ++trailerGen;
+
+        inlineTrailerBox.removeAllViews();
+        inlineTrailerBox.setVisibility(View.VISIBLE);
+
+        int availW = col.getWidth() > 0 ? col.getWidth() : getResources().getDisplayMetrics().widthPixels - dp(32);
+        int playerW = App.tv ? Math.min(availW, dp(640)) : availW;
+        int playerH = Math.round(playerW * 9f / 16f);
+
+        FrameLayout stage = new FrameLayout(this);
+        stage.setBackgroundColor(0xFF000000);
+        TextureView tv = new TextureView(this);
+        stage.addView(tv, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+
+        ProgressBar spin = new ProgressBar(this);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFF38BDF8));
+        stage.addView(spin, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+
+        // Top mini-player toolbar: label | Mute | Fullscreen | Close
+        LinearLayout topCtrl = new LinearLayout(this);
+        topCtrl.setGravity(Gravity.CENTER_VERTICAL);
+        topCtrl.setPadding(dp(10), dp(6), dp(6), dp(6));
+        topCtrl.setBackgroundColor(0x88000000);
+
+        TextView label = text("Tráiler · " + t.name, sp(12.5f, 11.5f), 0xFFFFFFFF, true);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        topCtrl.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        ImageView muteBtn = new ImageView(this);
+        muteBtn.setImageResource(R.drawable.ic_p_volume);
+        muteBtn.setColorFilter(0xFFFFFFFF);
+        muteBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        muteBtn.setContentDescription("Silenciar o activar audio");
+        muteBtn.setOnClickListener(v -> {
+            trailerMuted = !trailerMuted;
+            if (trailerExo != null) trailerExo.setVolume(trailerMuted ? 0f : 1f);
+            muteBtn.setAlpha(trailerMuted ? 0.45f : 1f);
+        });
+        topCtrl.addView(muteBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        ImageView fullBtn = new ImageView(this);
+        fullBtn.setImageResource(R.drawable.ic_p_fullscreen);
+        fullBtn.setColorFilter(0xFFFFFFFF);
+        fullBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        fullBtn.setContentDescription("Pantalla completa");
+        fullBtn.setOnClickListener(v -> openTrailerFullscreen(cleanId, null));
+        topCtrl.addView(fullBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        ImageView closeBtn = new ImageView(this);
+        closeBtn.setImageResource(R.drawable.ic_p_close);
+        closeBtn.setColorFilter(0xFFFFFFFF);
+        closeBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        closeBtn.setContentDescription("Cerrar tráiler");
+        closeBtn.setOnClickListener(v -> stopInlineTrailer());
+        topCtrl.addView(closeBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        stage.addView(topCtrl, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        inlineTrailerBox.addView(stage, new FrameLayout.LayoutParams(-1, playerH));
+
+        stage.setOnClickListener(v -> {
+            if (trailerExo != null) {
+                trailerExo.setPlayWhenReady(!trailerExo.getPlayWhenReady());
+            }
+        });
+
         App.io.execute(() -> {
-            YouTubeEngine.PlaybackBundle b = YouTubeEngine.resolvePlayback(ytId.trim());
+            YouTubeEngine.PlaybackBundle b = YouTubeEngine.resolvePlayback(cleanId);
+            runOnUiThread(() -> {
+                if (gen != trailerGen || isFinishing() || isDestroyed()) return;
+                if (b == null || b.bestPlayUrl.isEmpty()) {
+                    loadInlineTrailerWebFallback(stage, spin, cleanId);
+                    return;
+                }
+                try {
+                    Map<String, String> headers = new HashMap<>();
+                    String hdrJson = YouTubeEngine.headersJsonForStreamUrl(b.bestPlayUrl, "");
+                    if (hdrJson != null && hdrJson.startsWith("{")) {
+                        org.json.JSONObject jo = new org.json.JSONObject(hdrJson);
+                        java.util.Iterator<String> keys = jo.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            headers.put(k, jo.optString(k, ""));
+                        }
+                    }
+                    DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                        .setAllowCrossProtocolRedirects(true)
+                        .setConnectTimeoutMs(10_000)
+                        .setReadTimeoutMs(12_000);
+                    if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+
+                    trailerExo = new ExoPlayer.Builder(this)
+                        .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+                        .build();
+                    trailerExo.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), true);
+                    trailerExo.setVideoTextureView(tv);
+                    trailerExo.setVolume(trailerMuted ? 0f : 1f);
+
+                    if (b.bestPlayAudioUrl != null && !b.bestPlayAudioUrl.isEmpty() && !b.bestPlayUrl.contains(".m3u8")) {
+                        MediaSource vSrc = new ProgressiveMediaSource.Factory(httpFactory)
+                            .createMediaSource(MediaItem.fromUri(Uri.parse(b.bestPlayUrl)));
+                        MediaSource aSrc = new ProgressiveMediaSource.Factory(httpFactory)
+                            .createMediaSource(MediaItem.fromUri(Uri.parse(b.bestPlayAudioUrl)));
+                        trailerExo.setMediaSource(new MergingMediaSource(vSrc, aSrc));
+                    } else {
+                        trailerExo.setMediaItem(MediaItem.fromUri(Uri.parse(b.bestPlayUrl)));
+                    }
+
+                    trailerExo.addListener(new Player.Listener() {
+                        @Override public void onRenderedFirstFrame() {
+                            spin.setVisibility(View.GONE);
+                        }
+                        @Override public void onPlaybackStateChanged(int state) {
+                            if (state == Player.STATE_BUFFERING) spin.setVisibility(View.VISIBLE);
+                            else if (state == Player.STATE_READY || state == Player.STATE_ENDED) spin.setVisibility(View.GONE);
+                        }
+                        @Override public void onPlayerError(PlaybackException error) {
+                            if (gen == trailerGen) loadInlineTrailerWebFallback(stage, spin, cleanId);
+                        }
+                    });
+                    trailerExo.prepare();
+                    trailerExo.setPlayWhenReady(true);
+                    fullBtn.setOnClickListener(v -> openTrailerFullscreen(cleanId, b));
+                } catch (Throwable err) {
+                    loadInlineTrailerWebFallback(stage, spin, cleanId);
+                }
+            });
+        });
+    }
+
+    private void loadInlineTrailerWebFallback(FrameLayout stage, ProgressBar spin, String cleanId) {
+        if (trailerExo != null) {
+            try { trailerExo.release(); } catch (Throwable ignored) { }
+            trailerExo = null;
+        }
+        try {
+            if (trailerWeb != null) {
+                try { trailerWeb.destroy(); } catch (Throwable ignored) { }
+                trailerWeb = null;
+            }
+            WebView wv = new WebView(new android.view.ContextThemeWrapper(getApplicationContext(), R.style.AppTheme));
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setMediaPlaybackRequiresUserGesture(false);
+            wv.setBackgroundColor(0xFF000000);
+            wv.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView view, String url) {
+                    spin.setVisibility(View.GONE);
+                }
+            });
+            stage.addView(wv, 0, new FrameLayout.LayoutParams(-1, -1));
+            trailerWeb = wv;
+            String embed = "https://www.youtube-nocookie.com/embed/" + Uri.encode(cleanId) + "?autoplay=1&rel=0&playsinline=1";
+            wv.loadUrl(embed);
+        } catch (Throwable ignored) {
+            spin.setVisibility(View.GONE);
+            openTrailerFullscreen(cleanId, null);
+        }
+    }
+
+    private void openTrailerFullscreen(String ytId, YouTubeEngine.PlaybackBundle preloaded) {
+        stopInlineTrailer();
+        App.io.execute(() -> {
+            YouTubeEngine.PlaybackBundle b = preloaded != null ? preloaded : YouTubeEngine.resolvePlayback(ytId);
             runOnUiThread(() -> {
                 if (isFinishing()) return;
-                String link = "https://www.youtube.com/watch?v=" + ytId.trim();
+                String link = "https://www.youtube.com/watch?v=" + ytId;
                 if (b == null || b.bestPlayUrl.isEmpty()) {
-                    startActivity(WebActivity.open(this, "YouTube", "https://www.youtube.com", link));
+                    startActivity(WebActivity.open(this, "Nexus-Tube", "https://www.youtube.com", link));
                     return;
                 }
                 android.content.Intent in = new android.content.Intent(this, PlayerActivity.class)
                     .putExtra("url", b.bestPlayUrl)
                     .putExtra("mime", b.bestPlayMime)
-                    .putExtra("ytId", ytId.trim())
+                    .putExtra("ytId", ytId)
                     .putExtra("title", (b.title.isEmpty() ? t.name + " · Tráiler" : b.title))
                     .putExtra("pageTitle", t.name + " · Tráiler")
-                    .putExtra("site", "YouTube")
+                    .putExtra("site", "Nexus-Tube")
                     .putExtra("siteUrl", "https://www.youtube.com")
                     .putExtra("pageUrl", link)
                     .putExtra("image", !b.thumbnail.isEmpty() ? b.thumbnail : t.poster)
@@ -918,5 +1227,30 @@ public class TitleActivity extends Home {
                 startActivity(in);
             });
         });
+    }
+
+    private void stopInlineTrailer() {
+        trailerGen++;
+        activeTrailerId = "";
+        if (trailerExo != null) {
+            try { trailerExo.release(); } catch (Throwable ignored) { }
+            trailerExo = null;
+        }
+        if (trailerWeb != null) {
+            try {
+                trailerWeb.stopLoading();
+                trailerWeb.destroy();
+            } catch (Throwable ignored) { }
+            trailerWeb = null;
+        }
+        if (inlineTrailerBox != null) {
+            inlineTrailerBox.removeAllViews();
+            inlineTrailerBox.setVisibility(View.GONE);
+        }
+    }
+
+    @Override protected void onDestroy() {
+        stopInlineTrailer();
+        super.onDestroy();
     }
 }

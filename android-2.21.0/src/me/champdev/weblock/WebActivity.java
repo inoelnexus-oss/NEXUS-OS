@@ -178,6 +178,7 @@ public class WebActivity extends Activity {
     boolean savedPlayAfterLoad, savedHoldForEpisode;
     int captchaClearedTicks;
     TextView captchaBanner;
+    TextView reloadChip;
     final Runnable captchaPoll = new Runnable() {
         @Override public void run() {
             if (isFinishing() || activityDestroyed || web == null || !awaitingCaptcha) return;
@@ -446,20 +447,43 @@ public class WebActivity extends Activity {
         openingHint.setPadding(Home.dp(this, 24), 0, Home.dp(this, 24), Home.dp(this, 10));
         wait.addView(openingHint);
 
+        LinearLayout autoBtns = new LinearLayout(this);
+        autoBtns.setOrientation(LinearLayout.HORIZONTAL);
+        autoBtns.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cabLp = new LinearLayout.LayoutParams(-2, -2);
+        cabLp.topMargin = Home.dp(this, 8);
+
+        TextView peekPageBtn = new TextView(this);
+        peekPageBtn.setText("Ver página");
+        peekPageBtn.setTextColor(Color.WHITE);
+        peekPageBtn.setTextSize(App.tv ? 14.5f : 13f);
+        peekPageBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        peekPageBtn.setGravity(Gravity.CENTER);
+        peekPageBtn.setPadding(Home.dp(this, 16), Home.dp(this, 10), Home.dp(this, 16), Home.dp(this, 10));
+        peekPageBtn.setMinimumHeight(Home.dp(this, 48));
+        peekPageBtn.setBackground(Home.roundedCard(0xCC1E293B, 0x8838BDF8, Home.dp(this, 18)));
+        peekPageBtn.setTag("web_peek_page_btn");
+        peekPageBtn.setOnClickListener(v -> {
+            hideOpening();
+            toast("Proceso activo en segundo plano");
+        });
+        LinearLayout.LayoutParams ppbLp = new LinearLayout.LayoutParams(-2, -2);
+        ppbLp.rightMargin = Home.dp(this, 8);
+        autoBtns.addView(peekPageBtn, ppbLp);
+
         TextView cancelAutoBtn = new TextView(this);
-        cancelAutoBtn.setText("✕ Cancelar búsqueda automática");
+        cancelAutoBtn.setText("Cancelar");
         cancelAutoBtn.setTextColor(Color.WHITE);
-        cancelAutoBtn.setTextSize(App.tv ? 15 : 13.5f);
+        cancelAutoBtn.setTextSize(App.tv ? 14.5f : 13f);
         cancelAutoBtn.setTypeface(null, android.graphics.Typeface.BOLD);
         cancelAutoBtn.setGravity(Gravity.CENTER);
-        cancelAutoBtn.setPadding(Home.dp(this, 18), Home.dp(this, 10), Home.dp(this, 18), Home.dp(this, 10));
+        cancelAutoBtn.setPadding(Home.dp(this, 16), Home.dp(this, 10), Home.dp(this, 16), Home.dp(this, 10));
         cancelAutoBtn.setMinimumHeight(Home.dp(this, 48));
         cancelAutoBtn.setBackground(Home.roundedCard(0xFFDC2626, 0xFFFCA5A5, Home.dp(this, 18)));
         cancelAutoBtn.setTag("web_cancel_auto_search");
         cancelAutoBtn.setOnClickListener(v -> cancelAutoSearch());
-        LinearLayout.LayoutParams cabLp = new LinearLayout.LayoutParams(-2, -2);
-        cabLp.topMargin = Home.dp(this, 6);
-        wait.addView(cancelAutoBtn, cabLp);
+        autoBtns.addView(cancelAutoBtn, new LinearLayout.LayoutParams(-2, -2));
+        wait.addView(autoBtns, cabLp);
 
         wait.setVisibility(View.GONE);
         opening = wait;
@@ -470,12 +494,13 @@ public class WebActivity extends Activity {
         captchaBanner.setTextSize(App.tv ? 14f : 12.5f);
         captchaBanner.setGravity(Gravity.CENTER);
         captchaBanner.setPadding(Home.dp(this, 16), Home.dp(this, 10), Home.dp(this, 16), Home.dp(this, 10));
+        captchaBanner.setMinimumHeight(Home.dp(this, 48));
         android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
         cbg.setColor(0xE8111A2E);
         cbg.setCornerRadius(Home.dp(this, 16));
         cbg.setStroke(Home.dp(this, 1), Home.GREEN);
         captchaBanner.setBackground(cbg);
-        captchaBanner.setText("🛡 Verificación / Captcha detectado · Complétalo y NEXUS continuará automáticamente");
+        captchaBanner.setText("Verificación detectada · Resuélvela y continuamos automáticamente");
         captchaBanner.setVisibility(View.GONE);
         captchaBanner.setOnClickListener(v -> {
             if (awaitingCaptcha && web != null) {
@@ -486,6 +511,33 @@ public class WebActivity extends Activity {
         FrameLayout.LayoutParams cblp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         cblp.setMargins(Home.dp(this, 16), 0, Home.dp(this, 16), Home.dp(this, 18));
         root.addView(captchaBanner, cblp);
+
+        // Non-intrusive floating reload chip shown on load failure / brief network drop.
+        // Tapping reveals the page and reloads while keeping background auto-search alive.
+        reloadChip = new TextView(this);
+        reloadChip.setText("↻ Recargar");
+        reloadChip.setTextColor(Color.WHITE);
+        reloadChip.setTextSize(App.tv ? 13.5f : 12.5f);
+        reloadChip.setTypeface(null, android.graphics.Typeface.BOLD);
+        reloadChip.setGravity(Gravity.CENTER);
+        reloadChip.setPadding(Home.dp(this, 14), Home.dp(this, 8), Home.dp(this, 14), Home.dp(this, 8));
+        reloadChip.setMinimumHeight(Home.dp(this, 48));
+        reloadChip.setBackground(Home.roundedCard(0xDE0F172A, 0xCC38BDF8, Home.dp(this, 24)));
+        reloadChip.setContentDescription("Recargar página y ver en segundo plano");
+        reloadChip.setTag("web_reload_chip");
+        reloadChip.setVisibility(View.GONE);
+        reloadChip.setOnClickListener(v -> {
+            hideOpening();
+            if (reloadChip != null) reloadChip.setVisibility(View.GONE);
+            pageError = false;
+            if (web != null) {
+                web.reload();
+                toast("Recargando · El proceso sigue en segundo plano");
+            }
+        });
+        FrameLayout.LayoutParams rclp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        rclp.setMargins(0, 0, Home.dp(this, 14), Home.dp(this, 18));
+        root.addView(reloadChip, rclp);
 
         if (!App.tv) addHomeButton(root);   // top right, where the player has it too; a TV has Menu, Back to home
         // Anything the app drives from the start (the title's own page, a search for it, an episode) is behind the backdrop from the first frame
@@ -611,7 +663,11 @@ public class WebActivity extends Activity {
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
 
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { mainNavAt = SystemClock.uptimeMillis(); pageError = false; }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                mainNavAt = SystemClock.uptimeMillis();
+                pageError = false;
+                if (reloadChip != null) reloadChip.setVisibility(View.GONE);
+            }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 mainNavAt = SystemClock.uptimeMillis();
@@ -712,11 +768,19 @@ public class WebActivity extends Activity {
                 }
             }
 
-            // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
+            // On network error / transient drop: keep workflow ready and show non-blocking reload chip.
             @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
                 if (!r.isForMainFrame() || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
-                pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
-                if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+                pageError = true;
+                snapshotWorkflowIfActive();
+                runOnUiThread(() -> {
+                    if (isFinishing() || activityDestroyed) return;
+                    if (reloadChip != null) reloadChip.setVisibility(View.VISIBLE);
+                    if (opening != null && opening.getVisibility() == View.VISIBLE) {
+                        hideOpening();
+                        toast("Error de conexión · Toca «Recargar» para reintentar");
+                    }
+                });
             }
 
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
@@ -1129,6 +1193,19 @@ public class WebActivity extends Activity {
             pendingQuery = null;
         }
 
+        @JavascriptInterface public void noResults(String q) {
+            runOnUiThread(() -> {
+                if (isFinishing() || activityDestroyed || awaitingCaptcha) return;
+                pendingQuery = null;
+                pendingPick = null;
+                savedPendingQuery = null;
+                savedPendingPick = null;
+                String label = (q == null || q.trim().isEmpty()) ? "este título" : ("«" + q.trim() + "»");
+                hideOpening();
+                toast("Sin resultados para " + label + " en " + site);
+            });
+        }
+
         // The title was pressed among the results: its page is next (a single-page site shows it without a new load)
         @JavascriptInterface public void picked() {
             pendingPick = null;
@@ -1324,6 +1401,7 @@ public class WebActivity extends Activity {
             || t.contains("are you a robot") || t.contains("security check")
             || t.contains("human verification") || t.contains("ddos-guard")
             || t.contains("one more step") || t.contains("checking your browser")
+            || t.contains("comprobando tu navegador") || t.contains("are you human")
             || t.contains("eres un robot") || t.contains("sorry! something went wrong")) {
             return true;
         }
@@ -1331,6 +1409,7 @@ public class WebActivity extends Activity {
         boolean explicitChallengeText = b.contains("verify you are human")
             || b.contains("verificando que eres humano")
             || b.contains("checking your browser before accessing")
+            || b.contains("comprobando tu navegador")
             || b.contains("demuestra que no eres un robot")
             || b.contains("please show you're not a robot")
             || b.contains("solve this puzzle to prove you are human")
@@ -1338,13 +1417,49 @@ public class WebActivity extends Activity {
             || b.contains("completing the captcha below")
             || b.contains("perform security verification")
             || b.contains("cf-turnstile")
+            || b.contains("cf_chl_opt")
+            || b.contains("px-captcha")
+            || b.contains("challenge-error-text")
             || b.contains("challenge-platform");
         if (explicitChallengeText) return true;
 
         // Short interstitial body containing recaptcha/hcaptcha/turnstile prompt
         if (b.length() < 3200 && (b.contains("g-recaptcha") || b.contains("h-captcha") || b.contains("ddos-guard")
+            || b.contains("recaptcha-anchor")
             || (b.contains("captcha") && (b.contains("verify") || b.contains("verifica") || b.contains("robot") || b.contains("security"))))) {
             return true;
+        }
+        return false;
+    }
+
+    /** Detects empty search results across Spanish & English sites without confusing captchas or loading pages. */
+    static boolean isEmptySearchResultsPage(String bodySnippet, String url) {
+        if (bodySnippet == null) return false;
+        String b = bodySnippet.toLowerCase(java.util.Locale.ROOT).trim();
+        if (b.length() < 12) return false;
+        if (isBotChallengePage("", b, url)) return false;
+        String[] markers = {
+            "no se encontraron resultados",
+            "no hay resultados",
+            "sin resultados",
+            "0 resultados",
+            "no hemos encontrado",
+            "tu busqueda no produjo resultados",
+            "tu búsqueda no produjo resultados",
+            "no results found",
+            "nothing found",
+            "0 results",
+            "no matching results",
+            "no movies found",
+            "no anime found",
+            "no posts matched",
+            "did not match any documents",
+            "we couldn't find",
+            "could not find any",
+            "no items found"
+        };
+        for (String m : markers) {
+            if (b.contains(m)) return true;
         }
         return false;
     }

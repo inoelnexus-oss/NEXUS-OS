@@ -200,6 +200,10 @@ final class YouTubeEngine {
         String viewsText = "";
         String publishedText = "";
         String likesText = "";
+        long likesCount = -1L;
+        String dislikesText = "";
+        String dislikesExactText = "";
+        long dislikesCount = -1L;
         String likeStatus = "INDIFFERENT";
         String channelId = "";
         String channelName = "";
@@ -4602,6 +4606,87 @@ final class YouTubeEngine {
         if (n >= 1_000_000L) return String.format(Locale.US, "%.1fM", n / 1_000_000.0);
         if (n >= 1_000L) return String.format(Locale.US, "%.1fK", n / 1_000.0);
         return String.valueOf(n);
+    }
+
+    static final class RydVotes {
+        final long likes;
+        final long dislikes;
+        final long fetchedAtMs;
+
+        RydVotes(long likes, long dislikes, long fetchedAtMs) {
+            this.likes = likes;
+            this.dislikes = dislikes;
+            this.fetchedAtMs = fetchedAtMs;
+        }
+    }
+
+    private static final java.util.Map<String, RydVotes> RYD_CACHE = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<String, RydVotes>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, RydVotes> eldest) {
+                return size() > 256;
+            }
+        }
+    );
+
+    static String formatCompactCount(long n) {
+        if (n < 0) return "";
+        return formatCount(n);
+    }
+
+    static String formatExactCount(long n) {
+        if (n < 0) return "";
+        return java.text.NumberFormat.getIntegerInstance(new Locale("es", "ES")).format(n);
+    }
+
+    /** Parses a Return YouTube Dislike JSON payload safely (unit-testable). */
+    static RydVotes parseRydVotesJson(String json) {
+        if (json == null || json.isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(json);
+            if (!obj.has("dislikes") || obj.isNull("dislikes")) return null;
+            long dislikes = Math.max(0L, obj.optLong("dislikes", -1L));
+            long likes = obj.has("likes") && !obj.isNull("likes") ? Math.max(0L, obj.optLong("likes", -1L)) : -1L;
+            if (dislikes < 0L) return null;
+            return new RydVotes(likes, dislikes, System.currentTimeMillis());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Fetches real numeric dislike counts via Return YouTube Dislike API with 10-minute memory cache. */
+    static RydVotes fetchDislikesRyd(String videoId) {
+        if (videoId == null || videoId.trim().isEmpty()) return null;
+        String id = videoId.trim();
+        RydVotes cached = RYD_CACHE.get(id);
+        if (cached != null && (System.currentTimeMillis() - cached.fetchedAtMs) < 600_000L) {
+            return cached;
+        }
+        HttpURLConnection conn = null;
+        try {
+            String url = "https://returnyoutubedislikeapi.com/votes?videoId=" + java.net.URLEncoder.encode(id, "UTF-8");
+            conn = (HttpURLConnection) new java.net.URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", WEB_UA);
+            if (conn.getResponseCode() != 200) return cached;
+            StringBuilder sb = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null && sb.length() < 64_000) sb.append(line);
+            }
+            RydVotes parsed = parseRydVotesJson(sb.toString());
+            if (parsed != null) {
+                RYD_CACHE.put(id, parsed);
+                return parsed;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return cached;
     }
 
     private static String extractTag(String xml, String tag) {

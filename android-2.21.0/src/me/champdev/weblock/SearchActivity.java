@@ -61,6 +61,7 @@ public class SearchActivity extends Home {
         SeanimeExtensions.OnlineResult online;
         Catalog.Title customTitle;
         YouTubeEngine.VideoItem ytVideo;
+        NodeMediaItem nodeItem;
         String title, sub, badge;
     }
 
@@ -658,6 +659,8 @@ public class SearchActivity extends Home {
         card.setOnClickListener(v -> {
             if (sh.ytVideo != null) {
                 playYouTubeSearchHit(sh.ytVideo);
+            } else if (sh.nodeItem != null) {
+                NodeUi.openNodeDetail(this, sh.nodeItem);
             } else if (sh.online != null && sh.ext != null) {
                 AddonPlayHelper.openSeanimeOnlineResult(this, sh.ext, sh.online, null, 1, 0);
             } else if (sh.customTitle != null) {
@@ -1011,6 +1014,21 @@ public class SearchActivity extends Home {
                 return out;
             }, p2pLane));
         }
+        // Nodos providers (Anikoto, JKAnime, AnimeFLV)
+        streamFuts.add(CompletableFuture.supplyAsync(() -> {
+            List<StreamHit> out = new ArrayList<>();
+            try {
+                for (NodeMediaItem ni : NodeProviders.searchAll(q, 8)) {
+                    StreamHit h = new StreamHit();
+                    h.nodeItem = ni;
+                    h.title = ni.title;
+                    h.sub = ni.providerName;
+                    h.badge = "NODO";
+                    out.add(h);
+                }
+            } catch (Throwable ignored) { }
+            return out;
+        }, p2pLane));
         // Ad-free Nexus-Tube videos on dedicated mediaLane
         streamFuts.add(CompletableFuture.supplyAsync(() -> {
             List<StreamHit> out = new ArrayList<>();

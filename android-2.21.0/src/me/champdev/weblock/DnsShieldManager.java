@@ -1,16 +1,16 @@
 package me.champdev.weblock;
 
-import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.VpnService;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -18,14 +18,14 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Modern VPN-style DNS & Ad-Blocker Hub for NEXUS OS.
- * Allows one-tap automatic activation of AdGuard DNS, AdGuard Family, Cloudflare 1.1.1.1,
- * Google 8.8.8.8, Quad9, and ControlD with animated progress bar & plain-language guide
- * explaining what each DNS does (no manual Android settings required).
+ * Clean, truthful VPN-style DNS & Ad-Blocker manager for NEXUS OS.
+ * Reports actual VPN tunnel state (never fakes "Connected"), supports DoH fallback presets,
+ * and keeps copy concise and scannable.
  */
 final class DnsShieldManager {
     static final int REQ_VPN_CONSENT = 941;
@@ -36,20 +36,25 @@ final class DnsShieldManager {
     static final class DnsPreset {
         final String id;
         final String title;
+        final String shortTitle;
         final String badge;
         final String primaryIp;
         final String secondaryIp;
+        final String dohUrl;
         final String purpose;
         final int accentColor;
         final boolean adBlocking;
 
-        DnsPreset(String id, String title, String badge, String primaryIp, String secondaryIp,
+        DnsPreset(String id, String title, String shortTitle, String badge,
+                  String primaryIp, String secondaryIp, String dohUrl,
                   String purpose, int accentColor, boolean adBlocking) {
             this.id = id;
             this.title = title;
+            this.shortTitle = shortTitle;
             this.badge = badge;
             this.primaryIp = primaryIp;
             this.secondaryIp = secondaryIp;
+            this.dohUrl = dohUrl;
             this.purpose = purpose;
             this.accentColor = accentColor;
             this.adBlocking = adBlocking;
@@ -59,61 +64,73 @@ final class DnsShieldManager {
     static final DnsPreset[] PRESETS = {
         new DnsPreset(
             "adguard",
-            "🛡️ AdGuard DNS (Recomendado)",
-            "QUITA ANUNCIOS",
+            "AdGuard DNS",
+            "AdGuard",
+            "ANTI-ADS",
             "94.140.14.14",
             "94.140.15.15",
-            "Bloquea automáticamente anuncios, banners, pop-ups y rastreadores en toda la app, navegadores y reproductores sin configuraciones manuales.",
+            "https://dns.adguard-dns.com/dns-query",
+            "Bloquea anuncios, pop-ups y rastreadores en toda la app y navegadores.",
             0xFF10B981,
             true
         ),
         new DnsPreset(
             "adguard_family",
-            "👨‍👩‍👧 AdGuard Protección Familiar",
-            "FAMILIAR +18 OFF",
+            "AdGuard Familiar",
+            "Familiar",
+            "FAMILIAR",
             "94.140.14.15",
             "94.140.15.16",
-            "Quita anuncios + bloquea sitios y contenido para adultos automáticamente y activa búsqueda segura (ideal para perfiles infantiles).",
+            "https://family.adguard-dns.com/dns-query",
+            "Quita anuncios y bloquea sitios para adultos automáticamente en perfiles familiares.",
             0xFF34D399,
             true
         ),
         new DnsPreset(
             "cloudflare",
-            "⚡ Cloudflare 1.1.1.1",
-            "ULTRA VELOZ",
+            "Cloudflare 1.1.1.1",
+            "Cloudflare",
+            "RÁPIDO",
             "1.1.1.1",
             "1.0.0.1",
-            "El DNS más rápido del mundo. Reduce la latencia y acelera la apertura de catálogos, servidores y streams en redes lentas de 50-100 KB/s.",
+            "https://cloudflare-dns.com/dns-query",
+            "Baja la latencia y acelera la apertura de catálogos, servidores y streams.",
             0xFFF59E0B,
             false
         ),
         new DnsPreset(
             "google",
-            "🌐 Google Public DNS",
+            "Google DNS 8.8.8.8",
+            "Google",
             "ESTABLE",
             "8.8.8.8",
             "8.8.4.4",
-            "Máxima estabilidad y compatibilidad global para evitar errores de conexión o cortes al cargar IPTV, YouTube y servidores externos.",
+            "https://dns.google/dns-query",
+            "Alta compatibilidad global para evitar cortes al cargar IPTV y videos.",
             0xFF38BDF8,
             false
         ),
         new DnsPreset(
             "quad9",
-            "🔒 Quad9 Seguridad",
-            "ANTI-MALWARE",
+            "Quad9 Seguridad",
+            "Quad9",
+            "SEGURIDAD",
             "9.9.9.9",
             "149.112.112.112",
-            "Protege tu dispositivo bloqueando dominios maliciosos, enlaces de phishing, estafas y descargas peligrosas.",
+            "https://dns.quad9.net/dns-query",
+            "Bloquea dominios maliciosos, phishing, estafas y descargas inseguras.",
             0xFFA855F7,
             false
         ),
         new DnsPreset(
             "controld",
-            "🚫 ControlD Anti-Ads",
+            "ControlD Anti-Ads",
+            "ControlD",
             "ANTI-POPUPS",
             "76.76.2.2",
             "76.76.10.2",
-            "DNS alternativo sin registros enfocado en bloquear publicidad agresiva, ventanas emergentes y telemetría.",
+            "https://freedns.controld.com/p2",
+            "Alternativa sin registros enfocada en bloquear publicidad agresiva y telemetría.",
             0xFFEC4899,
             true
         )
@@ -153,12 +170,21 @@ final class DnsShieldManager {
         return PRESETS[0];
     }
 
+    static DnsPreset selectedPreset() {
+        return activePreset();
+    }
+
     static boolean isVpnActive() {
         return NexusDnsVpnService.running.get();
     }
 
     static boolean isShieldDesiredOn() {
         return App.prefs != null && App.prefs.getBoolean(PREF_DNS_ON, false);
+    }
+
+    static String lastError() {
+        String e = NexusDnsVpnService.lastError.get();
+        return e == null ? "" : e;
     }
 
     static long blockedToday() {
@@ -181,14 +207,23 @@ final class DnsShieldManager {
             .apply();
     }
 
-    /** Applies selected DNS inside WARP + AdBlock + starts Android DNS-only VPN shield automatically. */
+    private static boolean hasWarpBinary() {
+        try {
+            if (App.app == null) return false;
+            String bin = App.app.getApplicationInfo().nativeLibraryDir + "/libwarp.so";
+            return new File(bin).exists();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Applies selected DNS preset and starts Android DNS-only VPN shield (with real status callback). */
     static void activateAutomatically(Activity a, DnsPreset p, Runnable onStarted) {
         if (p == null) p = activePreset();
         selectPreset(p);
         if (App.prefs != null) App.prefs.edit().putBoolean(PREF_DNS_ON, true).apply();
 
-        // Sync WARP DNS immediately so WebViews & HTTP calls use the selected DNS too
-        if (App.prefs != null && App.prefs.getBoolean("warp", true)) {
+        if (hasWarpBinary() && App.prefs != null && App.prefs.getBoolean("warp", true)) {
             Warp.stop();
             Warp.start();
         }
@@ -206,10 +241,20 @@ final class DnsShieldManager {
                 return;
             }
             startVpnService(a);
-            if (onStarted != null) onStarted.run();
+            awaitServiceStateThen(onStarted, 0);
         } catch (Throwable t) {
-            if (onStarted != null) onStarted.run();
+            NexusDnsVpnService.lastError.set(t.getMessage() != null ? t.getMessage() : "No se pudo iniciar VPN");
+            if (onStarted != null) App.main.post(onStarted);
         }
+    }
+
+    private static void awaitServiceStateThen(Runnable cb, int attempt) {
+        if (cb == null) return;
+        if (isVpnActive() || !lastError().isEmpty() || attempt >= 8) {
+            App.main.post(cb);
+            return;
+        }
+        App.main.postDelayed(() -> awaitServiceStateThen(cb, attempt + 1), 150L);
     }
 
     static void deactivate(Activity a) {
@@ -219,11 +264,9 @@ final class DnsShieldManager {
                 a.startService(new Intent(a, NexusDnsVpnService.class).setAction(NexusDnsVpnService.ACTION_STOP));
             } catch (Throwable ignored) { }
         }
+        NexusDnsVpnService.running.set(false);
+        NexusDnsVpnService.lastError.set("");
         notifyListeners();
-    }
-
-    static DnsPreset selectedPreset() {
-        return activePreset();
     }
 
     static boolean handleActivityResult(int requestCode, int resultCode) {
@@ -234,8 +277,11 @@ final class DnsShieldManager {
         pendingOnReady = null;
         if (resultCode == Activity.RESULT_OK && a != null) {
             startVpnService(a);
+            awaitServiceStateThen(cb, 0);
+        } else {
+            NexusDnsVpnService.lastError.set("Permiso VPN cancelado");
+            if (cb != null) App.main.post(cb);
         }
-        if (cb != null) App.main.post(cb);
         notifyListeners();
         return true;
     }
@@ -243,51 +289,41 @@ final class DnsShieldManager {
     private static void startVpnService(Activity a) {
         try {
             Intent in = new Intent(a, NexusDnsVpnService.class).setAction(NexusDnsVpnService.ACTION_START);
-            if (android.os.Build.VERSION.SDK_INT >= 26) a.startForegroundService(in);
+            if (Build.VERSION.SDK_INT >= 26) a.startForegroundService(in);
             else a.startService(in);
-        } catch (Throwable ignored) { }
+        } catch (Throwable t) {
+            NexusDnsVpnService.lastError.set(t.getMessage() != null ? t.getMessage() : "Error al iniciar servicio VPN");
+        }
     }
 
-    /** Modern VPN + AdGuard DNS Shield dialog with animated connection progress bar & DNS guide. */
+    /** Clean, uncluttered DNS Shield dialog showing live status, error state (if any), and concise presets. */
     static void showDialog(Activity a, Runnable onChanged) {
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
         ScrollView sv = new ScrollView(a);
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(Home.dp(a, 16), Home.dp(a, 16), Home.dp(a, 16), Home.dp(a, 14));
-        card.setBackground(Home.roundedCard(0xFF0A1020, 0x6638BDF8, Home.dp(a, 20)));
+        card.setBackground(Home.roundedCard(0xFF0A1020, 0x5538BDF8, Home.dp(a, 20)));
 
-        // Header badge
-        TextView topBadge = new TextView(a);
-        topBadge.setText("🛡️ ESCUDO VPN · DNS INTELIGENTE & ANTI-ANUNCIOS");
-        topBadge.setTextSize(11f);
-        topBadge.setTextColor(0xFF7DD3FC);
-        topBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        topBadge.setPadding(Home.dp(a, 10), Home.dp(a, 4), Home.dp(a, 10), Home.dp(a, 4));
-        topBadge.setBackground(Home.roundedCard(0x2838BDF8, 0x6638BDF8, Home.dp(a, 20)));
-        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(-2, -2);
-        tblp.bottomMargin = Home.dp(a, 10);
-        card.addView(topBadge, tblp);
-
-        // Modern VPN Power Hero Card
+        // Minimal Hero Power Card
         LinearLayout powerBox = new LinearLayout(a);
         powerBox.setOrientation(LinearLayout.VERTICAL);
         powerBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        powerBox.setPadding(Home.dp(a, 14), Home.dp(a, 14), Home.dp(a, 14), Home.dp(a, 14));
+        powerBox.setPadding(Home.dp(a, 14), Home.dp(a, 16), Home.dp(a, 14), Home.dp(a, 14));
         LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, -2);
         pblp.bottomMargin = Home.dp(a, 12);
         card.addView(powerBox, pblp);
 
-        // Circular power button
         FrameLayout powerBtnWrap = new FrameLayout(a);
-        int btnSz = Home.dp(a, 86);
+        int btnSz = Home.dp(a, 74);
         ImageView powerIcon = new ImageView(a);
         powerIcon.setImageResource(R.drawable.ic_shield_check);
-        int pad = Home.dp(a, 22);
+        powerIcon.setContentDescription("Activar o desactivar escudo DNS");
+        int pad = Home.dp(a, 18);
         powerIcon.setPadding(pad, pad, pad, pad);
         powerBtnWrap.addView(powerIcon, new FrameLayout.LayoutParams(btnSz, btnSz, Gravity.CENTER));
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(btnSz, btnSz);
-        wlp.bottomMargin = Home.dp(a, 8);
+        wlp.bottomMargin = Home.dp(a, 10);
         powerBox.addView(powerBtnWrap, wlp);
 
         TextView statusTitle = new TextView(a);
@@ -300,28 +336,16 @@ final class DnsShieldManager {
         statusSub.setTextSize(12f);
         statusSub.setTextColor(0xFF94A3B8);
         statusSub.setGravity(Gravity.CENTER);
-        statusSub.setPadding(0, Home.dp(a, 3), 0, Home.dp(a, 8));
+        statusSub.setPadding(0, Home.dp(a, 4), 0, Home.dp(a, 10));
         powerBox.addView(statusSub);
 
-        // Modern animated connection progress bar + percentage label
-        LinearLayout progressWrap = new LinearLayout(a);
-        progressWrap.setOrientation(LinearLayout.VERTICAL);
-        progressWrap.setVisibility(View.GONE);
-        progressWrap.setPadding(Home.dp(a, 4), Home.dp(a, 4), Home.dp(a, 4), Home.dp(a, 6));
-        ProgressBar progressBar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(100);
-        progressBar.setProgress(0);
-        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF10B981));
-        progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
-        progressWrap.addView(progressBar, new LinearLayout.LayoutParams(-1, Home.dp(a, 8)));
-
-        TextView progressStep = new TextView(a);
-        progressStep.setTextSize(11.5f);
-        progressStep.setTextColor(0xFF34D399);
-        progressStep.setGravity(Gravity.CENTER);
-        progressStep.setPadding(0, Home.dp(a, 4), 0, 0);
-        progressWrap.addView(progressStep);
-        powerBox.addView(progressWrap, new LinearLayout.LayoutParams(-1, -2));
+        ProgressBar spinner = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+        spinner.setIndeterminate(true);
+        spinner.setVisibility(View.GONE);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFF38BDF8));
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(-1, Home.dp(a, 6));
+        splp.bottomMargin = Home.dp(a, 8);
+        powerBox.addView(spinner, splp);
 
         TextView powerPill = new TextView(a);
         powerPill.setTextSize(13f);
@@ -332,40 +356,21 @@ final class DnsShieldManager {
         AnimUtil.attachPressSpring(powerPill, 0.94f, 1.03f);
         powerBox.addView(powerPill, new LinearLayout.LayoutParams(-1, -2));
 
-        // Dedicated "Quitar Anuncios" quick modern card
-        LinearLayout antiAdsCard = new LinearLayout(a);
-        antiAdsCard.setOrientation(LinearLayout.HORIZONTAL);
-        antiAdsCard.setGravity(Gravity.CENTER_VERTICAL);
-        antiAdsCard.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
-        antiAdsCard.setBackground(Home.roundedCard(0x2210B981, 0x6610B981, Home.dp(a, 14)));
-        LinearLayout.LayoutParams aalp = new LinearLayout.LayoutParams(-1, -2);
-        aalp.bottomMargin = Home.dp(a, 12);
-        LinearLayout antiInfo = new LinearLayout(a);
-        antiInfo.setOrientation(LinearLayout.VERTICAL);
-        TextView antiTitle = new TextView(a);
-        antiTitle.setText("🚫 Sección Anti-Anuncios Automática");
-        antiTitle.setTextColor(Color.WHITE);
-        antiTitle.setTextSize(13.5f);
-        antiTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        antiInfo.addView(antiTitle);
-        TextView antiSub = new TextView(a);
-        antiSub.setTextColor(0xFFA7F3D0);
-        antiSub.setTextSize(11.5f);
-        antiInfo.addView(antiSub);
-        antiAdsCard.addView(antiInfo, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView antiSwitch = new TextView(a);
-        antiSwitch.setTextSize(11.5f);
-        antiSwitch.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        antiSwitch.setPadding(Home.dp(a, 10), Home.dp(a, 6), Home.dp(a, 10), Home.dp(a, 6));
-        antiAdsCard.addView(antiSwitch);
-        card.addView(antiAdsCard, aalp);
+        // Stats strip (only visible when connected)
+        TextView statsLine = new TextView(a);
+        statsLine.setTextSize(11.5f);
+        statsLine.setTextColor(0xFFA7F3D0);
+        statsLine.setGravity(Gravity.CENTER);
+        statsLine.setPadding(0, Home.dp(a, 8), 0, 0);
+        statsLine.setVisibility(View.GONE);
+        powerBox.addView(statsLine);
 
         TextView guideHead = new TextView(a);
-        guideHead.setText("Elige un servidor DNS (la app te explica para qué sirve cada uno):");
+        guideHead.setText("Servidor DNS");
         guideHead.setTextColor(0xFFCBD5E1);
-        guideHead.setTextSize(12.5f);
+        guideHead.setTextSize(13f);
         guideHead.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        guideHead.setPadding(0, 0, 0, Home.dp(a, 8));
+        guideHead.setPadding(Home.dp(a, 2), 0, 0, Home.dp(a, 8));
         card.addView(guideHead);
 
         LinearLayout presetsCol = new LinearLayout(a);
@@ -375,70 +380,63 @@ final class DnsShieldManager {
         final boolean[] connecting = {false};
         final Runnable[] renderUi = new Runnable[1];
 
-        final java.util.function.Consumer<DnsPreset> runAnimatedConnect = preset -> {
+        final java.util.function.Consumer<DnsPreset> runConnect = preset -> {
             if (connecting[0]) return;
             connecting[0] = true;
             AppAudioEngine.playBoost(powerBox);
-            progressWrap.setVisibility(View.VISIBLE);
-            powerPill.setText("Conectando automáticamente…");
-            progressBar.setProgress(0);
-            progressStep.setText("0% · Iniciando escudo local…");
-
-            ValueAnimator anim = ValueAnimator.ofInt(0, 100);
-            anim.setDuration(1150);
-            anim.setInterpolator(new DecelerateInterpolator());
-            anim.addUpdateListener(va -> {
-                int p = (Integer) va.getAnimatedValue();
-                progressBar.setProgress(p);
-                if (p < 30) {
-                    progressStep.setText(p + "% · Preparando túnel DNS seguro…");
-                } else if (p < 65) {
-                    progressStep.setText(p + "% · Aplicando " + preset.title + " (" + preset.primaryIp + ")…");
-                } else if (p < 95) {
-                    progressStep.setText(p + "% · Activando filtro anti-anuncios automático…");
-                } else {
-                    progressStep.setText("100% · ✓ ¡Escudo activo! Sin ajustes manuales");
-                }
-            });
-            anim.start();
-
-            App.main.postDelayed(() -> activateAutomatically(a, preset, () -> {
+            spinner.setVisibility(View.VISIBLE);
+            powerPill.setText("Conectando…");
+            statusSub.setText("Aplicando " + preset.shortTitle + " con respaldo DoH…");
+            activateAutomatically(a, preset, () -> {
                 connecting[0] = false;
-                AppAudioEngine.playUnlock(powerBox);
-                progressWrap.setVisibility(View.GONE);
+                spinner.setVisibility(View.GONE);
+                if (isVpnActive()) AppAudioEngine.playUnlock(powerBox);
                 renderUi[0].run();
                 if (onChanged != null) onChanged.run();
-            }), 1180);
+            });
         };
 
         renderUi[0] = () -> {
             boolean vpnOn = isVpnActive();
+            String err = lastError();
             DnsPreset cur = activePreset();
             int accent = vpnOn ? cur.accentColor : 0xFF38BDF8;
-            powerBox.setBackground(Home.roundedCard(vpnOn ? 0x1E10B981 : 0xFF11192E, vpnOn ? 0x8810B981 : 0x4438BDF8, Home.dp(a, 16)));
+            powerBox.setBackground(Home.roundedCard(
+                vpnOn ? 0x1E10B981 : 0xFF11192E,
+                vpnOn ? 0x8810B981 : (!err.isEmpty() ? 0x88EF4444 : 0x4438BDF8),
+                Home.dp(a, 16)));
 
             GradientDrawable orb = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 vpnOn ? new int[]{cur.accentColor, 0xFF059669} : new int[]{0xFF1E293B, 0xFF0F172A});
             orb.setShape(GradientDrawable.OVAL);
-            orb.setStroke(Home.dp(a, 2), vpnOn ? 0xFFA7F3D0 : 0x6638BDF8);
+            orb.setStroke(Home.dp(a, 2), vpnOn ? 0xFFA7F3D0 : (!err.isEmpty() ? 0xFFEF4444 : 0x6638BDF8));
             powerBtnWrap.setBackground(orb);
             powerIcon.setColorFilter(vpnOn ? Color.WHITE : 0xFF7DD3FC);
 
-            statusTitle.setText(vpnOn ? ("CONECTADO · " + cur.title) : ("Listo: " + cur.title));
+            statusTitle.setText(vpnOn ? ("Activo · " + cur.shortTitle) : cur.title);
             statusTitle.setTextColor(vpnOn ? 0xFF34D399 : Color.WHITE);
-            statusSub.setText(vpnOn
-                ? ("DNS automático " + cur.primaryIp + " · " + NexusDnsVpnService.queriesTotal.get() + " consultas · " + blockedToday() + " anuncios bloqueados")
-                : "Toca el botón para cambiar el DNS y bloquear anuncios al instante (sin ir a Ajustes)");
+            if (!vpnOn && !err.isEmpty()) {
+                statusSub.setText("Error: " + err);
+                statusSub.setTextColor(0xFFFCA5A5);
+            } else {
+                statusSub.setText(vpnOn
+                    ? (cur.primaryIp + " · DoH activo")
+                    : cur.purpose);
+                statusSub.setTextColor(0xFF94A3B8);
+            }
 
-            powerPill.setText(vpnOn ? "⏹ DESCONECTAR ESCUDO VPN" : ("⚡ ACTIVAR " + cur.title.toUpperCase(java.util.Locale.ROOT)));
+            if (vpnOn) {
+                statsLine.setVisibility(View.VISIBLE);
+                statsLine.setText("Consultas: " + NexusDnsVpnService.queriesTotal.get()
+                    + "  ·  Bloqueados: " + blockedToday()
+                    + "  ·  Caché: " + NexusDnsVpnService.cacheHits.get());
+            } else {
+                statsLine.setVisibility(View.GONE);
+            }
+
+            powerPill.setText(vpnOn ? "Desactivar" : ("Activar " + cur.shortTitle));
             powerPill.setTextColor(vpnOn ? Color.WHITE : 0xFF042F2E);
             powerPill.setBackground(Home.rounded(vpnOn ? 0xFFEF4444 : accent, Home.dp(a, 12)));
-
-            boolean adOn = AdBlock.enabled();
-            antiSub.setText("Filtro DNS + WebView (" + AdBlock.hosts.size() + "+ dominios) · Bloqueados: " + blockedToday());
-            antiSwitch.setText(adOn && vpnOn ? "ACTIVO" : (adOn ? "APP ON" : "OFF"));
-            antiSwitch.setTextColor(adOn ? 0xFF042F2E : 0xFFCBD5E1);
-            antiSwitch.setBackground(Home.rounded(adOn ? 0xFF34D399 : 0xFF1E293B, Home.dp(a, 10)));
 
             presetsCol.removeAllViews();
             for (DnsPreset p : PRESETS) {
@@ -447,11 +445,11 @@ final class DnsShieldManager {
                 row.setOrientation(LinearLayout.VERTICAL);
                 row.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 10));
                 row.setBackground(Home.roundedCard(
-                    selected ? 0x2638BDF8 : 0xFF11192E,
-                    selected ? p.accentColor : 0x24FFFFFF,
-                    Home.dp(a, 13)));
+                    selected ? 0x2238BDF8 : 0xFF11192E,
+                    selected ? p.accentColor : 0x22FFFFFF,
+                    Home.dp(a, 12)));
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                rlp.bottomMargin = Home.dp(a, 8);
+                rlp.bottomMargin = Home.dp(a, 7);
 
                 LinearLayout top = new LinearLayout(a);
                 top.setGravity(Gravity.CENTER_VERTICAL);
@@ -463,7 +461,7 @@ final class DnsShieldManager {
                 top.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 TextView pill = new TextView(a);
-                pill.setText(selected && vpnOn ? "✓ ACTIVO" : p.badge);
+                pill.setText(selected && vpnOn ? "ACTIVO" : p.badge);
                 pill.setTextSize(10f);
                 pill.setTextColor(0xFF04101D);
                 pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -472,22 +470,16 @@ final class DnsShieldManager {
                 top.addView(pill);
                 row.addView(top);
 
-                TextView ips = new TextView(a);
-                ips.setText("IP: " + p.primaryIp + " · " + p.secondaryIp);
-                ips.setTextColor(0xFF7DD3FC);
-                ips.setTextSize(11f);
-                ips.setTypeface(Typeface.MONOSPACE);
-                ips.setPadding(0, Home.dp(a, 3), 0, Home.dp(a, 3));
-                row.addView(ips);
-
                 TextView desc = new TextView(a);
-                desc.setText(p.purpose);
-                desc.setTextColor(0xFFCBD5E1);
-                desc.setTextSize(12f);
+                desc.setText(p.primaryIp + " · " + p.purpose);
+                desc.setTextColor(0xFF94A3B8);
+                desc.setTextSize(11.5f);
+                desc.setMaxLines(2);
+                desc.setPadding(0, Home.dp(a, 3), 0, 0);
                 row.addView(desc);
 
                 AnimUtil.attachPressSpring(row, 0.97f, 1.01f);
-                row.setOnClickListener(v -> runAnimatedConnect.accept(p));
+                row.setOnClickListener(v -> runConnect.accept(p));
                 presetsCol.addView(row, rlp);
             }
         };
@@ -500,24 +492,11 @@ final class DnsShieldManager {
                 renderUi[0].run();
                 if (onChanged != null) onChanged.run();
             } else {
-                runAnimatedConnect.accept(activePreset());
+                runConnect.accept(activePreset());
             }
         };
         powerBtnWrap.setOnClickListener(togglePower);
         powerPill.setOnClickListener(togglePower);
-
-        antiAdsCard.setOnClickListener(v -> {
-            if (isVpnActive() && activePreset().adBlocking && AdBlock.enabled()) {
-                AppAudioEngine.playToggle(v, false);
-                if (App.prefs != null) App.prefs.edit().putBoolean("adblock", false).apply();
-                deactivate(a);
-                renderUi[0].run();
-                if (onChanged != null) onChanged.run();
-            } else {
-                if (App.prefs != null) App.prefs.edit().putBoolean("adblock", true).apply();
-                runAnimatedConnect.accept(PRESETS[0]); // AdGuard DNS automatically
-            }
-        });
 
         renderUi[0].run();
 
@@ -528,6 +507,7 @@ final class DnsShieldManager {
         closeBtn.setTextSize(13.5f);
         closeBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setMinHeight(Home.dp(a, 48));
         closeBtn.setPadding(Home.dp(a, 12), Home.dp(a, 10), Home.dp(a, 12), Home.dp(a, 4));
         closeBtn.setOnClickListener(v -> {
             AppAudioEngine.playTap(v);
@@ -537,7 +517,7 @@ final class DnsShieldManager {
         sv.addView(card);
         dlg.show();
         if (dlg.getWindow() != null) {
-            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
     }
 }

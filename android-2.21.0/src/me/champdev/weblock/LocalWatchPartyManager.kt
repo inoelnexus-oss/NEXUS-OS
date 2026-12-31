@@ -56,6 +56,106 @@ object LocalWatchPartyManager {
 
     enum class MsgType { SYSTEM, TEXT, IMAGE, AUDIO }
 
+    enum class SyncHealth { IDLE, SYNCING, SYNCED, DRIFTING, BUFFERING, RECONNECTING }
+
+    enum class DriftMode { NONE, RATE_NUDGE, HARD_SEEK }
+
+    data class DriftCorrection(
+        val mode: DriftMode,
+        val playbackRate: Float,
+        val driftMs: Long,
+        val health: SyncHealth
+    )
+
+    data class Telemetry(
+        val rttMs: Long = -1L,
+        val clockOffsetMs: Long = 0L,
+        val driftMs: Long = 0L,
+        val health: SyncHealth = SyncHealth.IDLE,
+        val bufferingPeer: String = "",
+        val lastSyncTs: Long = 0L
+    )
+
+    /**
+     * NTP-inspired minimum-RTT clock offset estimator with spike rejection and EMA RTT smoothing.
+     * Thread-safe and pure JVM (unit-testable without Android runtime).
+     */
+    class ClockEstimator(private val maxSamples: Int = 5) {
+        private data class Sample(val rttMs: Long, val offsetMs: Long)
+        private val samples = ArrayDeque<Sample>()
+        private var emaRttMs: Double = -1.0
+        private var currentOffsetMs: Long = 0L
+
+        @Synchronized
+        fun recordSample(clientSendMs: Long, hostTsMs: Long, clientRecvMs: Long): Pair<Long, Long> {
+            val rtt = (clientRecvMs - clientSendMs).coerceIn(0L, 10_000L)
+            val rawOffset = hostTsMs - (clientSendMs + rtt / 2L)
+
+            if (samples.size >= 3) {
+                val sortedRtts = samples.map { it.rttMs }.sorted()
+                val median = sortedRtts[sortedRtts.size / 2].coerceAtLeast(1L)
+                if (rtt > (median * 2.5).toLong() && rtt > 80L) {
+                    // Reject isolated Wi-Fi queuing spike, keep existing offset & lightly nudge RTT
+                    emaRttMs = if (emaRttMs < 0.0) rtt.toDouble() else emaRttMs * 0.90 + rtt * 0.10
+                    return Pair(Math.round(emaRttMs), currentOffsetMs)
+                }
+            }
+
+            samples.addLast(Sample(rtt, rawOffset))
+            while (samples.size > maxSamples) samples.removeFirst()
+
+            // Minimum-RTT sample minimizes asymmetric network delay error
+            val best = samples.minByOrNull { it.rttMs }
+            if (best != null) currentOffsetMs = best.offsetMs
+
+            emaRttMs = if (emaRttMs < 0.0) rtt.toDouble() else emaRttMs * 0.65 + rtt * 0.35
+            return Pair(Math.round(emaRttMs), currentOffsetMs)
+        }
+
+        @Synchronized fun rttMs(): Long = if (emaRttMs < 0.0) -1L else Math.round(emaRttMs)
+        @Synchronized fun offsetMs(): Long = currentOffsetMs
+        @Synchronized fun estimatedHostNow(localNowMs: Long): Long = localNowMs + currentOffsetMs
+
+        @Synchronized
+        fun reset() {
+            samples.clear()
+            emaRttMs = -1.0
+            currentOffsetMs = 0L
+        }
+    }
+
+    @JvmStatic
+    fun computeDriftCorrection(
+        signedDriftMs: Long,
+        baseRate: Float,
+        forceSeek: Boolean,
+        wasNudging: Boolean
+    ): DriftCorrection {
+        val safeBase = baseRate.coerceIn(0.25f, 3.0f)
+        val absDrift = kotlin.math.abs(signedDriftMs)
+        if (forceSeek || absDrift > 900L) {
+            return DriftCorrection(DriftMode.HARD_SEEK, safeBase, signedDriftMs, SyncHealth.SYNCING)
+        }
+        val enterNudge = absDrift > 180L
+        val keepNudge = wasNudging && absDrift > 120L
+        if (enterNudge || keepNudge) {
+            val delta = if (signedDriftMs > 0L) 0.05f else -0.05f
+            val rate = (safeBase + delta).coerceIn(0.5f, 2.5f)
+            return DriftCorrection(DriftMode.RATE_NUDGE, rate, signedDriftMs, SyncHealth.DRIFTING)
+        }
+        return DriftCorrection(DriftMode.NONE, safeBase, signedDriftMs, SyncHealth.SYNCED)
+    }
+
+    @JvmStatic
+    fun computeCompensatedTarget(state: SyncState, localNowMs: Long = System.currentTimeMillis()): Long {
+        val basePos = state.posMs.coerceAtLeast(0L)
+        if (!state.playing) return basePos
+        val hostNow = if (isHostFlag.get()) localNowMs else clockEstimator.estimatedHostNow(localNowMs)
+        val elapsedMs = (hostNow - state.hostTs).coerceIn(0L, 3000L)
+        val rate = state.rate.coerceIn(0.25f, 3.0f)
+        return basePos + (elapsedMs * rate).toLong()
+    }
+
     data class SyncState(
         val action: String, // "play", "pause", "seek", "heartbeat"
         val posMs: Long,
@@ -111,6 +211,7 @@ object LocalWatchPartyManager {
         fun onVideoTransferProgress(fileId: String, receivedBytes: Long, totalBytes: Long, speedBps: Long) {}
         fun onVideoReady(localFile: File, offer: VideoOffer) {}
         fun onVideoTransferError(message: String) {}
+        fun onTelemetryUpdated(telemetry: Telemetry) {}
     }
 
     private class PeerConn(
@@ -121,7 +222,10 @@ object LocalWatchPartyManager {
         val closeAction: () -> Unit
     ) {
         val writeLock = Any()
-        var closed = false
+        @Volatile var closed = false
+        @Volatile var lastRxMs: Long = System.currentTimeMillis()
+        @Volatile var peerBuffering: Boolean = false
+        @Volatile var peerName: String = label
 
         fun sendFrame(headerJson: String, payload: ByteArray): Boolean {
             val jb = headerJson.toByteArray(Charsets.UTF_8)
@@ -178,6 +282,70 @@ object LocalWatchPartyManager {
     @Volatile private var lastVideoOffer: VideoOffer? = null
     @Volatile private var lastHostIp: String = ""
     private val transferGen = AtomicInteger(0)
+    private val clockEstimator = ClockEstimator(5)
+    @Volatile private var currentTelemetry = Telemetry()
+    @Volatile private var lastHeartbeatSentMs = 0L
+    @Volatile private var lastPingSentMs = 0L
+    @Volatile private var lastAnyRxMs = 0L
+    @Volatile private var localBuffering = false
+
+    @JvmStatic fun currentTelemetry(): Telemetry = currentTelemetry
+
+    @JvmStatic fun reportLocalBuffering(buffering: Boolean) {
+        if (localBuffering == buffering) return
+        localBuffering = buffering
+        if (!active.get()) return
+        val json = JSONObject()
+            .put("t", "PEER_BUFFERING")
+            .put("buffering", buffering)
+            .put("sender", localDisplayName.take(32))
+            .toString()
+        broadcastRaw(json, ByteArray(0), exclude = null)
+        refreshTelemetry(healthOverride = if (buffering) SyncHealth.BUFFERING else null)
+    }
+
+    @JvmStatic fun reportSyncDrift(driftMs: Long, health: SyncHealth) {
+        val now = System.currentTimeMillis()
+        currentTelemetry = currentTelemetry.copy(
+            rttMs = clockEstimator.rttMs(),
+            clockOffsetMs = clockEstimator.offsetMs(),
+            driftMs = driftMs,
+            health = if (localBuffering || activeBufferingPeer().isNotEmpty()) SyncHealth.BUFFERING else health,
+            bufferingPeer = if (localBuffering) "Tú" else activeBufferingPeer(),
+            lastSyncTs = now
+        )
+        postTelemetry()
+    }
+
+    private fun activeBufferingPeer(): String {
+        for (p in peers) if (p.peerBuffering) return p.peerName
+        return ""
+    }
+
+    private fun refreshTelemetry(healthOverride: SyncHealth? = null) {
+        val bufWho = if (localBuffering) "Tú" else activeBufferingPeer()
+        val nextHealth = when {
+            !active.get() -> SyncHealth.IDLE
+            healthOverride != null -> healthOverride
+            bufWho.isNotEmpty() -> SyncHealth.BUFFERING
+            peers.isEmpty() -> SyncHealth.IDLE
+            isHostFlag.get() -> SyncHealth.SYNCED
+            currentTelemetry.health == SyncHealth.IDLE -> SyncHealth.SYNCING
+            else -> currentTelemetry.health
+        }
+        currentTelemetry = currentTelemetry.copy(
+            rttMs = clockEstimator.rttMs(),
+            clockOffsetMs = clockEstimator.offsetMs(),
+            health = nextHealth,
+            bufferingPeer = bufWho
+        )
+        postTelemetry()
+    }
+
+    private fun postTelemetry() {
+        val snap = currentTelemetry
+        mainHandler.post { for (l in listeners) l.onTelemetryUpdated(snap) }
+    }
 
     @JvmStatic fun isWifiEnabled(ctx: Context): Boolean {
         return try {
@@ -718,9 +886,13 @@ object LocalWatchPartyManager {
                     closeAction = { sock.close() }
                 )
                 lastHostIp = cleanIp
+                lastAnyRxMs = System.currentTimeMillis()
                 currentRoomLabel = "Conectado · $cleanIp"
                 attachPeer(gen, conn)
                 sendHello(conn)
+                sendPing(conn)
+                startHeartbeat(gen)
+                refreshTelemetry(SyncHealth.SYNCING)
                 postSystemMessage("Conectado por Wi-Fi a $cleanIp")
                 readLoop(gen, conn)
             } catch (t: Throwable) {
@@ -760,9 +932,13 @@ object LocalWatchPartyManager {
                     output = DataOutputStream(BufferedOutputStream(sock.outputStream)),
                     closeAction = { sock.close() }
                 )
+                lastAnyRxMs = System.currentTimeMillis()
                 currentRoomLabel = "Bluetooth · $devLabel"
                 attachPeer(gen, conn)
                 sendHello(conn)
+                sendPing(conn)
+                startHeartbeat(gen)
+                refreshTelemetry(SyncHealth.SYNCING)
                 postSystemMessage("Conectado por Bluetooth a $devLabel")
                 readLoop(gen, conn)
             } catch (t: Throwable) {
@@ -863,6 +1039,12 @@ object LocalWatchPartyManager {
         lastVideoOffer = null
         lastReceivedVideoFile = null
         lastHostIp = ""
+        lastHeartbeatSentMs = 0L
+        lastPingSentMs = 0L
+        lastAnyRxMs = 0L
+        localBuffering = false
+        clockEstimator.reset()
+        currentTelemetry = Telemetry()
         heartbeatExec?.shutdownNow()
         heartbeatExec = null
         try { tcpServer?.close() } catch (_: Throwable) { }
@@ -877,6 +1059,7 @@ object LocalWatchPartyManager {
         for (p in peers) p.close()
         peers.clear()
         postStatus()
+        postTelemetry()
     }
 
     @JvmStatic fun broadcastSync(action: String, posMs: Long, playing: Boolean, rate: Float = 1.0f) {
@@ -1075,11 +1258,45 @@ object LocalWatchPartyManager {
         }
         heartbeatExec = exec
         exec.scheduleAtFixedRate({
-            if (gen != sessionGen.get() || !isHostFlag.get()) return@scheduleAtFixedRate
-            if (peers.isEmpty()) return@scheduleAtFixedRate
-            val st = stateSupplier?.invoke() ?: return@scheduleAtFixedRate
-            broadcastSync("heartbeat", st.first, st.second, 1.0f)
-        }, 2, 2, TimeUnit.SECONDS)
+            if (gen != sessionGen.get() || !active.get()) return@scheduleAtFixedRate
+            val now = System.currentTimeMillis()
+            if (isHostFlag.get()) {
+                // Close stale peers that haven't sent any frame (including PING/HELLO) in > 18s
+                for (p in peers) {
+                    if (now - p.lastRxMs > 18_000L) {
+                        p.close()
+                        peers.remove(p)
+                        postStatus()
+                        postSystemMessage("${p.peerName} perdió la conexión")
+                    }
+                }
+                if (peers.isEmpty()) return@scheduleAtFixedRate
+                val st = stateSupplier?.invoke() ?: return@scheduleAtFixedRate
+                val intervalMs = if (st.second) 1500L else 4000L
+                if (now - lastHeartbeatSentMs >= intervalMs) {
+                    lastHeartbeatSentMs = now
+                    broadcastSync("heartbeat", st.first, st.second, 1.0f)
+                }
+            } else {
+                // Guest continuously measures RTT & clock offset via PING/PONG every 2s
+                if (peers.isEmpty()) return@scheduleAtFixedRate
+                if (now - lastPingSentMs >= 2000L) {
+                    lastPingSentMs = now
+                    for (p in peers) sendPing(p)
+                }
+                if (lastAnyRxMs > 0L && now - lastAnyRxMs > 7500L) {
+                    refreshTelemetry(SyncHealth.RECONNECTING)
+                }
+            }
+        }, 500L, 500L, TimeUnit.MILLISECONDS)
+    }
+
+    private fun sendPing(conn: PeerConn) {
+        val json = JSONObject()
+            .put("t", "PING")
+            .put("clientSendMs", System.currentTimeMillis())
+            .toString()
+        conn.sendFrame(json, ByteArray(0))
     }
 
     private fun sendImmediateSnapshot(conn: PeerConn) {
@@ -1134,12 +1351,58 @@ object LocalWatchPartyManager {
     }
 
     private fun handleIncoming(obj: JSONObject, rawHeader: String, payload: ByteArray, from: PeerConn) {
+        val nowMs = System.currentTimeMillis()
+        from.lastRxMs = nowMs
+        lastAnyRxMs = nowMs
         when (obj.optString("t")) {
             "HELLO" -> {
+                val nm = obj.optString("name", "").trim()
+                if (nm.isNotEmpty()) from.peerName = nm.take(32)
                 val title = obj.optString("title", "")
                 if (title.isNotEmpty() && !isHostFlag.get()) {
                     currentTitle = title
                 }
+            }
+            "PING" -> {
+                val clientSendMs = obj.optLong("clientSendMs", 0L)
+                if (clientSendMs > 0L) {
+                    val pong = JSONObject()
+                        .put("t", "PONG")
+                        .put("clientSendMs", clientSendMs)
+                        .put("hostTs", nowMs)
+                        .toString()
+                    from.sendFrame(pong, ByteArray(0))
+                }
+            }
+            "PONG" -> {
+                if (isHostFlag.get()) return
+                val clientSendMs = obj.optLong("clientSendMs", 0L)
+                val hostTs = obj.optLong("hostTs", 0L)
+                if (clientSendMs > 0L && hostTs > 0L) {
+                    val (rtt, offset) = clockEstimator.recordSample(clientSendMs, hostTs, nowMs)
+                    val cur = currentTelemetry
+                    val nextHealth = if (cur.health == SyncHealth.RECONNECTING || cur.health == SyncHealth.IDLE) {
+                        SyncHealth.SYNCING
+                    } else {
+                        cur.health
+                    }
+                    currentTelemetry = cur.copy(
+                        rttMs = rtt,
+                        clockOffsetMs = offset,
+                        health = nextHealth
+                    )
+                    postTelemetry()
+                }
+            }
+            "PEER_BUFFERING" -> {
+                val buf = obj.optBoolean("buffering", false)
+                val who = obj.optString("sender", from.peerName).take(32)
+                from.peerBuffering = buf
+                if (who.isNotEmpty()) from.peerName = who
+                if (isHostFlag.get()) {
+                    broadcastRaw(rawHeader, ByteArray(0), exclude = from)
+                }
+                refreshTelemetry()
             }
             "VIDEO_OFFER" -> {
                 if (isHostFlag.get()) return
@@ -1162,7 +1425,7 @@ object LocalWatchPartyManager {
                 }
             }
             "VIDEO_READY" -> {
-                val who = obj.optString("sender", from.label).take(32)
+                val who = obj.optString("sender", from.peerName).take(32)
                 postSystemMessage("$who ya tiene el video listo y sincronizado")
                 if (isHostFlag.get()) {
                     sendImmediateSnapshot(from)

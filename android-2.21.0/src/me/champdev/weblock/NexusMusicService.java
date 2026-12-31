@@ -1061,7 +1061,12 @@ public class NexusMusicService extends Service {
             }
         };
         try {
-            registerReceiver(noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                noisyReceiver,
+                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            );
         } catch (Throwable ignored) { }
     }
 

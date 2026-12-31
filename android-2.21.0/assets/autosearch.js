@@ -1,13 +1,43 @@
 ((q, year, pickOnly) => {
-  // Opens the title's own page on a site we have no address pattern for: a link on the page that names the title
-  // (a card on the home page, or a search result) is pressed; else the site's search box is found (opening it first if it
-  // hides behind a search icon), the title typed and Enter pressed, and the results are watched for the title.
   const norm = s => (s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
   const want = norm(q);
-  // (letters of every script are kept: a title in Hindi or Korean used to come out empty, and then any link with no Latin text "matched")
   if (!want) return;
-  // Score a link: 3 = its name is the title, 2 = the title and a year ("Anora (2024)"), +1 = the right year is there too.
-  // ponytail: names only; a remake with the same name and no year shown can win, a wrong show is still one tap away from Back
+
+  const isChallenge = () => {
+    const t = (document.title || '').toLowerCase();
+    const u = (location.href || '').toLowerCase();
+    if (u.includes('challenges.cloudflare.com') || u.includes('/cdn-cgi/l/chk_captcha') || u.includes('/sorry/index')) return true;
+    if (t.startsWith('just a moment') || t.startsWith('attention required') || t.includes('un momento') || t.includes('verify you are human') || t.includes('ddos-guard') || t.includes('security check')) return true;
+    return !!document.querySelector('iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"],.cf-turnstile,.g-recaptcha,.h-captcha,#challenge-form,#cf-challenge-running,#px-captcha');
+  };
+
+  const looksEmptyResults = () => {
+    if (isChallenge()) return false;
+    const body = document.body ? (document.body.innerText || '').toLowerCase() : '';
+    if (!body || body.length < 15) return false;
+    const patterns = [
+      'no se encontraron resultados',
+      'no hay resultados',
+      'sin resultados',
+      '0 resultados',
+      'no hemos encontrado',
+      'tu busqueda no produjo resultados',
+      'tu búsqueda no produjo resultados',
+      'no results found',
+      'nothing found',
+      '0 results',
+      'no matching results',
+      'no movies found',
+      'no anime found',
+      'no posts matched',
+      'did not match any documents',
+      'we couldn\'t find',
+      'could not find any',
+      'no items found'
+    ];
+    return patterns.some(p => body.includes(p));
+  };
+
   const pick = () => {
     let best = null, top = 0;
     for (const a of document.querySelectorAll('a[href]')) {
@@ -24,24 +54,42 @@
     }
     return top >= 2 ? best : null;
   };
-  // Some sites ignore a click from a script (they listen for a real tap): then go to the link's address
+
   const open = a => {
     if (window.AnantPlay && AnantPlay.picked) AnantPlay.picked();
     const before = location.href;
     a.click();
     setTimeout(() => { if (location.href === before) location.href = a.href; }, 1200);
   };
+
   const watch = () => {
-    let k = 0;
+    let k = 0, emptyTicks = 0;
     const t = setInterval(() => {
+      if (isChallenge()) return; // pause silently while user solves captcha
       const a = pick();
-      if (a) { clearInterval(t); open(a); }
-      else if (++k > 80) clearInterval(t);   // 40 s: some sites take a while to answer a search
+      if (a) { clearInterval(t); open(a); return; }
+      if (k >= 5 && looksEmptyResults()) {
+        if (++emptyTicks >= 2) {
+          clearInterval(t);
+          if (window.AnantPlay && AnantPlay.noResults) AnantPlay.noResults(q);
+          return;
+        }
+      } else {
+        emptyTicks = 0;
+      }
+      if (++k > 80) clearInterval(t);
     }, 500);
   };
-  if (pickOnly) { watch(); return; }
+
+  if (pickOnly) {
+    if (isChallenge()) return;
+    watch();
+    return;
+  }
+  if (isChallenge()) return;
   if (window.__fpQ === q) return;
   window.__fpQ = q;
+
   const visible = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 30 && r.height > 12 && s.visibility != 'hidden' && s.display != 'none'; };
   const label = e => [e.placeholder, e.name, e.id, e.getAttribute('aria-label'), e.title, typeof e.className == 'string' ? e.className : (e.className && e.className.baseVal) || ''].join(' ');
   const field = () => [...document.querySelectorAll('input')].find(i => !/^(hidden|checkbox|radio|button|submit|file|password|email|number|date)$/.test(i.type) && visible(i) && (i.type == 'search' || /search|find|title|movie|show|query|\bq\b/i.test(label(i))));
@@ -54,15 +102,16 @@
     if (i.form && i.form.requestSubmit) try { i.form.requestSubmit(); } catch (e) { }
     if (window.AnantPlay && AnantPlay.searched) AnantPlay.searched();
   };
-  const now = pick();   // already on the home page (Trending, Popular): no need to search
+
+  const now = pick();
   if (now) { if (window.AnantPlay) AnantPlay.searched(); open(now); return; }
-  watch();   // live results on the same page; a results page that loads anew gets this script again (pick only)
+  watch();
   let n = 0, opened = false;
   const timer = setInterval(() => {
+    if (isChallenge()) return;
     const i = field();
     if (i) { clearInterval(timer); type(i); return; }
     if (n++ > 2 && !opened) {
-      // The search icon is often a bare svg (class "lucide-search") inside a button: click the button around it
       const b = [...document.querySelectorAll('button,a,[role=button],svg,div,span')].find(e => /search/i.test(label(e)) && e.children.length < 6 && (() => { const t = e.closest('button,a,[role=button]') || e, r = t.getBoundingClientRect(); return r.width > 14 && r.height > 14; })());
       if (b) { opened = true; (b.closest('button,a,[role=button]') || b).click(); }
     }

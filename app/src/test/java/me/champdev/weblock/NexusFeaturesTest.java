@@ -117,7 +117,7 @@ public class NexusFeaturesTest {
     // 1. Smart Features (#5 MUST be disabled by default and toggleable; Auto-delete watched MUST start OFF)
     @Test
     public void smartFeatures_disabledByDefault_andToggleable() {
-        assertFalse("Auto-Trailers MUST be false by default", SmartFeatures.isAutoTrailersEnabled());
+        assertTrue("Auto-Trailers MUST be true by default", SmartFeatures.isAutoTrailersEnabled());
         assertFalse("Smart Downloads MUST be false by default", SmartFeatures.isSmartDownloadsEnabled());
         assertTrue("Wi-Fi only default true", SmartFeatures.isWifiOnly());
         assertFalse("Auto-delete watched MUST be false by default", SmartFeatures.isAutoDeleteWatched());
@@ -804,7 +804,7 @@ public class NexusFeaturesTest {
     // 16. Chrome Video Auto-Open Interceptor & URL Extraction
     @Test
     public void chromeHandoff_extractsActionViewAndShareUrls_andDetectsDirectStreams() {
-        assertFalse("Chrome auto-open starts off", SmartFeatures.isChromeVideoAutoOpen());
+        assertTrue("Chrome auto-open starts on", SmartFeatures.isChromeVideoAutoOpen());
 
         android.content.Intent viewIn = new android.content.Intent(android.content.Intent.ACTION_VIEW,
             android.net.Uri.parse("https://cdn.example.com/movie/master.m3u8?token=xyz"));

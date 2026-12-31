@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,21 +63,31 @@ fun Modifier.nexusTvFocusBorder(
     shape: Shape = RoundedCornerShape(12.dp),
     focusColor: Color = Color(0xFF38BDF8),
     focusedBorderWidth: Dp = 2.5.dp,
-    focusedScale: Float = 1.02f,
+    focusedScale: Float = 1.03f,
     matchChildFocus: Boolean = false
 ): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (focused) focusedScale else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "tv_focus_scale"
+    )
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "tv_focus_alpha"
     )
     this
         .scale(scale)
         .onFocusChanged { focused = if (matchChildFocus) it.hasFocus else it.isFocused }
         .then(
-            if (focused) {
-                Modifier.border(focusedBorderWidth, focusColor, shape)
+            if (borderAlpha > 0.01f) {
+                Modifier
+                    .background(focusColor.copy(alpha = 0.10f * borderAlpha), shape)
+                    .border(focusedBorderWidth, focusColor.copy(alpha = borderAlpha), shape)
             } else {
                 Modifier
             }

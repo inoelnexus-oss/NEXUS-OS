@@ -138,7 +138,7 @@
         <activity android:name=".ChromeVideoActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <activity-alias android:name=".ChromeVideoAlias" android:targetActivity=".ChromeVideoActivity"
-            android:label="NEXUS Player" android:enabled="false" android:exported="true">
+            android:label="NEXUS Player" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>

@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <color name="icon_bg">#051429</color>
+    <color name="icon_bg">#08142A</color>
     <color name="app_bg">#070B14</color>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/app_bg</item>

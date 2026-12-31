@@ -55,6 +55,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -161,6 +162,7 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
     private TextView roomRoleBadge;
     private TextView roomPeersTv;
     private TextView roomNetPill;
+    private TextView roomSyncPill;
     private TextView roomIpTv;
     private TextView changeVideoBtn;
     private TextView leaveRoomBtn;
@@ -180,6 +182,8 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
     private boolean controlsVisible = true;
     private boolean isSeeking = false;
     private boolean suppressSync = false;
+    private boolean isRateNudging = false;
+    private float appliedRate = 1.0f;
     private int videoWidth = 16;
     private int videoHeight = 9;
     private boolean hasPendingRoomStart = false;
@@ -277,7 +281,7 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
             IntentFilter f = new IntentFilter();
             f.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
             f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
-            registerReceiver(hwReceiver, f);
+            ContextCompat.registerReceiver(this, hwReceiver, f, ContextCompat.RECEIVER_EXPORTED);
             hwReceiverRegistered = true;
         }
     }
@@ -755,6 +759,13 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
         npLp.leftMargin = dp(6);
         infoRow1.addView(roomNetPill, npLp);
+
+        roomSyncPill = label("En espera", 10f, MUTED, true);
+        roomSyncPill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        roomSyncPill.setBackground(roundRect(SURFACE_ALT, BORDER, dp(8)));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(-2, -2);
+        spLp.leftMargin = dp(6);
+        infoRow1.addView(roomSyncPill, spLp);
         infoBar.addView(infoRow1);
 
         LinearLayout infoRow2 = new LinearLayout(this);
@@ -897,7 +908,9 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
         player = new ExoPlayer.Builder(this).build();
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int playbackState) {
-                bufferingSpinner.setVisibility(playbackState == Player.STATE_BUFFERING && videoReady ? View.VISIBLE : View.GONE);
+                boolean buffering = playbackState == Player.STATE_BUFFERING && videoReady;
+                bufferingSpinner.setVisibility(buffering ? View.VISIBLE : View.GONE);
+                LocalWatchPartyManager.reportLocalBuffering(buffering);
                 if (playbackState == Player.STATE_READY && videoReady && pendingSync != null) {
                     LocalWatchPartyManager.SyncState st = pendingSync;
                     pendingSync = null;
@@ -1461,6 +1474,8 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
                 }
                 videoReady = false;
                 pendingSync = null;
+                isRateNudging = false;
+                appliedRate = 1.0f;
                 LocalWatchPartyManager.leave();
                 if (isFullscreen) setFullscreen(false);
                 showLobbyUi();
@@ -1493,23 +1508,112 @@ public class WatchPartyActivity extends Activity implements LocalWatchPartyManag
         if (player == null || st == null || suppressSync) return;
         suppressSync = true;
         try {
-            long target = Math.max(0L, st.getPosMs());
-            long drift = Math.abs(player.getCurrentPosition() - target);
-            if ("seek".equals(st.getAction()) || drift > 1200L) {
-                player.seekTo(target);
-            }
-            if ("play".equals(st.getAction()) && !player.isPlaying()) {
-                player.play();
-            } else if ("pause".equals(st.getAction()) && player.isPlaying()) {
-                player.pause();
-            } else if ("heartbeat".equals(st.getAction())) {
-                if (st.getPlaying() && !player.isPlaying()) player.play();
-                else if (!st.getPlaying() && player.isPlaying()) player.pause();
+            long target = LocalWatchPartyManager.computeCompensatedTarget(st, System.currentTimeMillis());
+            long currentPos = Math.max(0L, player.getCurrentPosition());
+            long signedDrift = target - currentPos;
+            boolean forceSeek = "seek".equals(st.getAction());
+            boolean shouldPlay = "play".equals(st.getAction())
+                || ("heartbeat".equals(st.getAction()) && st.getPlaying())
+                || (forceSeek && st.getPlaying());
+
+            if (!shouldPlay) {
+                if (player.isPlaying()) player.pause();
+                if (Math.abs(signedDrift) > 250L || forceSeek) {
+                    player.seekTo(target);
+                }
+                if (appliedRate != 1.0f) {
+                    player.setPlaybackParameters(new PlaybackParameters(1.0f));
+                    appliedRate = 1.0f;
+                }
+                isRateNudging = false;
+                LocalWatchPartyManager.reportSyncDrift(0L, LocalWatchPartyManager.SyncHealth.SYNCED);
+            } else {
+                LocalWatchPartyManager.DriftCorrection corr = LocalWatchPartyManager.computeDriftCorrection(
+                    signedDrift, st.getRate(), forceSeek, isRateNudging
+                );
+                if (corr.getMode() == LocalWatchPartyManager.DriftMode.HARD_SEEK) {
+                    player.seekTo(target);
+                    if (appliedRate != corr.getPlaybackRate()) {
+                        player.setPlaybackParameters(new PlaybackParameters(corr.getPlaybackRate()));
+                        appliedRate = corr.getPlaybackRate();
+                    }
+                    isRateNudging = false;
+                } else if (corr.getMode() == LocalWatchPartyManager.DriftMode.RATE_NUDGE) {
+                    if (Math.abs(appliedRate - corr.getPlaybackRate()) > 0.005f) {
+                        player.setPlaybackParameters(new PlaybackParameters(corr.getPlaybackRate()));
+                        appliedRate = corr.getPlaybackRate();
+                    }
+                    isRateNudging = true;
+                } else {
+                    if (Math.abs(appliedRate - corr.getPlaybackRate()) > 0.005f) {
+                        player.setPlaybackParameters(new PlaybackParameters(corr.getPlaybackRate()));
+                        appliedRate = corr.getPlaybackRate();
+                    }
+                    isRateNudging = false;
+                }
+                if (!player.isPlaying()) player.play();
+                LocalWatchPartyManager.reportSyncDrift(signedDrift, corr.getHealth());
             }
             updatePlayPauseIcon();
         } finally {
             suppressSync = false;
         }
+    }
+
+    @Override
+    public void onTelemetryUpdated(@NonNull LocalWatchPartyManager.Telemetry t) {
+        updateSyncPill(t);
+    }
+
+    private void updateSyncPill(LocalWatchPartyManager.Telemetry t) {
+        if (roomSyncPill == null || t == null) return;
+        String rttPart = t.getRttMs() >= 0L ? " · " + t.getRttMs() + " ms" : "";
+        String label;
+        int fg;
+        int bg;
+        int stroke;
+        switch (t.getHealth()) {
+            case SYNCED:
+                label = "Sincronizado" + rttPart;
+                fg = 0xFF86EFAC;
+                bg = 0xFF14532D;
+                stroke = 0x5522C55E;
+                break;
+            case DRIFTING:
+                label = "Ajustando" + rttPart;
+                fg = 0xFFFDE68A;
+                bg = 0xFF451A03;
+                stroke = 0x55F59E0B;
+                break;
+            case SYNCING:
+                label = "Sincronizando" + rttPart;
+                fg = 0xFF7DD3FC;
+                bg = 0xFF0C4A6E;
+                stroke = 0x5538BDF8;
+                break;
+            case BUFFERING:
+                String who = t.getBufferingPeer();
+                label = who.isEmpty() ? "Bufereando…" : "Bufereando: " + who;
+                fg = 0xFFFDE68A;
+                bg = 0xFF451A03;
+                stroke = 0x55F59E0B;
+                break;
+            case RECONNECTING:
+                label = "Reconectando…";
+                fg = 0xFFFCA5A5;
+                bg = 0xFF450A0A;
+                stroke = 0x55EF4444;
+                break;
+            default:
+                label = rttPart.isEmpty() ? "En espera" : "Sala" + rttPart;
+                fg = MUTED;
+                bg = SURFACE_ALT;
+                stroke = BORDER;
+                break;
+        }
+        roomSyncPill.setText(label);
+        roomSyncPill.setTextColor(fg);
+        roomSyncPill.setBackground(roundRect(bg, stroke, dp(8)));
     }
 
     @Override

@@ -6,6 +6,7 @@
     <string name="home_tab_sports">Sports</string>
     <string name="home_tab_anime">Anime</string>
     <string name="home_tab_iptv">IPTV</string>
+    <string name="home_tab_nodos">Nodes</string>
     <string name="home_tab_settings">Settings</string>
     <string name="home_continue_watching">Continue watching</string>
     <string name="home_favorites_heart">"♥  Favorites"</string>

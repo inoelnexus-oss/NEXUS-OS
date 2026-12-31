@@ -169,6 +169,18 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         app = this;
+        final Thread.UncaughtExceptionHandler prevHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                java.io.File out = new java.io.File(getFilesDir(), "last_crash.txt");
+                try (java.io.FileWriter fw = new java.io.FileWriter(out, false)) {
+                    fw.write(new java.util.Date() + "\nThread: " + t.getName() + "\n" + sw);
+                }
+            } catch (Throwable ignored) { }
+            if (prevHandler != null) prevHandler.uncaughtException(t, e);
+        });
         System.setProperty("http.keepAlive", "true");
         System.setProperty("http.maxConnections", "12");
         prefs = getSharedPreferences("fmhyplay", MODE_PRIVATE);   // the name from before the rename: changing it would wipe everyone's settings
@@ -195,6 +207,17 @@ public class App extends Application {
         // Default to showing content from all countries globally unless user chooses otherwise afterwards
         if (!prefs.getBoolean("globalRegionV1", false)) {
             prefs.edit().putString("region", "-").putBoolean("globalRegionV1", true).apply();
+        }
+
+        // Default Smart Features: Auto-Trailers, Chrome → NEXUS Player, and Wi-Fi-only Smart Downloads ON
+        if (!prefs.contains(SmartFeatures.PREF_AUTO_TRAILERS)) {
+            prefs.edit().putBoolean(SmartFeatures.PREF_AUTO_TRAILERS, true).apply();
+        }
+        if (!prefs.contains(SmartFeatures.PREF_SMART_WIFI_ONLY)) {
+            prefs.edit().putBoolean(SmartFeatures.PREF_SMART_WIFI_ONLY, true).apply();
+        }
+        if (!prefs.contains(SmartFeatures.PREF_CHROME_AUTO_OPEN)) {
+            SmartFeatures.setChromeVideoAutoOpen(this, true);
         }
 
         Profiles.current();

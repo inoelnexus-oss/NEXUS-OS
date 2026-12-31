@@ -823,23 +823,23 @@ public class Home extends Activity {
             boolean autoDel = SmartFeatures.isAutoDeleteWatched();
             boolean chromeAuto = SmartFeatures.isChromeVideoAutoOpen();
 
-            root.addView(smartRow("Auto-Tráilers sin anuncios", "Reproduce tráiler rápido en la ficha del título", autoTr, () -> {
+            root.addView(smartRow("Auto-Tráilers sin anuncios", "Vista previa en ventana dentro de cada título", autoTr, () -> {
                 SmartFeatures.setAutoTrailersEnabled(!autoTr);
                 render[0].run();
             }));
-            root.addView(smartRow("Smart Downloads (Sgte capítulo)", "Pre-descarga el siguiente episodio al 85%", smartDl, () -> {
+            root.addView(smartRow("Smart Downloads", "Pre-descarga el siguiente episodio al 85%", smartDl, () -> {
                 SmartFeatures.setSmartDownloadsEnabled(!smartDl);
                 render[0].run();
             }));
-            root.addView(smartRow("Smart Downloads solo en Wi-Fi", "Evita gastar datos móviles", wifiOnly, () -> {
+            root.addView(smartRow("Solo en Wi-Fi", "Evita consumo de datos móviles", wifiOnly, () -> {
                 SmartFeatures.setWifiOnly(!wifiOnly);
                 render[0].run();
             }));
-            root.addView(smartRow("Auto-borrar video ya visto", "DESACTIVADO por defecto: elimínalos solo si tú lo activas", autoDel, () -> {
+            root.addView(smartRow("Auto-borrar visto", "Opcional · desactivado por defecto", autoDel, () -> {
                 SmartFeatures.setAutoDeleteWatched(!autoDel);
                 render[0].run();
             }));
-            root.addView(smartRow("Chrome → Reproductor NEXUS", "Abre videos compartidos o enlaces directos desde Google Chrome", chromeAuto, () -> {
+            root.addView(smartRow("Chrome → NEXUS", "Abre videos compartidos desde Chrome", chromeAuto, () -> {
                 SmartFeatures.setChromeVideoAutoOpen(this, !chromeAuto);
                 render[0].run();
             }));
@@ -1002,6 +1002,7 @@ public class Home extends Activity {
             case 4: catalogTab("series", Cats.ANIME, ""); break;
             case TAB_MANGAS: mangasTab(); break;
             case TAB_IPTV: iptvTab(); break;
+            case TAB_NODOS: NodeUi.buildNodosTab(this, col); break;
             default: settingsTab();
         }
         View first = firstCard;
@@ -1422,12 +1423,12 @@ public class Home extends Activity {
 
     // ---- tabs ----
 
-    static final int TAB_MOVIES = 1, TAB_SPORTS = 3, TAB_MANGAS = 5, TAB_IPTV = 6, SETTINGS = 7;
+    static final int TAB_MOVIES = 1, TAB_SPORTS = 3, TAB_MANGAS = 5, TAB_IPTV = 6, TAB_NODOS = 7, SETTINGS = 8;
     static final int[] TABS = {R.string.home_tab_home, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
-        R.string.home_tab_mangas, R.string.home_tab_iptv, R.string.home_tab_settings};
+        R.string.home_tab_mangas, R.string.home_tab_iptv, R.string.home_tab_nodos, R.string.home_tab_settings};
     final List<TextView> tabViews = new ArrayList<>();
     static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle,
-        R.drawable.ic_book, R.drawable.ic_live, R.drawable.ic_settings};
+        R.drawable.ic_book, R.drawable.ic_live, R.drawable.ic_extension, R.drawable.ic_settings};
     static int tab;
     static final Map<Integer, String> genres = new HashMap<>();
     static String focusGenre;
@@ -3489,8 +3490,8 @@ public class Home extends Activity {
         TextView vpnDnsVal = new TextView(this);
         boolean vpnDnsOn = DnsShieldManager.isVpnActive();
         DnsShieldManager.DnsPreset dnsPreset = DnsShieldManager.selectedPreset();
-        secBox.addView(settingRow(R.drawable.ic_shield_check, "🛡️ Escudo VPN · DNS Anti-Anuncios",
-            "Elige AdGuard, Cloudflare, Google o Quad9 con explicación y activación automática en 1 toque",
+        secBox.addView(settingRow(R.drawable.ic_shield_check, "Escudo VPN · DNS Anti-Anuncios",
+            "AdGuard, Cloudflare, Google o Quad9 (UDP + DoH)",
             vpnDnsVal, v -> {
                 AppAudioEngine.playTap(v);
                 DnsShieldManager.showDialog(this, () -> {
@@ -3499,13 +3500,13 @@ public class Home extends Activity {
                     rebuild();
                 });
             }));
-        vpnDnsVal.setText(vpnDnsOn ? ("🛡️ " + dnsPreset.title) : dnsPreset.title);
+        vpnDnsVal.setText(vpnDnsOn ? dnsPreset.shortTitle : dnsPreset.shortTitle);
         vpnDnsVal.setTextColor(vpnDnsOn ? GREEN : ACCENT_LIGHT);
 
         TextView bgmVal = new TextView(this);
         boolean bgmOn = AppAudioEngine.isBgmEnabled();
-        secBox.addView(settingRow(R.drawable.ic_p_volume, "🎵 Música de fondo suave",
-            "Ambiente suave al explorar la app; se detiene sola al reproducir video, serie o película",
+        secBox.addView(settingRow(R.drawable.ic_p_volume, "Música de fondo",
+            "Se pausa al reproducir video",
             bgmVal, v -> {
                 boolean next = !bgmOn;
                 AppAudioEngine.setBgmEnabled(next);
@@ -3517,8 +3518,8 @@ public class Home extends Activity {
 
         TextView sfxVal = new TextView(this);
         boolean sfxOn = AppAudioEngine.isSfxEnabled();
-        secBox.addView(settingRow(R.drawable.ic_sparkle, "🔊 Sonidos y gestos modernos",
-            "Efectos divertidos al tocar botones, deslizar pestañas y hacer gestos en el reproductor",
+        secBox.addView(settingRow(R.drawable.ic_sparkle, "Sonidos de interfaz",
+            "Efectos en botones y pestañas",
             sfxVal, v -> {
                 boolean next = !sfxOn;
                 AppAudioEngine.setSfxEnabled(next);
@@ -3786,7 +3787,7 @@ public class Home extends Activity {
         TextView trailerVal = new TextView(this);
         boolean autoTrailers = SmartFeatures.isAutoTrailersEnabled();
         secBox.addView(settingRow(R.drawable.ic_movie, "Auto-Tráilers sin anuncios",
-            "Muestra un tráiler rápido en la ficha del título (Desactivado por defecto)", trailerVal, v -> {
+            "Vista previa en ventana dentro de cada título", trailerVal, v -> {
                 SmartFeatures.setAutoTrailersEnabled(!autoTrailers);
                 rebuild();
             }));
@@ -3795,8 +3796,8 @@ public class Home extends Activity {
 
         TextView smartDlVal = new TextView(this);
         boolean smartDl = SmartFeatures.isSmartDownloadsEnabled();
-        secBox.addView(settingRow(R.drawable.ic_download, "Smart Downloads (Siguiente episodio)",
-            "Pre-descarga el siguiente capítulo al llegar al 85% (Desactivado por defecto)", smartDlVal, v -> {
+        secBox.addView(settingRow(R.drawable.ic_download, "Smart Downloads",
+            "Pre-descarga el siguiente episodio al 85%", smartDlVal, v -> {
                 SmartFeatures.setSmartDownloadsEnabled(!smartDl);
                 rebuild();
             }));
@@ -3805,8 +3806,8 @@ public class Home extends Activity {
 
         TextView wifiOnlyVal = new TextView(this);
         boolean wifiOnly = SmartFeatures.isWifiOnly();
-        secBox.addView(settingRow(R.drawable.ic_shield_check, "Smart Downloads solo en Wi-Fi",
-            "Evita consumo de datos móviles al pre-descargar episodios", wifiOnlyVal, v -> {
+        secBox.addView(settingRow(R.drawable.ic_shield_check, "Solo en Wi-Fi",
+            "Evita consumo de datos móviles", wifiOnlyVal, v -> {
                 SmartFeatures.setWifiOnly(!wifiOnly);
                 rebuild();
             }));
@@ -3815,8 +3816,8 @@ public class Home extends Activity {
 
         TextView autoDelVal = new TextView(this);
         boolean autoDel = SmartFeatures.isAutoDeleteWatched();
-        secBox.addView(settingRow(R.drawable.ic_delete, "Auto-borrar episodio ya visto",
-            "Desactivado por defecto: activa si deseas borrar el episodio anterior visto", autoDelVal, v -> {
+        secBox.addView(settingRow(R.drawable.ic_delete, "Auto-borrar visto",
+            "Opcional · desactivado por defecto", autoDelVal, v -> {
                 SmartFeatures.setAutoDeleteWatched(!autoDel);
                 rebuild();
             }));
@@ -3825,8 +3826,8 @@ public class Home extends Activity {
 
         TextView chromeAutoVal = new TextView(this);
         boolean chromeAuto = SmartFeatures.isChromeVideoAutoOpen();
-        secBox.addView(settingRow(R.drawable.ic_language, "Chrome → Reproductor NEXUS",
-            "Abre automáticamente videos y enlaces compartidos desde Chrome en NEXUS", chromeAutoVal, v -> ChromeVideoActivity.showConfigDialog(this)));
+        secBox.addView(settingRow(R.drawable.ic_language, "Chrome → NEXUS",
+            "Abre videos compartidos desde Chrome", chromeAutoVal, v -> ChromeVideoActivity.showConfigDialog(this)));
         chromeAutoVal.setText(App.t(chromeAuto ? R.string.home_on : R.string.home_off));
         chromeAutoVal.setTextColor(chromeAuto ? GREEN : MUTED);
 
@@ -5005,31 +5006,58 @@ public class Home extends Activity {
         return lp;
     }
 
-    // Focus = a white ring and a lift; cards also grow a little (rows keep slack for it), wide rows only get the ring
+    // Focus = crisp dual-stroke luminous ring, subtle elevation lift (keeps LinearLayout order intact), and smooth reveal on Android TV
     void focusable(View v, int radius) {
         v.setFocusable(true);
         v.setClickable(true);
-        GradientDrawable ring = new GradientDrawable();
-        ring.setCornerRadius(radius);
-        ring.setStroke(dp(App.tv ? 3 : 2), Color.WHITE);
+        v.setDefaultFocusHighlightEnabled(false);
+
+        GradientDrawable outerGlow = new GradientDrawable();
+        outerGlow.setCornerRadius(radius);
+        outerGlow.setColor(App.tv ? 0x1838BDF8 : 0x00000000);
+        outerGlow.setStroke(dp(App.tv ? 4 : 2), App.tv ? ACCENT_LIGHT : Color.WHITE);
+
+        GradientDrawable innerCrisp = new GradientDrawable();
+        innerCrisp.setCornerRadius(Math.max(0, radius - dp(1)));
+        innerCrisp.setColor(Color.TRANSPARENT);
+        innerCrisp.setStroke(dp(App.tv ? 2 : 1), Color.WHITE);
+
+        android.graphics.drawable.Drawable ring = App.tv
+            ? new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{outerGlow, innerCrisp})
+            : outerGlow;
+        if (ring instanceof android.graphics.drawable.LayerDrawable) {
+            int inset = dp(2);
+            ((android.graphics.drawable.LayerDrawable) ring).setLayerInset(1, inset, inset, inset, inset);
+        }
+
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused}, ring);
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, rounded(Color.WHITE, radius)));
+        states.addState(new int[]{android.R.attr.state_selected}, innerCrisp);
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x3338BDF8), states, rounded(Color.WHITE, radius)));
         v.setOnFocusChangeListener((view, has) -> {
-            // not a text box, and not a view focused before it has a size (width 0 passed as "small": the search box grew off the screen)
-            // only cards on the page grow: the rail's buttons keep their size (grown, the rail cut their rings)
+            // Only cards on the page grow (avoid clipping rail icons or expanding EditTexts before layout)
             boolean card = false;
             for (android.view.ViewParent q = view.getParent(); q != null && !card; q = q.getParent()) card = q == col;
-            float s = has && card && !(view instanceof EditText) && view.getWidth() > 0 && view.getWidth() < dp(330) ? 1.05f : 1f;
-            view.animate().scaleX(s).scaleY(s).translationZ(has ? dp(8) : 0).setDuration(120).start();
+            boolean canScale = has && card && !(view instanceof EditText) && view.getWidth() > 0 && view.getWidth() < dp(360);
+            float targetScale = canScale ? (App.tv ? 1.07f : 1.04f) : 1f;
+            float targetZ = has ? dp(App.tv ? 12 : 8) : 0f;
+            view.animate()
+                .scaleX(targetScale)
+                .scaleY(targetScale)
+                .translationZ(targetZ)
+                .setDuration(has ? 140 : 100)
+                .setInterpolator(has
+                    ? new android.view.animation.OvershootInterpolator(1.1f)
+                    : new android.view.animation.DecelerateInterpolator())
+                .start();
             if (has) view.post(() -> reveal(view));
         });
         if (!(v.getBackground() instanceof GradientDrawable) && !(v instanceof FrameLayout)) v.setBackground(rounded(CARD, radius));
     }
 
-    // Keep the focused card (grown + ring) fully on screen with a margin, and its row heading visible
+    // Keep the focused card (grown + luminous ring) fully visible with generous TV breathing room and row heading on screen
     void reveal(View v) {
-        // A delayed focus callback can outlive its card when the rows are rebuilt; the top bar is not part of the page
+        // A delayed focus callback can outlive its card when rows are rebuilt; top bar is not part of the page
         View up = v;
         HorizontalScrollView hs = null;
         while (up != null && up != page) {
@@ -5038,18 +5066,21 @@ public class Home extends Activity {
         }
         if (up == null) return;
         Rect r = new Rect();
+        int hMargin = App.tv ? Math.max(slack, dp(32)) : slack;
         if (hs != null) {
             v.getDrawingRect(r);
             hs.offsetDescendantRectToMyCoords(v, r);
             int x = hs.getScrollX(), w = hs.getWidth();
-            if (r.left - x < slack) hs.smoothScrollTo(r.left - slack, 0);
-            else if (r.right - x > w - slack) hs.smoothScrollTo(r.right - w + slack, 0);
+            if (r.left - x < hMargin) hs.smoothScrollTo(Math.max(0, r.left - hMargin), 0);
+            else if (r.right - x > w - hMargin) hs.smoothScrollTo(Math.max(0, r.right - w + hMargin), 0);
         }
         v.getDrawingRect(r);
         page.offsetDescendantRectToMyCoords(v, r);
         int y = page.getScrollY(), h = page.getHeight();
-        if (r.top - dp(64) < y) page.smoothScrollTo(0, Math.max(0, r.top - dp(64)));
-        else if (r.bottom + dp(48) > y + h) page.smoothScrollTo(0, r.bottom + dp(48) - h);
+        int topPad = dp(App.tv ? 84 : 64);
+        int botPad = dp(App.tv ? 64 : 48);
+        if (r.top - topPad < y) page.smoothScrollTo(0, Math.max(0, r.top - topPad));
+        else if (r.bottom + botPad > y + h) page.smoothScrollTo(0, r.bottom + botPad - h);
     }
 
     static GradientDrawable rounded(int color, int radius) {

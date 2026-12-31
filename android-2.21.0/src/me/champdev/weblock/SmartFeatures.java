@@ -16,8 +16,8 @@ import java.util.Set;
 
 /**
  * Smart Features Engine (Auto-Trailers & Smart Downloads):
- * IMPORTANT: BOTH Auto-Trailers and Smart Downloads are strictly DISABLED (false) by default,
- * and can be freely enabled/disabled independently by the user in Settings.
+ * Auto-Trailers, Chrome → NEXUS Player, and Smart Downloads Wi-Fi-only default to ON (true).
+ * Smart Downloads and Auto-delete watched remain OFF (false) until enabled.
  */
 final class SmartFeatures {
     static final String PREF_AUTO_TRAILERS = "pref_auto_trailers";
@@ -29,9 +29,9 @@ final class SmartFeatures {
 
     private static final Set<String> triggeredThisSession = Collections.synchronizedSet(new HashSet<>());
 
-    /** Strictly FALSE by default until user enables it in Settings. */
+    /** Enabled by default; toggleable in Settings. */
     static boolean isAutoTrailersEnabled() {
-        return App.prefs != null && App.prefs.getBoolean(PREF_AUTO_TRAILERS, false);
+        return App.prefs == null || App.prefs.getBoolean(PREF_AUTO_TRAILERS, true);
     }
 
     static void setAutoTrailersEnabled(boolean on) {
@@ -64,9 +64,9 @@ final class SmartFeatures {
         if (App.prefs != null) App.prefs.edit().putBoolean(PREF_SMART_AUTO_DEL, on).apply();
     }
 
-    /** When enabled, links/videos opened or shared from Google Chrome automatically launch NEXUS Player. */
+    /** Enabled by default; when on, video links shared/opened from Chrome launch NEXUS Player. */
     static boolean isChromeVideoAutoOpen() {
-        return App.prefs != null && App.prefs.getBoolean(PREF_CHROME_AUTO_OPEN, false);
+        return App.prefs == null || App.prefs.getBoolean(PREF_CHROME_AUTO_OPEN, true);
     }
 
     static void setChromeVideoAutoOpen(Context c, boolean on) {

@@ -103,6 +103,7 @@ class NexusComposeActivity : ComponentActivity() {
         setContent {
             NexusTheme {
                 NexusComposeShell(
+                    activity = this@NexusComposeActivity,
                     viewModel = viewModel,
                     initialTab = if (requireLogin) TAB_VIP else initialTab,
                     requireLogin = requireLogin,
@@ -149,6 +150,7 @@ class NexusComposeActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3WindowSizeClassApi::class)
 @Composable
 private fun NexusComposeShell(
+    activity: ComponentActivity,
     viewModel: NexusControlViewModel,
     initialTab: String,
     requireLogin: Boolean,
@@ -158,8 +160,7 @@ private fun NexusComposeShell(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val windowSize = calculateWindowSizeClass(context as ComponentActivity)
+    val windowSize = calculateWindowSizeClass(activity)
     val useRail = windowSize.widthSizeClass != WindowWidthSizeClass.Compact || App.tv
     val isSignedIn = state.vipState is VipStatusState.Loaded
     val blockNavigation = requireLogin && !isSignedIn
@@ -171,7 +172,7 @@ private fun NexusComposeShell(
     }
 
     BackHandler(enabled = blockNavigation) {
-        (context as? Activity)?.moveTaskToBack(true)
+        activity.moveTaskToBack(true)
     }
 
     val startDest: Any = remember(initialTab) {
