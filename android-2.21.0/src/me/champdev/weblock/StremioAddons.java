@@ -85,15 +85,25 @@ final class StremioAddons {
 
         boolean supports(String resource, String type, String videoId) {
             if (!enabled) return false;
-            String baseId = videoId == null ? "" : videoId.split(":")[0];
+            String normId = videoId == null ? "" : videoId.trim().toLowerCase(Locale.ROOT);
+            String baseId = normId.contains(":") ? normId.substring(0, normId.indexOf(':')) : normId;
             for (ResourceRule r : resources) {
                 if (!resource.equals(r.name)) continue;
                 List<String> ts = r.types.isEmpty() ? types : r.types;
                 if (!ts.isEmpty() && type != null && !ts.contains(type)) continue;
                 List<String> ps = r.idPrefixes.isEmpty() ? idPrefixes : r.idPrefixes;
-                if (!ps.isEmpty() && !baseId.isEmpty()) {
+                if (!ps.isEmpty() && !normId.isEmpty()) {
                     boolean hit = false;
-                    for (String p : ps) if (baseId.startsWith(p)) { hit = true; break; }
+                    for (String rawP : ps) {
+                        if (rawP == null || rawP.isEmpty()) continue;
+                        String p = rawP.trim().toLowerCase(Locale.ROOT);
+                        if (normId.startsWith(p)) { hit = true; break; }
+                        String pNoColon = p.endsWith(":") ? p.substring(0, p.length() - 1) : p;
+                        if (!pNoColon.isEmpty() && (baseId.equals(pNoColon) || (pNoColon.equals("tt") && baseId.startsWith("tt")))) {
+                            hit = true;
+                            break;
+                        }
+                    }
                     if (!hit) continue;
                 }
                 return true;
@@ -1035,15 +1045,453 @@ final class StremioAddons {
         return OfflineCache.loadTitleMeta(type, id);
     }
 
-    /** Builds the canonical Stremio video ID (`tt12345` for movies, `tt12345:1:2` for TV episodes, `kitsu:123:2` for Kitsu anime). */
+    static final class ParsedCustomId {
+        final String scheme;   // e.g. "kitsu", "mal", "anilist", "anidb", "mdl", "tmdb", "imdb", "dorama", "node", "ia", "raw"
+        final String provider; // optional provider slug for dorama:<provider>:<slug> / node:<provider>:<id>
+        final String coreId;   // identifier without scheme or episode suffix
+        final int season;      // 0 if unspecified
+        final int episode;     // 0 if unspecified
+
+        ParsedCustomId(String scheme, String provider, String coreId, int season, int episode) {
+            this.scheme = scheme == null ? "raw" : scheme;
+            this.provider = provider == null ? "" : provider;
+            this.coreId = coreId == null ? "" : coreId;
+            this.season = Math.max(0, season);
+            this.episode = Math.max(0, episode);
+        }
+
+        boolean isAnimeId() {
+            return "kitsu".equals(scheme) || "mal".equals(scheme) || "anilist".equals(scheme) || "anidb".equals(scheme);
+        }
+
+        boolean isDoramaId() {
+            return "mdl".equals(scheme) || "dorama".equals(scheme) || "drama".equals(scheme);
+        }
+
+        boolean isCustomNodeId() {
+            return "node".equals(scheme);
+        }
+
+        String canonicalBase() {
+            if ("imdb".equals(scheme)) return coreId;
+            if ("raw".equals(scheme)) return coreId;
+            if (!provider.isEmpty()) return scheme + ":" + provider + ":" + coreId;
+            return scheme + ":" + coreId;
+        }
+    }
+
+    private static int parsePositiveInt(String s) {
+        if (s == null || s.isEmpty()) return 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return 0;
+        }
+        try {
+            int v = Integer.parseInt(s);
+            return v > 0 ? v : 0;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    /** Parses standard and custom media IDs (`kitsu:`, `mal:`, `anilist:`, `anidb:`, `mdl:`, `tmdb:`, `dorama:`, `drama:`, `node:`, `ia:`, `tt...`). */
+    static ParsedCustomId parseCustomId(String rawId) {
+        if (rawId == null) return new ParsedCustomId("raw", "", "", 0, 0);
+        String trimmed = rawId.trim();
+        if (trimmed.isEmpty()) return new ParsedCustomId("raw", "", "", 0, 0);
+
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("tt") && trimmed.length() > 2) {
+            String[] parts = trimmed.split(":");
+            if (parts.length >= 3) {
+                return new ParsedCustomId("imdb", "", parts[0], parsePositiveInt(parts[1]), parsePositiveInt(parts[2]));
+            }
+            if (parts.length == 2) {
+                return new ParsedCustomId("imdb", "", parts[0], 0, parsePositiveInt(parts[1]));
+            }
+            return new ParsedCustomId("imdb", "", parts[0], 0, 0);
+        }
+
+        int colon = trimmed.indexOf(':');
+        if (colon <= 0) return new ParsedCustomId("raw", "", trimmed, 0, 0);
+
+        String scheme = trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+        String rest = trimmed.substring(colon + 1);
+        String[] parts = rest.split(":");
+
+        if ("kitsu".equals(scheme) || "mal".equals(scheme) || "anilist".equals(scheme) || "anidb".equals(scheme)) {
+            String core = parts.length > 0 ? parts[0].trim() : "";
+            int ep = parts.length >= 2 ? parsePositiveInt(parts[parts.length - 1]) : 0;
+            int season = parts.length >= 3 ? parsePositiveInt(parts[1]) : 0;
+            return new ParsedCustomId(scheme, "", core, season, ep);
+        }
+
+        if ("mdl".equals(scheme) || "tmdb".equals(scheme)) {
+            String core = parts.length > 0 ? parts[0].trim() : "";
+            if (parts.length >= 3) {
+                return new ParsedCustomId(scheme, "", core, parsePositiveInt(parts[1]), parsePositiveInt(parts[2]));
+            }
+            if (parts.length == 2) {
+                int maybeEp = parsePositiveInt(parts[1]);
+                return new ParsedCustomId(scheme, "", core, 0, maybeEp);
+            }
+            return new ParsedCustomId(scheme, "", core, 0, 0);
+        }
+
+        if ("dorama".equals(scheme) || "drama".equals(scheme) || "node".equals(scheme)) {
+            String provider = parts.length >= 2 ? parts[0].trim().toLowerCase(Locale.ROOT) : "";
+            String core = parts.length >= 2 ? parts[1].trim() : (parts.length == 1 ? parts[0].trim() : "");
+            int season = 0;
+            int ep = 0;
+            if (parts.length >= 4) {
+                season = parsePositiveInt(parts[2]);
+                ep = parsePositiveInt(parts[3]);
+            } else if (parts.length == 3) {
+                ep = parsePositiveInt(parts[2]);
+            }
+            return new ParsedCustomId(scheme, provider, core, season, ep);
+        }
+
+        if ("ia".equals(scheme)) {
+            return new ParsedCustomId("ia", "", rest.trim(), 0, 0);
+        }
+
+        return new ParsedCustomId(scheme, "", rest.trim(), 0, 0);
+    }
+
+    static boolean isAnimeOrDoramaId(String rawId) {
+        ParsedCustomId p = parseCustomId(rawId);
+        return p.isAnimeId() || p.isDoramaId();
+    }
+
+    static boolean isAnimeCustomId(String rawId) {
+        return parseCustomId(rawId).isAnimeId();
+    }
+
+    static boolean isDoramaCustomId(String rawId) {
+        return parseCustomId(rawId).isDoramaId();
+    }
+
+    /**
+     * Builds the canonical Stremio / custom addon video ID:
+     * - Movies: `tt12345`, `tmdb:603`
+     * - Series: `tt12345:1:2`, `tmdb:1399:1:2`
+     * - Anime: `kitsu:123:2`, `mal:456:2`, `anilist:789:2`, `anidb:111:2`
+     * - Doramas: `tt12345:1:2` (if IMDb available), otherwise `mdl:<slug>:1:2` or `dorama:<prov>:<slug>:1:2`
+     */
     static String videoIdFor(Catalog.Title t, int season, int episode) {
         if (t == null || t.id == null) return "";
-        if (t.id.startsWith("kitsu:")) {
-            return episode > 0 ? t.id + ":" + episode : t.id;
+        ParsedCustomId p = parseCustomId(t.id);
+        if (p.isAnimeId()) {
+            String base = p.canonicalBase();
+            if (base.endsWith(":")) return t.id;
+            return episode > 0 ? base + ":" + episode : base;
         }
-        String effId = t.id.startsWith("mdl:") && !t.imdbId().isEmpty() ? t.imdbId() : t.id;
+        if ("mdl".equals(p.scheme)) {
+            String imdb = t.imdbId();
+            if (!imdb.isEmpty()) {
+                if (t.series() && season > 0 && episode > 0) return imdb + ":" + season + ":" + episode;
+                return imdb;
+            }
+            String base = p.canonicalBase();
+            if (t.series() && episode > 0) {
+                return season > 0 ? base + ":" + season + ":" + episode : base + ":" + episode;
+            }
+            return base;
+        }
+        if ("dorama".equals(p.scheme) || "drama".equals(p.scheme) || "node".equals(p.scheme)) {
+            String base = p.canonicalBase();
+            if (t.series() && episode > 0) {
+                return season > 0 ? base + ":" + season + ":" + episode : base + ":" + episode;
+            }
+            return base;
+        }
+        if ("tmdb".equals(p.scheme)) {
+            String base = p.canonicalBase();
+            if (t.series() && season > 0 && episode > 0) return base + ":" + season + ":" + episode;
+            return base;
+        }
+        String effId = t.id;
         if (t.series() && season > 0 && episode > 0) return effId + ":" + season + ":" + episode;
         return effId;
+    }
+
+    /**
+     * Pure-JVM parser for anime catalog responses from Kitsu JSON:API, AniList GraphQL,
+     * Jikan/MAL (`data`), and Stremio (`metas`).
+     */
+    static List<Catalog.Title> parseAnimeCatalogJson(String sourceScheme, String body) {
+        List<Catalog.Title> out = new ArrayList<>();
+        if (body == null || body.trim().isEmpty()) return out;
+        String scheme = sourceScheme == null ? "kitsu" : sourceScheme.trim().toLowerCase(Locale.ROOT);
+        try {
+            JSONObject root = new JSONObject(body);
+
+            // Stremio metas format
+            JSONArray metas = root.optJSONArray("metas");
+            if (metas != null) {
+                for (int i = 0; i < metas.length(); i++) {
+                    JSONObject m = metas.optJSONObject(i);
+                    if (m == null) continue;
+                    String id = m.optString("id", "").trim();
+                    String name = m.optString("name", "").trim();
+                    if (id.isEmpty() || name.isEmpty()) continue;
+                    Catalog.Title t = new Catalog.Title();
+                    t.id = id.contains(":") || id.startsWith("tt") ? id : (scheme + ":" + id);
+                    t.name = name;
+                    t.type = "movie".equalsIgnoreCase(m.optString("type")) ? "movie" : "series";
+                    t.anime = true;
+                    t.poster = m.optString("poster", "");
+                    t.background = m.optString("background", "");
+                    t.overview = m.optString("description", "");
+                    t.year = m.optString("releaseInfo", m.optString("year", ""));
+                    t.rating = m.optString("imdbRating", "");
+                    out.add(t);
+                }
+                if (!out.isEmpty()) return out;
+            }
+
+            JSONObject dataObj = root.optJSONObject("data");
+            // AniList GraphQL: data.Page.media[]
+            if (dataObj != null) {
+                JSONObject page = dataObj.optJSONObject("Page");
+                JSONArray media = page != null ? page.optJSONArray("media") : null;
+                if (media != null) {
+                    for (int i = 0; i < media.length(); i++) {
+                        JSONObject m = media.optJSONObject(i);
+                        if (m == null) continue;
+                        String id = m.optString("id", "").trim();
+                        JSONObject titleObj = m.optJSONObject("title");
+                        String name = "";
+                        String alt = "";
+                        if (titleObj != null) {
+                            name = titleObj.optString("english", "").trim();
+                            String romaji = titleObj.optString("romaji", "").trim();
+                            String nat = titleObj.optString("native", "").trim();
+                            if (name.isEmpty()) name = romaji;
+                            if (name.isEmpty()) name = nat;
+                            List<String> alts = new ArrayList<>();
+                            if (!romaji.isEmpty() && !romaji.equalsIgnoreCase(name)) alts.add(romaji);
+                            if (!nat.isEmpty() && !nat.equalsIgnoreCase(name)) alts.add(nat);
+                            alt = String.join("|", alts);
+                        }
+                        if (id.isEmpty() || name.isEmpty()) continue;
+                        Catalog.Title t = new Catalog.Title();
+                        t.id = "anilist:" + id;
+                        t.name = name;
+                        t.altTitles = alt;
+                        t.anime = true;
+                        String fmt = m.optString("format", "").toUpperCase(Locale.ROOT);
+                        t.type = "MOVIE".equals(fmt) ? "movie" : "series";
+                        JSONObject cover = m.optJSONObject("coverImage");
+                        if (cover != null) {
+                            t.poster = cover.optString("extraLarge", cover.optString("large", ""));
+                        }
+                        t.background = m.optString("bannerImage", "");
+                        t.overview = m.optString("description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                        int yr = m.optInt("seasonYear", 0);
+                        if (yr > 0) t.year = String.valueOf(yr);
+                        int score = m.optInt("averageScore", 0);
+                        if (score > 0) t.rating = String.format(Locale.US, "%.1f", score / 10.0);
+                        JSONArray gs = m.optJSONArray("genres");
+                        if (gs != null && gs.length() > 0) {
+                            List<String> gl = new ArrayList<>();
+                            for (int j = 0; j < gs.length() && j < 5; j++) gl.add(gs.optString(j));
+                            t.genres = String.join(", ", gl);
+                        }
+                        out.add(t);
+                    }
+                    if (!out.isEmpty()) return out;
+                }
+            }
+
+            // Kitsu JSON:API or Jikan/MAL: data[]
+            JSONArray data = root.optJSONArray("data");
+            if (data != null) {
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject item = data.optJSONObject(i);
+                    if (item == null) continue;
+                    JSONObject attrs = item.optJSONObject("attributes");
+                    if (attrs != null) {
+                        // Kitsu JSON:API entry
+                        String id = item.optString("id", "").trim();
+                        JSONObject titles = attrs.optJSONObject("titles");
+                        String name = attrs.optString("canonicalTitle", "").trim();
+                        if (name.isEmpty() && titles != null) {
+                            name = titles.optString("en", titles.optString("en_jp", titles.optString("ja_jp", ""))).trim();
+                        }
+                        if (id.isEmpty() || name.isEmpty()) continue;
+                        Catalog.Title t = new Catalog.Title();
+                        t.id = "kitsu:" + id;
+                        t.name = name;
+                        t.anime = true;
+                        String subtype = attrs.optString("subtype", "").toLowerCase(Locale.ROOT);
+                        t.type = "movie".equals(subtype) ? "movie" : "series";
+                        t.overview = attrs.optString("synopsis", attrs.optString("description", "")).trim();
+                        String start = attrs.optString("startDate", "");
+                        if (start.length() >= 4) t.year = start.substring(0, 4);
+                        String avg = attrs.optString("averageRating", "").trim();
+                        if (!avg.isEmpty()) {
+                            try {
+                                double v = Double.parseDouble(avg);
+                                if (v > 0) t.rating = String.format(Locale.US, "%.1f", v > 10.0 ? v / 10.0 : v);
+                            } catch (Exception ignored) { }
+                        }
+                        JSONObject pi = attrs.optJSONObject("posterImage");
+                        if (pi != null) t.poster = pi.optString("large", pi.optString("medium", pi.optString("original", "")));
+                        JSONObject ci = attrs.optJSONObject("coverImage");
+                        if (ci != null) t.background = ci.optString("large", ci.optString("original", ""));
+                        out.add(t);
+                    } else {
+                        // Jikan / MAL entry
+                        String malId = item.optString("mal_id", item.optString("id", "")).trim();
+                        String name = item.optString("title_english", "").trim();
+                        if (name.isEmpty()) name = item.optString("title", "").trim();
+                        if (malId.isEmpty() || name.isEmpty()) continue;
+                        Catalog.Title t = new Catalog.Title();
+                        t.id = ("anilist".equals(scheme) ? "anilist:" : "mal:") + malId;
+                        t.name = name;
+                        t.anime = true;
+                        String typ = item.optString("type", "").toLowerCase(Locale.ROOT);
+                        t.type = "movie".equals(typ) ? "movie" : "series";
+                        t.overview = item.optString("synopsis", "").trim();
+                        int yr = item.optInt("year", 0);
+                        if (yr > 0) t.year = String.valueOf(yr);
+                        double score = item.optDouble("score", 0);
+                        if (score > 0) t.rating = String.format(Locale.US, "%.1f", score);
+                        JSONObject imgs = item.optJSONObject("images");
+                        if (imgs != null) {
+                            JSONObject jpg = imgs.optJSONObject("jpg");
+                            if (jpg != null) t.poster = jpg.optString("large_image_url", jpg.optString("image_url", ""));
+                        }
+                        out.add(t);
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /**
+     * Pure-JVM parser for dorama catalog responses from Kuryana/MyDramaList
+     * (`results.dramas[]` or `data[]`) and Stremio (`metas[]`).
+     */
+    static List<Catalog.Title> parseDoramaCatalogJson(String sourceScheme, String body) {
+        List<Catalog.Title> out = new ArrayList<>();
+        if (body == null || body.trim().isEmpty()) return out;
+        String scheme = sourceScheme == null ? "mdl" : sourceScheme.trim().toLowerCase(Locale.ROOT);
+        try {
+            JSONObject root = new JSONObject(body);
+
+            JSONArray metas = root.optJSONArray("metas");
+            if (metas != null) {
+                for (int i = 0; i < metas.length(); i++) {
+                    JSONObject m = metas.optJSONObject(i);
+                    if (m == null) continue;
+                    String id = m.optString("id", "").trim();
+                    String name = m.optString("name", "").trim();
+                    if (id.isEmpty() || name.isEmpty()) continue;
+                    Catalog.Title t = new Catalog.Title();
+                    t.id = id.contains(":") || id.startsWith("tt") ? id : (scheme + ":" + id);
+                    t.name = name;
+                    t.type = "movie".equalsIgnoreCase(m.optString("type")) ? "movie" : "series";
+                    t.dorama = true;
+                    t.poster = m.optString("poster", "");
+                    t.background = m.optString("background", "");
+                    t.overview = m.optString("description", "");
+                    t.year = m.optString("releaseInfo", m.optString("year", ""));
+                    t.rating = m.optString("imdbRating", "");
+                    out.add(t);
+                }
+                if (!out.isEmpty()) return out;
+            }
+
+            JSONArray dramas = null;
+            JSONObject results = root.optJSONObject("results");
+            if (results != null) dramas = results.optJSONArray("dramas");
+            if (dramas == null) dramas = root.optJSONArray("dramas");
+            if (dramas == null) dramas = root.optJSONArray("data");
+            if (dramas == null) return out;
+
+            for (int i = 0; i < dramas.length(); i++) {
+                JSONObject d = dramas.optJSONObject(i);
+                if (d == null) continue;
+                String slug = d.optString("slug", d.optString("mdl_id", d.optString("id", ""))).trim();
+                String title = d.optString("title", d.optString("name", "")).trim();
+                if (slug.isEmpty() || title.isEmpty()) continue;
+                Catalog.Title t = new Catalog.Title();
+                t.id = slug.contains(":") ? slug : (scheme + ":" + slug);
+                t.mdlSlug = slug;
+                t.name = title;
+                t.dorama = true;
+                String typ = d.optString("type", "").toLowerCase(Locale.ROOT);
+                t.type = typ.contains("movie") ? "movie" : "series";
+                t.poster = d.optString("thumb", d.optString("poster", d.optString("image", "")));
+                int yr = d.optInt("year", 0);
+                if (yr > 0) t.year = String.valueOf(yr);
+                else {
+                    String ys = d.optString("year", "").trim();
+                    if (!ys.isEmpty() && !"null".equalsIgnoreCase(ys)) t.year = ys;
+                }
+                double rating = d.optDouble("rating", 0);
+                if (rating > 0) t.rating = String.format(Locale.US, "%.1f", rating);
+                t.country = d.optString("country", "");
+                t.overview = d.optString("synopsis", d.optString("description", ""));
+                out.add(t);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /**
+     * Pure-JVM stream parser that accepts standard Stremio `streams[]` as well as
+     * generic anime/dorama `sources[]` / `links[]` payloads.
+     */
+    static List<StreamItem> parseCustomStreamJson(Addon a, String body) {
+        List<StreamItem> items = new ArrayList<>(parseStreamResponse(a, body));
+        if (!items.isEmpty() || body == null || body.trim().isEmpty()) return items;
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONArray arr = root.optJSONArray("sources");
+            if (arr == null) arr = root.optJSONArray("links");
+            if (arr == null) return items;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String u = o.optString("url", o.optString("file", o.optString("src", ""))).trim();
+                if (u.isEmpty()) continue;
+                StreamItem s = new StreamItem();
+                s.addonId = a != null ? a.id : "custom";
+                s.addonName = a != null ? a.name : "Custom";
+                s.addonIcon = a != null ? a.icon : "";
+                String q = o.optString("quality", o.optString("label", "")).trim();
+                String lang = o.optString("lang", o.optString("language", "")).trim();
+                s.name = s.addonName + (q.isEmpty() ? "" : " " + q);
+                String lbl = o.optString("title", o.optString("name", q)).trim();
+                s.title = (lbl.isEmpty() ? s.addonName : lbl) + (lang.isEmpty() ? "" : " · " + lang.toUpperCase(Locale.ROOT));
+                s.url = u;
+                JSONObject hdrs = o.optJSONObject("headers");
+                if (hdrs != null) {
+                    for (Iterator<String> it = hdrs.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        s.headers.put(k, hdrs.optString(k));
+                    }
+                }
+                JSONArray subs = o.optJSONArray("subtitles");
+                if (subs != null) {
+                    for (int j = 0; j < subs.length(); j++) {
+                        JSONObject so = subs.optJSONObject(j);
+                        if (so == null) continue;
+                        SubEntry se = new SubEntry();
+                        se.url = so.optString("url", so.optString("file", "")).trim();
+                        se.lang = so.optString("lang", so.optString("label", "und")).trim();
+                        if (!se.url.isEmpty()) s.subtitles.add(se);
+                    }
+                }
+                items.add(s);
+            }
+        } catch (Exception ignored) { }
+        return items;
     }
 
     private static List<StreamItem> parseStreamResponse(Addon a, String body) {
@@ -1118,7 +1566,7 @@ final class StremioAddons {
                 List<StreamItem> items = Collections.emptyList();
                 try {
                     String url = a.baseUrl + "/stream/" + Uri.encode(type) + "/" + Uri.encode(videoId) + ".json";
-                    items = parseStreamResponse(a, httpGet(url, 2800, 4800));
+                    items = parseCustomStreamJson(a, httpGet(url, 2800, 4800));
                 } catch (Exception ignored) { }
                 if (onAddonDone != null) onAddonDone.accept(a, items);
                 return items;

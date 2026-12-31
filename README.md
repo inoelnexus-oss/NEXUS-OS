@@ -66,9 +66,10 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 * **Catálogo Unificado:** Películas, series, estrenos en 4K HDR, animes, doramas (*K-Dramas, C-Dramas, J-Dramas y más*), deportes y TV en vivo.
 * **Auto-Recuperación Instantánea (Failover):** Si un servidor o fuente cae durante la reproducción, Nexus OS cambia automáticamente a un espejo activo y **reanuda el video exactamente en el segundo donde te quedaste** sin interrupciones.
 
-### 🧩 2. Ecosistema Modular: Addons, Extractores JSON y FFmpeg
+### 🧩 2. Ecosistema Modular: Addons, Nodos, Extractores y FFmpeg
 * **Addons de Stremio & Extensiones de Seanime:** Instalación directa mediante enlaces `stremio://`, código o repositorios externos, con ejecución local de scripts JavaScript mediante motor **QuickJS**.
-* **Extractores JSON Actualizables:** Actualiza reglas de extracción web (Anime, Doramas, Manga, Video, +18) sin necesidad de recompilar o reinstalar el APK.
+* **Nodos de Anime y Doramas:** Búsqueda progresiva en paralelo en fuentes de anime y doramas (K-Dramas, C-Dramas, J-Dramas) con soporte para identificadores **Kitsu, AniList, MyAnimeList, AniDB, MyDramaList y TMDB**.
+* **Extractores Actualizables:** Actualiza reglas de extracción web (Anime, Doramas, Manga, Video, +18) sin necesidad de recompilar o reinstalar el APK.
 * **Módulos Bajo Demanda:** Descarga o desinstala el paquete **FFmpeg + FFprobe** específico para la arquitectura ABI de tu dispositivo, ahorrando entre **45 MB y 190 MB** en el tamaño base de la app.
 
 ### ▶️ 3. YouTube y Descarga Nativa Integrada
@@ -122,47 +123,6 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 | **P2P & Nube** | `libtorrent4j` (Streaming secuencial) + Real-Debrid / AllDebrid / TorBox |
 | **Sincronización & Cast** | Trakt, AniList, MyAnimeList, Simkl, PunchPlay, Chromecast, DLNA |
 | **Perfiles y Seguridad** | Multi-perfil con PIN, Modo Infantil estricto, Sección +18 aislada, Bóveda cifrada |
-
----
-
-## ⚙️ Despliegue Backend (Nhost + Supabase Realtime)
-
-### 1. Base de Datos y Permisos Hasura (Nhost PostgreSQL)
-Ejecuta en orden dentro del SQL Editor de tu proyecto Nhost (`ttygwjniacijmdcrfgig`):
-1. `nhost-vip/sql/001_init_public_profile.sql`: crea `public_profile` y el trigger de usuario.
-2. `nhost-vip/sql/002_watch_rooms_and_profile_fields.sql`: añade `avatar_url` (`text`), `preferred_language` (`text DEFAULT 'es'`) en `public_profile`, y crea `watch_rooms` + `watch_room_members` con permisos para rol `user`.
-3. `nhost-vip/sql/003_user_interactions_and_taste_profile.sql`: referencia para `user_interactions`, `user_taste_profile` y el trigger `on_interaction_insert` consumidos por el motor local `LocalTasteEngine`.
-
-**Permisos clave en Hasura:**
-- `public_profile` (rol `user`): `SELECT` limitado a su fila (`user_id = X-Hasura-User-Id`); `UPDATE` limitado únicamente a `avatar_url` y `preferred_language` (el cliente **nunca** puede modificar `esVIP` ni `tx_hash`).
-- `watch_rooms` & `watch_room_members` (rol `user`): `SELECT`, `INSERT`, `UPDATE`, `DELETE`.
-- `user_interactions` (rol `user`): `INSERT` y `SELECT` solo de filas propias (`user_id = X-Hasura-User-Id`).
-- `user_taste_profile` (rol `user`): solo `SELECT` de su propia fila.
-
-### 2. Nhost Functions (Despliegue automático desde `./functions/`)
-Conecta el repositorio `https://github.com/inoelnexus-oss/NEXUS-OS` en **Nhost → Deployments**. Las funciones de `./functions/` (`verify-payment.ts`, `admin-manage-vip.ts`, `simulate-payment.ts`) se despliegan automáticamente.  
-Configura los secretos en **Nhost → Settings → Environment Variables**:
-- `NHOST_ADMIN_SECRET` (o `HASURA_GRAPHQL_ADMIN_SECRET`)
-- `TRUST_WALLET_ADDRESS`: `0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca`
-- `ADMIN_EMAILS`: `inoelnexus@gmail.com,yeusatorres78@gmail.com,inoelnexus2@gmail.com`
-
-### 3. Chat en Vivo Efímero (Supabase Realtime Broadcast)
-- Canal por sala: `realtime:chat_room_<room_id>`
-- Solo texto plano y emojis (≤ 500 caracteres). Sin almacenamiento en base de datos ni archivos multimedia.
-
----
-
-## 🧪 Guía Rápida de Verificación en 2 Dispositivos
-
-1. **Compra VIP (10 USDT BEP-20):**
-   - Inicia sesión en ambos dispositivos dentro de **Nexus OS**.
-   - En Dispositivo A, entra a **Centro M3 → VIP**, copia o escanea la dirección Trust Wallet (`0xa3f8f91718c7df3c1D20B6fFd1698e7A64FD88Ca`), envía **10 USDT** por **BNB Smart Chain (BEP-20)** y pega el `TxHash` para desbloquear `esVIP = true` automáticamente.
-2. **Modo Dios (∞):**
-   - Inicia sesión en Dispositivo B con `inoelnexus@gmail.com` (o `yeusatorres78@gmail.com` / `inoelnexus2@gmail.com`) para abrir el **Panel Admin** y activar/revocar `esVIP` por ID o correo.
-3. **Idioma Preferido del Reproductor:**
-   - Configura tu idioma (`es`, `en`, `pt`, etc.) y enlace HTTP de avatar en **VIP → Perfil e Idioma Preferido** y reproduce un video multi-pista para comprobar la selección automática de audio o subtítulo / fallback OpenSubtitles.
-4. **Recomendaciones Locales (`LocalTasteEngine`, sin IA):**
-   - Pulsa **👍 Me gusta** o **👎 No me gusta** en una ficha o dentro del reproductor: se guarda en Room (`nexus_local_taste.db`), se envía a `user_interactions` en Nhost, recalcula la matriz de similitud coseno local y actualiza **Para ti**, **Recomendados** y la tarjeta **Perfil de Gustos** en el perfil.
 
 ---
 

@@ -968,6 +968,176 @@ class IndexSitesNodeProvider : NodeProvider {
     }
 }
 
+class DoramasYtNodeProvider : NodeProvider {
+    override val id = "doramasyt"
+    override val name = "DoramasYT"
+    override val baseUrl = "https://doramasyt.com"
+    override val language = "ES-SUB / LAT"
+    override val description = "K-Dramas, C-Dramas y J-Dramas subtitulados (doramasyt.com)"
+
+    override fun home(): List<NodeMediaItem> {
+        val html = NodeHttp.get(baseUrl, baseUrl) ?: return emptyList()
+        return parseCards(html, id, name, baseUrl).distinctBy { it.url }
+    }
+
+    override fun search(query: String): List<NodeMediaItem> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return home()
+        val q = URLEncoder.encode(trimmed, "UTF-8")
+        val html = NodeHttp.get("$baseUrl/buscar?q=$q", baseUrl) ?: return emptyList()
+        val parsed = parseCards(html, id, name, baseUrl)
+        val filtered = parsed.filter { AnikotoProvider.matchesSearchQuery(it.title, trimmed) }
+        return (if (filtered.isNotEmpty()) filtered else parsed).distinctBy { it.url }
+    }
+
+    override fun movies(): List<NodeMediaItem> {
+        val html = NodeHttp.get("$baseUrl/doramas?categoria=pelicula", baseUrl) ?: return emptyList()
+        return parseCards(html, id, name, baseUrl)
+            .map { it.copy(type = NodeMediaItem.TYPE_MOVIE) }
+            .distinctBy { it.url }
+    }
+
+    override fun tvShows(): List<NodeMediaItem> {
+        val html = NodeHttp.get("$baseUrl/doramas", baseUrl) ?: return emptyList()
+        return parseCards(html, id, name, baseUrl)
+            .map { it.copy(type = NodeMediaItem.TYPE_SERIES) }
+            .distinctBy { it.url }
+    }
+
+    override fun genres(): List<NodeGenre> = listOf(
+        NodeGenre("K-Drama", "$baseUrl/doramas?categoria=kdrama"),
+        NodeGenre("C-Drama", "$baseUrl/doramas?categoria=cdrama"),
+        NodeGenre("J-Drama", "$baseUrl/doramas?categoria=jdrama"),
+        NodeGenre("Romance", "$baseUrl/doramas?genero=romance"),
+        NodeGenre("Comedia", "$baseUrl/doramas?genero=comedia"),
+        NodeGenre("Drama", "$baseUrl/doramas?genero=drama"),
+        NodeGenre("Acción", "$baseUrl/doramas?genero=accion"),
+        NodeGenre("Misterio", "$baseUrl/doramas?genero=misterio"),
+        NodeGenre("Histórico", "$baseUrl/doramas?genero=historico")
+    )
+
+    override fun byGenre(genre: NodeGenre): List<NodeMediaItem> {
+        val html = NodeHttp.get(genre.url, baseUrl) ?: return emptyList()
+        return parseCards(html, id, name, baseUrl).distinctBy { it.url }
+    }
+
+    override fun details(url: String): NodeDetail? {
+        val fullUrl = AnikotoProvider.normalizeUrl(url, baseUrl)
+        val html = NodeHttp.get(fullUrl, baseUrl) ?: return null
+        return parseDetail(html, fullUrl)
+    }
+
+    override fun servers(episodeUrl: String): List<NodeServer> {
+        val fullUrl = AnikotoProvider.normalizeUrl(episodeUrl, baseUrl)
+        val html = NodeHttp.get(fullUrl, baseUrl) ?: return emptyList()
+        return parseServers(html, fullUrl)
+    }
+
+    fun parseCards(html: String, providerId: String, providerName: String, origin: String): List<NodeMediaItem> {
+        if (html.isBlank()) return emptyList()
+        val out = mutableListOf<NodeMediaItem>()
+        val cardRe = Regex(
+            """<a[^>]*href=["']([^"']*(?:/dorama/|/pelicula/|/ver/)[^"']+)["'][^>]*>(.*?)</a>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        for (m in cardRe.findAll(html)) {
+            val href = AnikotoProvider.normalizeUrl(m.groupValues[1], origin)
+            val inner = m.groupValues[2]
+            val title = Regex("""<(?:h2|h3|p|div)[^>]*class=["'][^"']*(?:title|seriestitle|name)[^"']*["'][^>]*>(.*?)</""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(inner)?.groupValues?.getOrNull(1)?.let { NodeHttp.stripTags(it) }
+                ?: Regex("""alt=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(inner)?.groupValues?.getOrNull(1)
+                ?: NodeHttp.stripTags(inner)
+            val cleanTitle = title.trim()
+            if (cleanTitle.length < 2 || href.contains("/buscar")) continue
+            val poster = Regex("""(?:data-src|src)=["']([^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']""", RegexOption.IGNORE_CASE)
+                .find(inner)?.groupValues?.getOrNull(1)?.let { AnikotoProvider.normalizeUrl(it, origin) }.orEmpty()
+            val isMovie = href.contains("/pelicula/", ignoreCase = true)
+            out.add(
+                NodeMediaItem(
+                    providerId = providerId,
+                    providerName = providerName,
+                    id = href,
+                    title = cleanTitle,
+                    url = href,
+                    poster = poster,
+                    type = if (isMovie) NodeMediaItem.TYPE_MOVIE else NodeMediaItem.TYPE_SERIES
+                )
+            )
+        }
+        return out.distinctBy { it.url }
+    }
+
+    fun parseDetail(html: String, fullUrl: String): NodeDetail {
+        val title = Regex("""<h1[^>]*>(.*?)</h1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.getOrNull(1)?.let { NodeHttp.stripTags(it) }.orEmpty()
+        val poster = Regex("""<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)?.let { AnikotoProvider.normalizeUrl(it, baseUrl) }.orEmpty()
+        val desc = Regex("""<(?:p|div)[^>]*class=["'][^"']*(?:sinopsis|synopsis|text-muted|desc)[^"']*["'][^>]*>(.*?)</(?:p|div)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.getOrNull(1)?.let { NodeHttp.stripTags(it) }.orEmpty()
+        val year = Regex("""\b(19|20)\d{2}\b""").find(html)?.value.orEmpty()
+        val eps = mutableListOf<NodeEpisode>()
+        val epRe = Regex(
+            """<a[^>]*href=["']([^"']*(?:/ver/|-episodio-)[^"']+)["'][^>]*>(.*?)</a>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        var idx = 1
+        for (m in epRe.findAll(html)) {
+            val epUrl = AnikotoProvider.normalizeUrl(m.groupValues[1], baseUrl)
+            val label = NodeHttp.stripTags(m.groupValues[2]).trim()
+            val num = Regex("""(?:episodio|cap|ep)[^0-9]*(\d+)""", RegexOption.IGNORE_CASE).find(epUrl)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(\d+)""").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: idx
+            eps.add(NodeEpisode(num, if (label.isNotBlank()) label else "Episodio $num", epUrl))
+            idx++
+        }
+        val cleanEps = eps.distinctBy { it.url }.sortedBy { it.number }
+        val isMovie = fullUrl.contains("/pelicula/", ignoreCase = true) && cleanEps.isEmpty()
+        val seasons = if (cleanEps.isNotEmpty()) {
+            listOf(NodeSeason(1, "Episodios", cleanEps))
+        } else {
+            listOf(NodeSeason(1, "Reproducir", listOf(NodeEpisode(1, title.ifBlank { "Ver ahora" }, fullUrl))))
+        }
+        return NodeDetail(
+            providerId = id,
+            providerName = name,
+            title = title.ifBlank { "Dorama" },
+            url = fullUrl,
+            poster = poster,
+            banner = poster,
+            overview = desc,
+            status = year,
+            type = if (isMovie) NodeMediaItem.TYPE_MOVIE else NodeMediaItem.TYPE_SERIES,
+            genres = emptyList(),
+            seasons = seasons
+        )
+    }
+
+    fun parseServers(html: String, referer: String): List<NodeServer> {
+        val out = mutableListOf<NodeServer>()
+        val btnRe = Regex(
+            """data-video=["']([^"']+)["'][^>]*>(.*?)</""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        for (m in btnRe.findAll(html)) {
+            val rawVal = m.groupValues[1].trim()
+            if (rawVal.isEmpty()) continue
+            val decoded = if (rawVal.startsWith("http", ignoreCase = true) || rawVal.startsWith("//")) {
+                rawVal
+            } else {
+                NodeHttp.decodeBase64(rawVal).orEmpty().trim()
+            }
+            if (decoded.startsWith("http", ignoreCase = true) || decoded.startsWith("//")) {
+                val label = NodeHttp.stripTags(m.groupValues[2]).ifBlank { "Servidor" }
+                out.add(NodeServer(label, AnikotoProvider.normalizeUrl(decoded, baseUrl), "SUB", referer))
+            }
+        }
+        if (out.isEmpty()) {
+            out.addAll(AnikotoProvider().parseServers(html, referer))
+        }
+        return out.distinctBy { it.src }
+    }
+}
+
 object NodeProviders {
     private val providers: List<NodeProvider> = listOf(
         AnikotoProvider(),
@@ -975,6 +1145,7 @@ object NodeProviders {
         AnimeFlvNodeProvider(),
         TioAnimeNodeProvider(),
         AnimeOnlineNinjaNodeProvider(),
+        DoramasYtNodeProvider(),
         CuevanaNodeProvider(),
         IndexSitesNodeProvider()
     )

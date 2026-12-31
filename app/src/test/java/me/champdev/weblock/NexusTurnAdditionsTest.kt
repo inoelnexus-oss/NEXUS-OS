@@ -447,4 +447,143 @@ class NexusTurnAdditionsTest {
         // When requireOriginal is true and only DUBBED/DESCRIPTIVE exist, return null instead of auto-dub
         assertEquals(null, YouTubeEngine.selectNewPipeAudioStream(listOf(ptDub, esDesc), "es", "", true))
     }
+
+    // --- 7. Anime & Dorama custom IDs, parsers, and Addon prefix matching ---
+
+    @Test
+    fun stremioAddons_parsesCustomIds_normalizesPrefixes_andBuildsVideoIds() {
+        val kitsu = StremioAddons.parseCustomId("kitsu:12345:4")
+        assertEquals("kitsu", kitsu.scheme)
+        assertEquals("12345", kitsu.coreId)
+        assertEquals(4, kitsu.episode)
+        assertTrue(kitsu.isAnimeId())
+
+        val anilist = StremioAddons.parseCustomId("anilist:16498")
+        assertEquals("anilist", anilist.scheme)
+        assertEquals("16498", anilist.coreId)
+        assertTrue(anilist.isAnimeId())
+
+        val mal = StremioAddons.parseCustomId("mal:52991:12")
+        assertEquals("mal", mal.scheme)
+        assertEquals("52991", mal.coreId)
+        assertEquals(12, mal.episode)
+        assertTrue(mal.isAnimeId())
+
+        val dorama = StremioAddons.parseCustomId("dorama:doramasyt:goblin:1:3")
+        assertEquals("dorama", dorama.scheme)
+        assertEquals("doramasyt", dorama.provider)
+        assertEquals("goblin", dorama.coreId)
+        assertEquals(1, dorama.season)
+        assertEquals(3, dorama.episode)
+        assertTrue(dorama.isDoramaId())
+
+        val imdb = StremioAddons.parseCustomId("tt0944947:1:2")
+        assertEquals("imdb", imdb.scheme)
+        assertEquals("tt0944947", imdb.coreId)
+        assertEquals(1, imdb.season)
+        assertEquals(2, imdb.episode)
+
+        val tMal = Catalog.Title().apply { id = "mal:52991"; type = "anime"; this.anime = true }
+        assertEquals("mal:52991:7", StremioAddons.videoIdFor(tMal, 1, 7))
+        assertEquals("mal:52991", StremioAddons.videoIdFor(tMal, 0, 0))
+
+        val tMdlNoImdb = Catalog.Title().apply { id = "mdl:1234-vincenzo"; type = "series"; this.dorama = true }
+        assertEquals("mdl:1234-vincenzo:1:5", StremioAddons.videoIdFor(tMdlNoImdb, 1, 5))
+
+        val tMdlWithImdb = Catalog.Title().apply { id = "mdl:1234-vincenzo"; altImdb = "tt13433812"; type = "series"; this.dorama = true }
+        assertEquals("tt13433812:1:5", StremioAddons.videoIdFor(tMdlWithImdb, 1, 5))
+
+        val tTmdb = Catalog.Title().apply { id = "tmdb:1399"; type = "series" }
+        assertEquals("tmdb:1399:2:3", StremioAddons.videoIdFor(tTmdb, 2, 3))
+
+        val tDorama = Catalog.Title().apply { id = "dorama:doramasyt:goblin"; type = "series"; this.dorama = true }
+        assertEquals("dorama:doramasyt:goblin:1:2", StremioAddons.videoIdFor(tDorama, 1, 2))
+
+        val addon = StremioAddons.Addon().apply {
+            enabled = true
+            types.addAll(listOf("series", "anime", "dorama"))
+            idPrefixes.addAll(listOf("kitsu:", "mal:", "anilist:", "mdl:", "tt"))
+            resources.add(StremioAddons.ResourceRule().apply { name = "stream" })
+        }
+        assertTrue(addon.supports("stream", "anime", "kitsu:12345:1"))
+        assertTrue(addon.supports("stream", "anime", "mal:52991:2"))
+        assertTrue(addon.supports("stream", "series", "anilist:16498:3"))
+        assertTrue(addon.supports("stream", "dorama", "mdl:1234-vincenzo:1:1"))
+        assertTrue(addon.supports("stream", "series", "tt13433812:1:1"))
+        assertFalse(addon.supports("stream", "series", "unknown:999:1"))
+    }
+
+    @Test
+    fun stremioAddons_parsesAnimeDoramaCatalogsAndCustomStreams() {
+        val kitsuJson = """{"data":[{"id":"42","attributes":{"canonicalTitle":"Cowboy Bebop","subtype":"tv","startDate":"1998-04-03","averageRating":"87.5","posterImage":{"large":"https://img.test/cb.jpg"}}}]}"""
+        val kitsuList = StremioAddons.parseAnimeCatalogJson("kitsu", kitsuJson)
+        assertEquals(1, kitsuList.size)
+        assertEquals("kitsu:42", kitsuList[0].id)
+        assertEquals("Cowboy Bebop", kitsuList[0].name)
+        assertEquals("1998", kitsuList[0].year)
+        assertTrue(kitsuList[0].anime)
+
+        val anilistJson = """{"data":{"Page":{"media":[{"id":16498,"format":"TV","seasonYear":2013,"averageScore":85,"title":{"english":"Attack on Titan","romaji":"Shingeki no Kyojin"},"coverImage":{"large":"https://img.test/aot.jpg"},"genres":["Action","Drama"]}]}}}"""
+        val anilistList = StremioAddons.parseAnimeCatalogJson("anilist", anilistJson)
+        assertEquals(1, anilistList.size)
+        assertEquals("anilist:16498", anilistList[0].id)
+        assertEquals("8.5", anilistList[0].rating)
+
+        val malJson = """{"data":[{"mal_id":52991,"title":"Sousou no Frieren","title_english":"Frieren","type":"TV","year":2023,"score":9.3}]}"""
+        val malList = StremioAddons.parseAnimeCatalogJson("mal", malJson)
+        assertEquals(1, malList.size)
+        assertEquals("mal:52991", malList[0].id)
+        assertEquals("Frieren", malList[0].name)
+
+        val mdlJson = """{"results":{"dramas":[{"slug":"38282-moving","title":"Moving","type":"Drama","year":2023,"rating":9.1,"thumb":"https://img.test/moving.jpg"}]}}"""
+        val mdlList = StremioAddons.parseDoramaCatalogJson("mdl", mdlJson)
+        assertEquals(1, mdlList.size)
+        assertEquals("mdl:38282-moving", mdlList[0].id)
+        assertTrue(mdlList[0].dorama)
+        assertEquals("Moving", mdlList[0].name)
+
+        val customStreamJson = """{"sources":[{"file":"https://cdn.test/ep1.m3u8","quality":"1080p","lang":"es","headers":{"Referer":"https://origin.test"},"subtitles":[{"file":"https://cdn.test/es.vtt","lang":"es"}]}]}"""
+        val addon = StremioAddons.Addon().apply { id = "custom-anime"; name = "Custom Anime" }
+        val streams = StremioAddons.parseCustomStreamJson(addon, customStreamJson)
+        assertEquals(1, streams.size)
+        assertEquals("https://cdn.test/ep1.m3u8", streams[0].url)
+        assertEquals("https://origin.test", streams[0].headers["Referer"])
+        assertEquals(1, streams[0].subtitles.size)
+    }
+
+    @Test
+    fun doramasYtNodeProvider_parsesCardsDetailAndBase64Servers() {
+        val provider = DoramasYtNodeProvider()
+        val listHtml = """
+            <div class="col"><a href="/dorama/moving-sub-espanol">
+                <img data-src="//img.doramasyt.com/moving.jpg" alt="Moving">
+                <h3 class="title">Moving</h3>
+            </a></div>
+        """.trimIndent()
+        val cards = provider.parseCards(listHtml, provider.id, provider.name, provider.baseUrl)
+        assertEquals(1, cards.size)
+        assertEquals("Moving", cards[0].title)
+        assertEquals("https://doramasyt.com/dorama/moving-sub-espanol", cards[0].url)
+        assertEquals("https://img.doramasyt.com/moving.jpg", cards[0].poster)
+
+        val detailHtml = """
+            <html><head><meta property="og:image" content="https://img.doramasyt.com/moving.jpg"></head>
+            <body><h1>Moving</h1><p class="sinopsis">Serie coreana de acción y drama.</p>
+            <a href="/ver/moving-episodio-1">Episodio 1</a>
+            <a href="/ver/moving-episodio-2">Episodio 2</a></body></html>
+        """.trimIndent()
+        val detail = provider.parseDetail(detailHtml, "https://doramasyt.com/dorama/moving-sub-espanol")
+        assertEquals("Moving", detail.title)
+        assertEquals(2, detail.seasons.first().episodes.size)
+
+        val encoded = Base64.getEncoder().encodeToString("https://stream.test/embed/abc".toByteArray(StandardCharsets.UTF_8))
+        val epHtml = """<button data-video="$encoded">StreamTape</button>"""
+        val servers = provider.parseServers(epHtml, "https://doramasyt.com/ver/moving-episodio-1")
+        assertEquals(1, servers.size)
+        assertEquals("https://stream.test/embed/abc", servers[0].src)
+        assertEquals("StreamTape", servers[0].name)
+
+        assertNotNull(NodeProviders.byId("doramasyt"))
+    }
 }
+
