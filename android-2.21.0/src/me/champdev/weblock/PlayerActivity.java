@@ -1723,7 +1723,8 @@ public class PlayerActivity extends Activity {
         previousProxy = ProxySelector.getDefault();
         ProxySelector.setDefault(new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
-                return Collections.singletonList(Warp.proxyFor(uri.getHost()));
+                String host = uri != null ? uri.getHost() : null;
+                return Collections.singletonList(host != null ? Warp.proxyFor(host) : Proxy.NO_PROXY);
             }
 
             @Override public void connectFailed(URI uri, SocketAddress a, IOException e) { }

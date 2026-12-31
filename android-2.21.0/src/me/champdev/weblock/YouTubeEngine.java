@@ -246,6 +246,11 @@ final class YouTubeEngine {
         boolean isAutoTranslated;
     }
 
+    static final String TRACK_TYPE_ORIGINAL = "ORIGINAL";
+    static final String TRACK_TYPE_DUBBED = "DUBBED";
+    static final String TRACK_TYPE_DESCRIPTIVE = "DESCRIPTIVE";
+    static final String TRACK_TYPE_UNKNOWN = "UNKNOWN";
+
     static final class AudioTrackOption {
         String trackId = "";
         String langCode = "";
@@ -253,11 +258,13 @@ final class YouTubeEngine {
         String url = "";
         String mime = "audio/mp4";
         String ext = "m4a";
+        String trackType = TRACK_TYPE_UNKNOWN;
         int bitrateBps;
         long sizeBytes;
         boolean sizeEstimated;
         boolean isOriginal;
         boolean isDubbed;
+        boolean isDescriptive;
         boolean isDefault;
         String headersJson = "{}";
         boolean verifiedHealthy;
@@ -276,8 +283,13 @@ final class YouTubeEngine {
         String ext = "mp4";
         boolean isHls;
         boolean isAudioOnly;
+        String audioTrackId = "";
         String audioLangCode = "";
         String audioTrackLabel = "";
+        String audioTrackType = TRACK_TYPE_UNKNOWN;
+        boolean audioIsOriginal;
+        boolean audioIsDubbed;
+        boolean audioIsDescriptive;
         String headersJson = "{}";
         boolean verifiedHealthy;
         boolean verifiedDead;
@@ -2284,7 +2296,8 @@ final class YouTubeEngine {
             String exId = ex.trackId == null ? "" : ex.trackId.trim().toLowerCase(Locale.ROOT);
             String exExt = ex.ext == null ? "" : ex.ext.trim().toLowerCase(Locale.ROOT);
             boolean sameTrack = (!keyId.isEmpty() && keyId.equals(exId) && keyExt.equals(exExt))
-                || (keyLang.equals(exLang) && ao.isOriginal == ex.isOriginal && ao.isDubbed == ex.isDubbed && keyExt.equals(exExt)
+                || (keyLang.equals(exLang) && ao.isOriginal == ex.isOriginal && ao.isDubbed == ex.isDubbed
+                    && ao.isDescriptive == ex.isDescriptive && keyExt.equals(exExt)
                     && (ao.label.equalsIgnoreCase(ex.label) || !keyLang.isEmpty()));
             if (sameTrack) {
                 if ((ao.verifiedHealthy && !ex.verifiedHealthy) || (!ex.verifiedHealthy && ao.bitrateBps > ex.bitrateBps)) {
@@ -2312,20 +2325,17 @@ final class YouTubeEngine {
         int bestScore = Integer.MIN_VALUE;
         for (AudioTrackOption ao : tracks) {
             if (ao == null || ao.url.isEmpty() || ao.verifiedDead) continue;
-            if (!extWant.isEmpty()) {
-                String ae = ao.ext == null ? "" : ao.ext.trim().toLowerCase(Locale.ROOT);
-                boolean compat = extWant.equals(ae)
-                    || ("m4a".equals(extWant) && ("mp4".equals(ae) || "aac".equals(ae)))
-                    || ("webm".equals(extWant) && "opus".equals(ae));
-                if (!compat) continue;
-            }
+            if (!extWant.isEmpty() && !audioExtMatches(ao.ext, extWant)) continue;
             int score = 0;
             if (ao.verifiedHealthy) score += 10_000;
-            if (!prefLang.isEmpty() && ao.langCode != null && ao.langCode.toLowerCase(Locale.ROOT).startsWith(prefLang.toLowerCase(Locale.ROOT))) {
+            // PR #13883 fix: ORIGINAL must beat auto-dubbed tracks even if device locale matches a dubbed track.
+            if (ao.isOriginal || TRACK_TYPE_ORIGINAL.equalsIgnoreCase(ao.trackType)) score += 1_200;
+            if (ao.isDubbed || TRACK_TYPE_DUBBED.equalsIgnoreCase(ao.trackType)) score -= 1_000;
+            if (ao.isDescriptive || TRACK_TYPE_DESCRIPTIVE.equalsIgnoreCase(ao.trackType)) score -= 1_500;
+            if (!prefLang.isEmpty() && localeMatches(ao.langCode, prefLang)) {
                 score += 650;
             }
-            if (ao.isOriginal) score += 500;
-            if (ao.isDefault) score += 300;
+            if (ao.isDefault && !ao.isDubbed && !ao.isDescriptive) score += 300;
             score += Math.min(150, ao.bitrateBps / 2000);
             if (score > bestScore) {
                 bestScore = score;
@@ -2336,6 +2346,165 @@ final class YouTubeEngine {
             return pickPreferredAudioTrack(tracks, "", false);
         }
         return best;
+    }
+
+    static boolean audioExtMatches(String actualExt, String wantExt) {
+        if (wantExt == null || wantExt.trim().isEmpty()) return true;
+        String w = wantExt.trim().toLowerCase(Locale.ROOT);
+        String ae = actualExt == null ? "" : actualExt.trim().toLowerCase(Locale.ROOT);
+        return w.equals(ae)
+            || ("m4a".equals(w) && ("mp4".equals(ae) || "aac".equals(ae)))
+            || ("webm".equals(w) && "opus".equals(ae));
+    }
+
+    static boolean localeMatches(String candidateTag, String targetLocale) {
+        if (targetLocale == null || targetLocale.trim().isEmpty()) return false;
+        if (candidateTag == null || candidateTag.trim().isEmpty()) return false;
+        String c = candidateTag.trim().toLowerCase(Locale.ROOT).replace('_', '-');
+        String t = targetLocale.trim().toLowerCase(Locale.ROOT).replace('_', '-');
+        if (c.equals(t)) return true;
+        String cBase = c.split("-")[0];
+        String tBase = t.split("-")[0];
+        return !tBase.isEmpty() && cBase.equals(tBase);
+    }
+
+    /**
+     * Strict NewPipe AudioStream selector (PR #13883 / #13922):
+     * filters by explicit audioTrackId, audioLocale, and AudioTrackType.ORIGINAL,
+     * excluding DUBBED and DESCRIPTIVE auto-dubs when requireOriginal is true.
+     */
+    static AudioStream selectNewPipeAudioStream(
+            List<AudioStream> streams, String targetLocale, String targetTrackId, boolean requireOriginal) {
+        if (streams == null || streams.isEmpty()) return null;
+        String wantId = targetTrackId == null ? "" : targetTrackId.trim();
+        String wantLoc = targetLocale == null ? "" : targetLocale.trim();
+
+        List<AudioStream> pool = new ArrayList<>();
+        for (AudioStream a : streams) {
+            if (a == null || !a.isUrl() || a.getContent() == null || a.getContent().isEmpty()) continue;
+            AudioTrackType att = null;
+            try { att = a.getAudioTrackType(); } catch (Throwable ignored) { }
+            if (requireOriginal && (att == AudioTrackType.DUBBED || att == AudioTrackType.DESCRIPTIVE)) {
+                continue;
+            }
+            pool.add(a);
+        }
+        if (pool.isEmpty()) return null;
+
+        AudioStream best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (AudioStream a : pool) {
+            String tid = "";
+            String loc = "";
+            AudioTrackType att = null;
+            try {
+                if (a.getAudioTrackId() != null) tid = a.getAudioTrackId().trim();
+                if (a.getAudioLocale() != null) loc = a.getAudioLocale().toLanguageTag();
+                att = a.getAudioTrackType();
+            } catch (Throwable ignored) { }
+            int score = 0;
+            if (!wantId.isEmpty() && wantId.equalsIgnoreCase(tid)) score += 20_000;
+            if (!wantLoc.isEmpty() && localeMatches(loc, wantLoc)) score += 5_000;
+            if (att == AudioTrackType.ORIGINAL) score += 2_000;
+            else if (att == AudioTrackType.DUBBED) score -= 2_000;
+            else if (att == AudioTrackType.DESCRIPTIVE) score -= 3_000;
+            score += Math.min(500, Math.max(0, a.getAverageBitrate()));
+            if (score > bestScore) {
+                bestScore = score;
+                best = a;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Strict AudioTrackOption selector used at download enqueue AND resume time.
+     * Excludes DUBBED/DESCRIPTIVE whenever ORIGINAL is requested.
+     */
+    static AudioTrackOption selectAudioTrackForDownload(
+            List<AudioTrackOption> tracks, String targetLocale, String targetTrackId, String targetTrackType, String wantExt) {
+        if (tracks == null || tracks.isEmpty()) return null;
+        String wantId = targetTrackId == null ? "" : targetTrackId.trim();
+        String wantLoc = targetLocale == null ? "" : targetLocale.trim();
+        String wantType = targetTrackType == null ? "" : targetTrackType.trim().toUpperCase(Locale.ROOT);
+        boolean requireOriginal = TRACK_TYPE_ORIGINAL.equals(wantType);
+
+        List<AudioTrackOption> pool = new ArrayList<>();
+        for (AudioTrackOption ao : tracks) {
+            if (ao == null || ao.url == null || ao.url.isEmpty() || ao.verifiedDead) continue;
+            if (!wantExt.isEmpty() && !audioExtMatches(ao.ext, wantExt)) continue;
+            boolean isDub = ao.isDubbed || TRACK_TYPE_DUBBED.equalsIgnoreCase(ao.trackType);
+            boolean isDesc = ao.isDescriptive || TRACK_TYPE_DESCRIPTIVE.equalsIgnoreCase(ao.trackType);
+            if (requireOriginal && (isDub || isDesc)) continue;
+            pool.add(ao);
+        }
+        if (pool.isEmpty() && !wantExt.isEmpty()) {
+            return selectAudioTrackForDownload(tracks, targetLocale, targetTrackId, targetTrackType, "");
+        }
+        if (pool.isEmpty()) return null;
+
+        AudioTrackOption best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (AudioTrackOption ao : pool) {
+            boolean isOrig = ao.isOriginal || TRACK_TYPE_ORIGINAL.equalsIgnoreCase(ao.trackType);
+            boolean isDub = ao.isDubbed || TRACK_TYPE_DUBBED.equalsIgnoreCase(ao.trackType);
+            boolean isDesc = ao.isDescriptive || TRACK_TYPE_DESCRIPTIVE.equalsIgnoreCase(ao.trackType);
+            int score = 0;
+            if (!wantId.isEmpty() && wantId.equalsIgnoreCase(ao.trackId)) score += 20_000;
+            if (!wantLoc.isEmpty() && localeMatches(ao.langCode, wantLoc)) score += 5_000;
+            if (TRACK_TYPE_ORIGINAL.equals(wantType) && isOrig) score += 2_500;
+            else if (TRACK_TYPE_DUBBED.equals(wantType) && isDub) score += 1_500;
+            else if (isOrig) score += 1_200;
+            else if (isDub) score -= 1_200;
+            else if (isDesc) score -= 2_000;
+            if (ao.verifiedHealthy) score += 100;
+            score += Math.min(99, Math.max(0, ao.bitrateBps / 4000));
+            if (score > bestScore) {
+                bestScore = score;
+                best = ao;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Re-resolves a paused/expired YouTube download item and re-applies the EXACT persisted
+     * audioTrackId / audioTrackLocale / audioTrackType instead of falling back to track 0 or an auto-dub.
+     */
+    static boolean reapplyPersistedAudioTrack(Downloads.Item it) {
+        if (it == null || it.ytVideoId == null || it.ytVideoId.trim().isEmpty()) return false;
+        try {
+            PlaybackBundle fresh = resolvePlayback(it.ytVideoId.trim());
+            if (fresh == null || (fresh.audioTracks.isEmpty() && fresh.streams.isEmpty())) return false;
+            String wantExt = it.isAudioItem() ? it.ext : ("webm".equalsIgnoreCase(it.ext) ? "webm" : "m4a");
+            AudioTrackOption match = selectAudioTrackForDownload(
+                fresh.audioTracks, it.audioTrackLocale, it.audioTrackId, it.audioTrackType, wantExt);
+            if (match == null) return false;
+            if ("av".equals(it.kind)) {
+                it.audioUrl = match.url;
+                // Also refresh matching video stream URL if expired
+                if (it.prefHeight > 0) {
+                    for (StreamOption so : fresh.streams) {
+                        if (so != null && !so.isAudioOnly && !so.isHls && so.height == it.prefHeight && so.url != null && !so.url.isEmpty()) {
+                            it.url = so.url;
+                            if (so.headersJson != null && !so.headersJson.isEmpty()) it.headers = so.headersJson;
+                            break;
+                        }
+                    }
+                }
+            } else if (it.isAudioItem()) {
+                it.url = match.url;
+                if (match.headersJson != null && !match.headersJson.isEmpty()) it.headers = match.headersJson;
+                if (match.ext != null && !match.ext.isEmpty()) it.ext = match.ext;
+            }
+            if (match.trackId != null && !match.trackId.isEmpty()) it.audioTrackId = match.trackId;
+            if (match.langCode != null && !match.langCode.isEmpty()) it.audioTrackLocale = match.langCode;
+            if (match.trackType != null && !match.trackType.isEmpty()) it.audioTrackType = match.trackType;
+            if (match.label != null && !match.label.isEmpty()) it.audioTrackLabel = match.label;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     static String ensureSubtitleUrlFormat(String rawUrl, String fmt) {
@@ -2555,16 +2724,29 @@ final class YouTubeEngine {
                     String langCode = "";
                     boolean isOriginal = false;
                     boolean isDubbed = false;
+                    boolean isDescriptive = false;
+                    String trackType = TRACK_TYPE_UNKNOWN;
                     try {
                         if (a.getAudioTrackId() != null) trackId = a.getAudioTrackId();
                         if (a.getAudioTrackName() != null) rawTrackName = a.getAudioTrackName();
                         if (a.getAudioLocale() != null) langCode = a.getAudioLocale().toLanguageTag();
                         AudioTrackType att = a.getAudioTrackType();
-                        if (att == AudioTrackType.ORIGINAL) isOriginal = true;
-                        else if (att == AudioTrackType.DUBBED) isDubbed = true;
+                        if (att == AudioTrackType.ORIGINAL) {
+                            isOriginal = true;
+                            trackType = TRACK_TYPE_ORIGINAL;
+                        } else if (att == AudioTrackType.DUBBED) {
+                            isDubbed = true;
+                            trackType = TRACK_TYPE_DUBBED;
+                        } else if (att == AudioTrackType.DESCRIPTIVE) {
+                            isDescriptive = true;
+                            trackType = TRACK_TYPE_DESCRIPTIVE;
+                        }
                     } catch (Throwable ignored) { }
 
                     String trackLabel = audioTrackDisplayName(langCode, rawTrackName, isOriginal, isDubbed, isOriginal);
+                    if (isDescriptive && !trackLabel.toLowerCase(Locale.ROOT).contains("descrip")) {
+                        trackLabel += " (Descriptivo)";
+                    }
 
                     AudioTrackOption trackOpt = new AudioTrackOption();
                     trackOpt.trackId = trackId;
@@ -2573,25 +2755,32 @@ final class YouTubeEngine {
                     trackOpt.url = au;
                     trackOpt.mime = mime;
                     trackOpt.ext = ext;
+                    trackOpt.trackType = trackType;
                     trackOpt.bitrateBps = br * 1000;
                     trackOpt.sizeBytes = audBytes;
                     trackOpt.sizeEstimated = (aClen <= 0L && extractClenFromUrl(au) <= 0L && audBytes > 0L);
                     trackOpt.isOriginal = isOriginal;
                     trackOpt.isDubbed = isDubbed;
-                    trackOpt.isDefault = isOriginal || (!isDubbed && trackId.isEmpty());
+                    trackOpt.isDescriptive = isDescriptive;
+                    trackOpt.isDefault = isOriginal || (!isDubbed && !isDescriptive && trackId.isEmpty());
                     trackOpt.headersJson = headersJsonForStreamUrl(au, DESKTOP_UA);
                     addAudioTrackUnique(localAuds, trackOpt);
                     addAudioTrackUnique(b.audioTracks, trackOpt);
 
-                    boolean hasMultiLang = !langCode.isEmpty() || !rawTrackName.isEmpty() || isDubbed;
+                    boolean hasMultiLang = !langCode.isEmpty() || !rawTrackName.isEmpty() || isDubbed || isDescriptive;
                     StreamOption ao = new StreamOption();
                     ao.label = "Solo Audio " + fmtUpper + (hasMultiLang ? " · " + trackLabel : "") + (br > 0 ? " · " + br + " kbps" : "") + " (NEXUS)";
                     ao.url = au;
                     ao.mime = mime;
                     ao.ext = ext;
                     ao.isAudioOnly = true;
+                    ao.audioTrackId = trackId;
                     ao.audioLangCode = langCode;
                     ao.audioTrackLabel = trackLabel;
+                    ao.audioTrackType = trackType;
+                    ao.audioIsOriginal = isOriginal;
+                    ao.audioIsDubbed = isDubbed;
+                    ao.audioIsDescriptive = isDescriptive;
                     ao.headersJson = trackOpt.headersJson;
                     ao.sizeBytes = audBytes;
                     ao.sizeEstimated = trackOpt.sizeEstimated;
@@ -2714,8 +2903,13 @@ final class YouTubeEngine {
                     so.label = resLabel + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio · NEXUS)";
                     so.url = vu;
                     so.audioUrl = matchedAud.url;
+                    so.audioTrackId = matchedAud.trackId;
                     so.audioLangCode = matchedAud.langCode;
                     so.audioTrackLabel = matchedAud.label;
+                    so.audioTrackType = matchedAud.trackType;
+                    so.audioIsOriginal = matchedAud.isOriginal;
+                    so.audioIsDubbed = matchedAud.isDubbed;
+                    so.audioIsDescriptive = matchedAud.isDescriptive;
                     so.mime = mime;
                     so.height = h;
                     so.fps = fps;
@@ -3050,15 +3244,22 @@ final class YouTubeEngine {
                         String trackId = at != null ? at.optString("id", "") : "";
                         String rawName = at != null ? at.optString("displayName", "") : "";
                         boolean isDef = at != null && at.optBoolean("audioIsDefault", false);
-                        boolean isOrig = rawName.toLowerCase(Locale.ROOT).contains("orig") || trackId.toLowerCase(Locale.ROOT).contains("orig");
-                        boolean isDub = !isOrig && (rawName.toLowerCase(Locale.ROOT).contains("dub")
-                            || rawName.toLowerCase(Locale.ROOT).contains("dobl")
-                            || (!trackId.isEmpty() && !isDef && rawName.toLowerCase(Locale.ROOT).contains("auto")));
+                        String rawLow = rawName.toLowerCase(Locale.ROOT);
+                        boolean isOrig = rawLow.contains("orig") || trackId.toLowerCase(Locale.ROOT).contains("orig");
+                        boolean isDesc = !isOrig && (rawLow.contains("descript") || rawLow.contains("audiodescri"));
+                        boolean isDub = !isOrig && !isDesc && (rawLow.contains("dub")
+                            || rawLow.contains("dobl")
+                            || (!trackId.isEmpty() && !isDef && rawLow.contains("auto")));
+                        String trackType = isOrig ? TRACK_TYPE_ORIGINAL
+                            : (isDesc ? TRACK_TYPE_DESCRIPTIVE : (isDub ? TRACK_TYPE_DUBBED : TRACK_TYPE_UNKNOWN));
                         String langCode = "";
                         if (!trackId.isEmpty()) {
                             langCode = trackId.split("\\.")[0];
                         }
-                        String label = audioTrackDisplayName(langCode, rawName, isOrig, isDub, isDef);
+                        String label = audioTrackDisplayName(langCode, rawName, isOrig, isDub, isDef && !isDub && !isDesc);
+                        if (isDesc && !label.toLowerCase(Locale.ROOT).contains("descrip")) {
+                            label += " (Descriptivo)";
+                        }
 
                         AudioTrackOption aoTrack = new AudioTrackOption();
                         aoTrack.trackId = trackId;
@@ -3067,17 +3268,19 @@ final class YouTubeEngine {
                         aoTrack.url = u;
                         aoTrack.mime = baseMime.isEmpty() ? (isWebmAud ? "audio/webm" : "audio/mp4") : baseMime;
                         aoTrack.ext = ext;
+                        aoTrack.trackType = trackType;
                         aoTrack.bitrateBps = br;
                         aoTrack.sizeBytes = audSz;
                         aoTrack.sizeEstimated = (cl <= 0L && extractClenFromUrl(u) <= 0L && audSz > 0L);
                         aoTrack.isOriginal = isOrig;
                         aoTrack.isDubbed = isDub;
-                        aoTrack.isDefault = isDef || isOrig;
+                        aoTrack.isDescriptive = isDesc;
+                        aoTrack.isDefault = (isDef && !isDub && !isDesc) || isOrig;
                         aoTrack.headersJson = headersJsonForUa(ua);
                         addAudioTrackUnique(localAuds, aoTrack);
                         addAudioTrackUnique(b.audioTracks, aoTrack);
 
-                        boolean hasMulti = !langCode.isEmpty() || !rawName.isEmpty() || isDub;
+                        boolean hasMulti = !langCode.isEmpty() || !rawName.isEmpty() || isDub || isDesc;
                         StreamOption ao = new StreamOption();
                         ao.label = "Solo Audio " + (isWebmAud ? "WEBM/Opus" : "M4A")
                             + (hasMulti ? " · " + label : "")
@@ -3086,8 +3289,13 @@ final class YouTubeEngine {
                         ao.mime = aoTrack.mime;
                         ao.isAudioOnly = true;
                         ao.ext = ext;
+                        ao.audioTrackId = trackId;
                         ao.audioLangCode = langCode;
                         ao.audioTrackLabel = label;
+                        ao.audioTrackType = trackType;
+                        ao.audioIsOriginal = isOrig;
+                        ao.audioIsDubbed = isDub;
+                        ao.audioIsDescriptive = isDesc;
                         ao.headersJson = aoTrack.headersJson;
                         ao.sizeBytes = audSz;
                         ao.sizeEstimated = aoTrack.sizeEstimated;
@@ -3134,8 +3342,13 @@ final class YouTubeEngine {
                             so.label = resTag + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio)";
                             so.url = u;
                             so.audioUrl = matchedAud.url;
+                            so.audioTrackId = matchedAud.trackId;
                             so.audioLangCode = matchedAud.langCode;
                             so.audioTrackLabel = matchedAud.label;
+                            so.audioTrackType = matchedAud.trackType;
+                            so.audioIsOriginal = matchedAud.isOriginal;
+                            so.audioIsDubbed = matchedAud.isDubbed;
+                            so.audioIsDescriptive = matchedAud.isDescriptive;
                             so.mime = isWebm ? "video/webm" : "video/mp4";
                             so.height = h;
                             so.fps = fps;

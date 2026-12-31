@@ -137,6 +137,7 @@ final class Downloads {
 
     static final class Item {
         String id, name, url, audioUrl = "", headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "", infoHash = "", category = "";
+        String ytVideoId = "", audioTrackId = "", audioTrackLocale = "", audioTrackType = "", audioTrackLabel = "";
         long total, done, created;
         int segs, segDone, episodeHint;
         int asegs, aSegDone;
@@ -253,6 +254,11 @@ final class Downloads {
                     it.prefBandwidth = o.optLong("prefBw");
                     it.audioOnly = o.optBoolean("audioOnly", false);
                     it.category = o.optString("category", "");
+                    it.ytVideoId = o.optString("ytVideoId", "");
+                    it.audioTrackId = o.optString("audioTrackId", "");
+                    it.audioTrackLocale = o.optString("audioTrackLocale", "");
+                    it.audioTrackType = o.optString("audioTrackType", "");
+                    it.audioTrackLabel = o.optString("audioTrackLabel", "");
                     if (it.active()) it.status = "paused";
                     items.add(it);
                 }
@@ -284,7 +290,12 @@ final class Downloads {
                     .put("from", array(it.from)).put("pos", array(it.pos)).put("to", array(it.to))
                     .put("sizes", array(it.sizes)).put("pts0", it.pts0).put("sidxAt", it.sidxAt).put("track", it.track).put("scale", it.scale)
                     .put("prefH", it.prefHeight).put("prefBw", it.prefBandwidth).put("audioOnly", it.audioOnly)
-                    .put("category", it.category == null ? "" : it.category));
+                    .put("category", it.category == null ? "" : it.category)
+                    .put("ytVideoId", it.ytVideoId == null ? "" : it.ytVideoId)
+                    .put("audioTrackId", it.audioTrackId == null ? "" : it.audioTrackId)
+                    .put("audioTrackLocale", it.audioTrackLocale == null ? "" : it.audioTrackLocale)
+                    .put("audioTrackType", it.audioTrackType == null ? "" : it.audioTrackType)
+                    .put("audioTrackLabel", it.audioTrackLabel == null ? "" : it.audioTrackLabel));
             }
         } catch (JSONException ignored) { }
         App.prefs.edit().putString("downloads", a.toString()).apply();
@@ -802,6 +813,15 @@ final class Downloads {
         pump();
     }
 
+    static void applyYouTubeAudioMeta(Item it, String ytVideoId, String trackId, String locale, String trackType, String label) {
+        if (it == null) return;
+        it.ytVideoId = ytVideoId == null ? "" : ytVideoId.trim();
+        it.audioTrackId = trackId == null ? "" : trackId.trim();
+        it.audioTrackLocale = locale == null ? "" : locale.trim();
+        it.audioTrackType = trackType == null ? "" : trackType.trim().toUpperCase(Locale.ROOT);
+        it.audioTrackLabel = label == null ? "" : label.trim();
+    }
+
     static void remove(Item it, boolean deleteFile) {
         it.stop = true;
         items.remove(it);
@@ -884,6 +904,16 @@ final class Downloads {
 
     private static void run(Item it) {
         try {
+            // PR #13883 fix: if a paused/failed YouTube download had an explicit audio track selected,
+            // verify/refresh its URL while strictly preserving audioTrackId/audioTrackLocale/audioTrackType.
+            if (it.ytVideoId != null && !it.ytVideoId.isEmpty()
+                    && ((it.audioTrackId != null && !it.audioTrackId.isEmpty())
+                        || (it.audioTrackLocale != null && !it.audioTrackLocale.isEmpty())
+                        || (it.audioTrackType != null && !it.audioTrackType.isEmpty()))
+                    && (it.url == null || it.url.isEmpty() || ("av".equals(it.kind) && (it.audioUrl == null || it.audioUrl.isEmpty())))) {
+                YouTubeEngine.reapplyPersistedAudioTrack(it);
+                save();
+            }
             if (it.kind.equals("torrent")) TorrentEngine.download(it);
             else if (it.kind.equals("av")) av(it);
             else if (it.kind.equals("dash")) dash(it);
@@ -906,6 +936,29 @@ final class Downloads {
         } catch (Stopped e) {
             if (items.contains(it)) it.status = "paused";
         } catch (Exception e) {
+            String msg = String.valueOf(e.getMessage());
+            boolean expiredYt = it.ytVideoId != null && !it.ytVideoId.isEmpty()
+                && (msg.contains("403") || msg.contains("410") || msg.toLowerCase(Locale.ROOT).contains("expired"));
+            if (expiredYt && !it.stop && YouTubeEngine.reapplyPersistedAudioTrack(it)) {
+                save();
+                try {
+                    if (it.kind.equals("av")) av(it);
+                    else if (it.kind.equals("dash")) dash(it);
+                    else if (it.kind.equals("hls")) hls(it);
+                    else file(it);
+                    it.status = "done";
+                    it.error = "";
+                    try { LevelsRewards.recordStat("downloads_done", 1); } catch (Throwable ignored) { }
+                    try { exportToGallery(it); } catch (Throwable ignored) { }
+                    DownloadService.finished(it.name);
+                    return;
+                } catch (Stopped s2) {
+                    if (items.contains(it)) it.status = "paused";
+                    return;
+                } catch (Exception e2) {
+                    e = e2;
+                }
+            }
             Log.w(TAG, it.name, e);
             it.status = "failed";
             it.error = String.valueOf(e.getMessage());

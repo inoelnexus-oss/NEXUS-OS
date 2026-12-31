@@ -116,3 +116,9 @@ interface NodeProvider {
 fun interface NodeVideoCallback {
     fun onResult(video: NodeVideo?)
 }
+
+interface NodeStreamCallback {
+    fun onBatch(providerName: String, items: List<NodeMediaItem>, completed: Int, total: Int)
+    fun onComplete(totalItems: Int, completed: Int, total: Int)
+}
+

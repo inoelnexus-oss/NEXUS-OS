@@ -442,12 +442,19 @@ final class YouTubeWebResolver {
                     String trackId = at != null ? at.optString("id", "") : "";
                     String rawName = at != null ? at.optString("displayName", "") : "";
                     boolean isDef = at != null && at.optBoolean("audioIsDefault", false);
-                    boolean isOrig = rawName.toLowerCase(Locale.ROOT).contains("orig") || trackId.toLowerCase(Locale.ROOT).contains("orig");
-                    boolean isDub = !isOrig && (rawName.toLowerCase(Locale.ROOT).contains("dub")
-                        || rawName.toLowerCase(Locale.ROOT).contains("dobl")
-                        || (!trackId.isEmpty() && !isDef && rawName.toLowerCase(Locale.ROOT).contains("auto")));
+                    String rawLow = rawName.toLowerCase(Locale.ROOT);
+                    boolean isOrig = rawLow.contains("orig") || trackId.toLowerCase(Locale.ROOT).contains("orig");
+                    boolean isDesc = !isOrig && (rawLow.contains("descript") || rawLow.contains("audiodescri"));
+                    boolean isDub = !isOrig && !isDesc && (rawLow.contains("dub")
+                        || rawLow.contains("dobl")
+                        || (!trackId.isEmpty() && !isDef && rawLow.contains("auto")));
+                    String trackType = isOrig ? YouTubeEngine.TRACK_TYPE_ORIGINAL
+                        : (isDesc ? YouTubeEngine.TRACK_TYPE_DESCRIPTIVE : (isDub ? YouTubeEngine.TRACK_TYPE_DUBBED : YouTubeEngine.TRACK_TYPE_UNKNOWN));
                     String langCode = !trackId.isEmpty() ? trackId.split("\\.")[0] : "";
-                    String label = YouTubeEngine.audioTrackDisplayName(langCode, rawName, isOrig, isDub, isDef);
+                    String label = YouTubeEngine.audioTrackDisplayName(langCode, rawName, isOrig, isDub, isDef && !isDub && !isDesc);
+                    if (isDesc && !label.toLowerCase(Locale.ROOT).contains("descrip")) {
+                        label += " (Descriptivo)";
+                    }
 
                     YouTubeEngine.AudioTrackOption aoTrack = new YouTubeEngine.AudioTrackOption();
                     aoTrack.trackId = trackId;
@@ -456,17 +463,19 @@ final class YouTubeWebResolver {
                     aoTrack.url = u;
                     aoTrack.mime = baseMime.isEmpty() ? (isWebmAud ? "audio/webm" : "audio/mp4") : baseMime;
                     aoTrack.ext = ext;
+                    aoTrack.trackType = trackType;
                     aoTrack.bitrateBps = br;
                     aoTrack.sizeBytes = audSz;
                     aoTrack.sizeEstimated = (cl <= 0L && YouTubeEngine.extractClenFromUrl(u) <= 0L && audSz > 0L);
                     aoTrack.isOriginal = isOrig;
                     aoTrack.isDubbed = isDub;
-                    aoTrack.isDefault = isDef || isOrig;
+                    aoTrack.isDescriptive = isDesc;
+                    aoTrack.isDefault = (isDef && !isDub && !isDesc) || isOrig;
                     aoTrack.headersJson = YouTubeEngine.headersJsonForStreamUrl(u, ua);
                     YouTubeEngine.addAudioTrackUniquePublic(localAuds, aoTrack);
                     YouTubeEngine.addAudioTrackUniquePublic(b.audioTracks, aoTrack);
 
-                    boolean hasMulti = !langCode.isEmpty() || !rawName.isEmpty() || isDub;
+                    boolean hasMulti = !langCode.isEmpty() || !rawName.isEmpty() || isDub || isDesc;
                     YouTubeEngine.StreamOption ao = new YouTubeEngine.StreamOption();
                     ao.label = "Solo Audio " + (isWebmAud ? "WEBM/Opus" : "M4A")
                         + (hasMulti ? " · " + label : "")
@@ -475,8 +484,13 @@ final class YouTubeWebResolver {
                     ao.mime = aoTrack.mime;
                     ao.ext = ext;
                     ao.isAudioOnly = true;
+                    ao.audioTrackId = trackId;
                     ao.audioLangCode = langCode;
                     ao.audioTrackLabel = label;
+                    ao.audioTrackType = trackType;
+                    ao.audioIsOriginal = isOrig;
+                    ao.audioIsDubbed = isDub;
+                    ao.audioIsDescriptive = isDesc;
                     ao.headersJson = aoTrack.headersJson;
                     ao.sizeBytes = audSz;
                     ao.sizeEstimated = aoTrack.sizeEstimated;
@@ -522,8 +536,13 @@ final class YouTubeWebResolver {
                         so.label = resTag + tier + " (" + ext.toUpperCase(Locale.US) + "+Audio)";
                         so.url = u;
                         so.audioUrl = matchedAud.url;
+                        so.audioTrackId = matchedAud.trackId;
                         so.audioLangCode = matchedAud.langCode;
                         so.audioTrackLabel = matchedAud.label;
+                        so.audioTrackType = matchedAud.trackType;
+                        so.audioIsOriginal = matchedAud.isOriginal;
+                        so.audioIsDubbed = matchedAud.isDubbed;
+                        so.audioIsDescriptive = matchedAud.isDescriptive;
                         so.mime = isWebm ? "video/webm" : "video/mp4";
                         so.height = h;
                         so.fps = fps;

@@ -2235,11 +2235,11 @@ public class YouTubeActivity extends Home {
                                     List<YouTubeEngine.AudioTrackOption> dubs = collectDistinctAudioForExt(bundle.audioTracks, opt.ext);
                                     String transBase = YouTubeEngine.findTranslatableBaseUrl(subOpts);
                                     if (dubs.size() > 1 || !transBase.isEmpty() || !subOpts.isEmpty()) {
-                                        showVideoLanguageDownloadPicker(opt, dubs, subOpts, transBase, baseName);
+                                        showVideoLanguageDownloadPicker(v.videoId, opt, dubs, subOpts, transBase, baseName);
                                         return;
                                     }
                                 }
-                                startStreamDownload(opt, opt.audioUrl, baseName);
+                                startStreamDownload(v.videoId, opt, null, baseName);
                             });
                             listBox.addView(row);
                         }
@@ -2257,7 +2257,9 @@ public class YouTubeActivity extends Home {
                                 + " · " + sizeText;
                             View row = buildDownloadOptionCard(opt.label, subtitle, false, () -> {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
-                                startStreamDownload(opt, "", baseName);
+                                YouTubeEngine.AudioTrackOption matchingTrack = YouTubeEngine.selectAudioTrackForDownload(
+                                    bundle.audioTracks, opt.audioLangCode, opt.audioTrackId, opt.audioTrackType, opt.ext);
+                                startStreamDownload(v.videoId, opt, matchingTrack, baseName);
                             });
                             listBox.addView(row);
                         }
@@ -2381,17 +2383,26 @@ public class YouTubeActivity extends Home {
     }
 
     private void showVideoLanguageDownloadPicker(
+            String videoId,
             YouTubeEngine.StreamOption opt,
             List<YouTubeEngine.AudioTrackOption> dubs,
             List<YouTubeEngine.SubTrack> subOpts,
             String transBaseUrl,
             String baseName) {
-        final String[] chosenAudioUrl = { opt.audioUrl };
+        final YouTubeEngine.AudioTrackOption[] chosenAudio = { null };
         final String[] chosenAudioLabel = { "Audio original" };
         final YouTubeEngine.SubTrack[] chosenSub = { null };
         if (dubs != null && !dubs.isEmpty()) {
-            chosenAudioUrl[0] = dubs.get(0).url;
-            chosenAudioLabel[0] = dubs.get(0).label;
+            // Never blindly pick dubs.get(0); explicitly prefer AudioTrackType.ORIGINAL and avoid DUBBED/DESCRIPTIVE.
+            YouTubeEngine.AudioTrackOption defaultOrig = YouTubeEngine.selectAudioTrackForDownload(
+                dubs, opt.audioLangCode, "", YouTubeEngine.TRACK_TYPE_ORIGINAL, opt.ext);
+            if (defaultOrig == null) {
+                defaultOrig = YouTubeEngine.selectAudioTrackForDownload(dubs, "", "", "", opt.ext);
+            }
+            if (defaultOrig != null) {
+                chosenAudio[0] = defaultOrig;
+                chosenAudioLabel[0] = defaultOrig.label;
+            }
         }
 
         LinearLayout box = new LinearLayout(this);
@@ -2432,7 +2443,7 @@ public class YouTubeActivity extends Home {
                 new AlertDialog.Builder(this)
                     .setTitle("Idioma del audio")
                     .setItems(dLabels, (d2, k) -> {
-                        chosenAudioUrl[0] = dubs.get(k).url;
+                        chosenAudio[0] = dubs.get(k);
                         chosenAudioLabel[0] = dubs.get(k).label;
                         refreshLabels.run();
                     })
@@ -2489,7 +2500,7 @@ public class YouTubeActivity extends Home {
             .setTitle("Idioma de descarga · " + opt.label)
             .setView(box)
             .setPositiveButton("Descargar", (d, w) -> {
-                startStreamDownload(opt, chosenAudioUrl[0], baseName);
+                startStreamDownload(videoId, opt, chosenAudio[0], baseName);
                 if (chosenSub[0] != null) {
                     Downloads.Plan sp = new Downloads.Plan();
                     sp.ext = "srt";
@@ -2527,8 +2538,18 @@ public class YouTubeActivity extends Home {
         return new ArrayList<>(map.values());
     }
 
-    private void startStreamDownload(YouTubeEngine.StreamOption opt, String audioUrlOverride, String baseName) {
-        String effAudio = (audioUrlOverride != null && !audioUrlOverride.isEmpty()) ? audioUrlOverride : opt.audioUrl;
+    private void startStreamDownload(String videoId, YouTubeEngine.StreamOption opt, YouTubeEngine.AudioTrackOption chosenAudio, String baseName) {
+        String effAudio = (chosenAudio != null && chosenAudio.url != null && !chosenAudio.url.isEmpty())
+            ? chosenAudio.url : opt.audioUrl;
+        String trackId = (chosenAudio != null && chosenAudio.trackId != null && !chosenAudio.trackId.isEmpty())
+            ? chosenAudio.trackId : opt.audioTrackId;
+        String trackLocale = (chosenAudio != null && chosenAudio.langCode != null && !chosenAudio.langCode.isEmpty())
+            ? chosenAudio.langCode : opt.audioLangCode;
+        String trackType = (chosenAudio != null && chosenAudio.trackType != null && !chosenAudio.trackType.isEmpty())
+            ? chosenAudio.trackType : opt.audioTrackType;
+        String trackLabel = (chosenAudio != null && chosenAudio.label != null && !chosenAudio.label.isEmpty())
+            ? chosenAudio.label : opt.audioTrackLabel;
+
         Downloads.Item dl;
         if (effAudio != null && !effAudio.isEmpty() && !opt.isAudioOnly) {
             dl = Downloads.enqueueAv(opt.url, effAudio, opt.headersJson, baseName, opt.height > 0 ? opt.height : 1080, opt.ext);
@@ -2543,9 +2564,11 @@ public class YouTubeActivity extends Home {
         }
         if (dl != null) {
             dl.category = Downloads.CAT_YOUTUBE;
+            Downloads.applyYouTubeAudioMeta(dl, videoId, trackId, trackLocale, trackType, trackLabel);
             if (opt.sizeBytes > 0L && dl.total <= 0L) dl.total = opt.sizeBytes;
             App.io.execute(Downloads::save);
-            toast("Descargando (" + opt.label + ") en " + Downloads.folder());
+            String langTag = (trackLabel != null && !trackLabel.isEmpty()) ? (" · " + trackLabel) : "";
+            toast("Descargando (" + opt.label + langTag + ") en " + Downloads.folder());
         } else {
             toast("No se pudo iniciar la descarga.");
         }

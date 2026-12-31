@@ -133,6 +133,39 @@ class NexusTurnAdditionsTest {
         val resRaw = ext.parseHtml(htmlRaw, "https://jkanime.net/jkplayer/um?e=2")
         assertEquals(1, resRaw.size)
         assertEquals("https://cdn.jk.test/fallback/index.m3u8", resRaw[0].source)
+
+        // URL-safe Base64 without padding (contains '-' / '_', no trailing '=')
+        val urlSafeHls = "https://cdn.jk.test/path/master.m3u8?a=~~b&c=>d"
+        val urlSafeB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(urlSafeHls.toByteArray(StandardCharsets.UTF_8))
+        val htmlUrlSafe = """<script>const s = atob( ` $urlSafeB64 ` );</script>"""
+        val resUrlSafe = ext.parseHtml(htmlUrlSafe, "https://mirror.jk.test/jkplayer/v2?id=9", "")
+        assertEquals(1, resUrlSafe.size)
+        assertEquals(urlSafeHls, resUrlSafe[0].source)
+        assertEquals("application/x-mpegURL", resUrlSafe[0].mimeType)
+        assertEquals("https://mirror.jk.test", resUrlSafe[0].headers["Origin"])
+        assertEquals("https://mirror.jk.test/", resUrlSafe[0].headers["Referer"])
+
+        // Protocol-relative <video><source src="//..."> attribute fallback + MP4 mimeType detection
+        val htmlVideoTag = """<html><body><video><source src="//media.jk.test/clip/ep1.mp4?t=1" /></video></body></html>"""
+        val resVideoTag = ext.parseHtml(htmlVideoTag, "https://jkanime.net/jkplayer/um?e=3")
+        assertEquals(1, resVideoTag.size)
+        assertEquals("https://media.jk.test/clip/ep1.mp4?t=1", resVideoTag[0].source)
+        assertEquals("video/mp4", resVideoTag[0].mimeType)
+
+        // loadSource(...) tolerant regex
+        val htmlLoadSource = """<script>hls.loadSource( "https://edge.jk.test/hls/v.m3u8" );</script>"""
+        val resLoad = ext.parseHtml(htmlLoadSource, "https://jkanime.net/jkplayer/um?e=4")
+        assertEquals(1, resLoad.size)
+        assertEquals("https://edge.jk.test/hls/v.m3u8", resLoad[0].source)
+
+        // Descriptive IllegalStateException when no valid source is present
+        var threw = false
+        try {
+            ext.resolveSource("<html><body>No video here</body></html>", "https://jkanime.net/jkplayer/empty")
+        } catch (e: IllegalStateException) {
+            threw = e.message.orEmpty().contains("https://jkanime.net/jkplayer/empty")
+        }
+        assertTrue("Expected descriptive IllegalStateException containing URL", threw)
     }
 
     @Test
@@ -157,6 +190,21 @@ class NexusTurnAdditionsTest {
         val gen = GenericHlsExtractor.extractFromText("""sources: [{ file: "https://host.test/v/playlist.m3u8" }]""", "https://host.test/", "Test")
         assertEquals(1, gen.size)
         assertEquals("https://host.test/v/playlist.m3u8", gen[0].source)
+
+        // New StreamFlix-style extractors
+        val mp4Html = """player.src({ type: "video/mp4", src: "https://www1.mp4upload.com/d/abc/video.mp4" });"""
+        assertEquals("https://www1.mp4upload.com/d/abc/video.mp4", Mp4UploadExtractor().parseHtml(mp4Html)[0].source)
+
+        val mdHtml = """MDCore.wurl="//s-delivery.mxcontent.net/v/test.mp4?s=1";"""
+        assertEquals("https://s-delivery.mxcontent.net/v/test.mp4?s=1", MixDropExtractor().parseHtml(mdHtml)[0].source)
+
+        val uqHtml = """sources: ["https://m1.uqload.cx/v/sample.mp4"]"""
+        assertEquals("https://m1.uqload.cx/v/sample.mp4", UqloadExtractor().parseHtml(uqHtml)[0].source)
+
+        val yuHtml = """file: 'https://vidcache.yourupload.com/play.mp4'"""
+        assertEquals("https://vidcache.yourupload.com/play.mp4", YourUploadExtractor().parseHtml(yuHtml)[0].source)
+
+        assertTrue(NodeExtractors.all().size >= 14)
     }
 
     // --- 5. NodeProviders HTML parsing ---
@@ -175,6 +223,31 @@ class NexusTurnAdditionsTest {
         assertEquals("Solo Leveling", cards[0].title)
         assertEquals("https://anikototv.to/watch/solo-leveling-123", cards[0].url)
 
+        // Composite ID separator "|||" safely handles URLs containing single '|'
+        val refWithPipe = "https://anikototv.to/watch/show?a=1|2"
+        val composite = AnikotoProvider.buildCompositeId("tok99", refWithPipe)
+        val (tok, ref) = AnikotoProvider.splitCompositeId(composite)
+        assertEquals("tok99", tok)
+        assertEquals(refWithPipe, ref)
+
+        // Word-boundary regex \b(Movie|Film)\b avoids false matches like "Moviemaker"
+        assertTrue(AnikotoProvider.isMovieMetadata("2025 · Movie · 120 min"))
+        assertTrue(AnikotoProvider.isMovieMetadata("Short Film HD"))
+        assertFalse(AnikotoProvider.isMovieMetadata("Moviemaker Chronicles Ep 12"))
+
+        // Diacritic-insensitive search matching
+        assertTrue(AnikotoProvider.matchesSearchQuery("Shingeki no Kyojin: Acción", "accion shingeki"))
+        assertFalse(AnikotoProvider.matchesSearchQuery("Solo Leveling", "naruto"))
+
+        // People pages throw UnsupportedOperationException
+        var unsupported = false
+        try {
+            AnikotoProvider().getPeople("123")
+        } catch (_: UnsupportedOperationException) {
+            unsupported = true
+        }
+        assertTrue(unsupported)
+
         val jkServersHtml = """<script>video[0] = '<iframe src="https://jkanime.net/jkplayer/um?e=xyz"></iframe>';</script>"""
         val jkServers = JkAnimeNodeProvider().parseServers(jkServersHtml, "https://jkanime.net/naruto/1/")
         assertEquals(1, jkServers.size)
@@ -185,5 +258,193 @@ class NexusTurnAdditionsTest {
         assertEquals(1, flvServers.size)
         assertEquals("StreamWish", flvServers[0].name)
         assertEquals("https://streamwish.to/e/abc123", flvServers[0].src)
+
+        val tioHtml = """<script>var videos = [["Mega","https://mega.nz/embed/abc"],["YourUpload","https://www.yourupload.com/embed/xyz"]];</script>"""
+        val tioServers = TioAnimeNodeProvider().parseServers(tioHtml, "https://tioanime.com/ver/test-1")
+        assertEquals(2, tioServers.size)
+        assertEquals("Mega", tioServers[0].name)
+
+        // AJAX servers use "|||" composite ID and deduplicate duplicates
+        val ajaxHtml = """<div class="type" data-type="sub"><ul><li data-link-id="987">Vidplay</li><li data-link-id="987">Vidplay</li></ul></div>"""
+        val ajaxServers = AnikotoProvider().parseAjaxServers(ajaxHtml, "https://anikototv.to/watch/test")
+        assertEquals(1, ajaxServers.size)
+        assertEquals("Vidplay", ajaxServers[0].name)
+        assertEquals("SUB", ajaxServers[0].lang)
+        assertEquals("anikoto_link:987|||https://anikototv.to/watch/test", ajaxServers[0].src)
+
+        // safeWebUrl never leaks internal composite tokens into WebActivity
+        assertEquals(
+            "https://anikototv.to/watch/test",
+            NodeProviders.safeWebUrl(ajaxServers[0], "https://anikototv.to/fallback")
+        )
+        assertEquals(
+            "https://anikototv.to/fallback",
+            NodeProviders.safeWebUrl(NodeServer("X", "anikoto_link:1", "SUB", ""), "https://anikototv.to/fallback")
+        )
+
+        // Modern VOE payload decode round-trip: JSON -> Base64 -> reverse -> shift(+3) -> Base64 -> insert junk -> ROT13
+        val voeJson = """{"source":"https://cdn.voe.test/master.m3u8?k=1","direct_access_url":"https://cdn.voe.test/v.mp4"}"""
+        val voeB64a = Base64.getEncoder().encodeToString(voeJson.toByteArray(StandardCharsets.UTF_8))
+        val voeRev = voeB64a.reversed()
+        val voeShifted = buildString(voeRev.length) { for (c in voeRev) append((c.code + 3).toChar()) }
+        val voeB64b = Base64.getEncoder().encodeToString(voeShifted.toByteArray(StandardCharsets.UTF_8))
+        val voeWithJunk = voeB64b.take(8) + "@$" + voeB64b.drop(8)
+        val voeEncoded = VoeExtractor.rot13(voeWithJunk)
+        val voeHtml = """<script type="application/json">["$voeEncoded"]</script>"""
+        val voeRes = VoeExtractor().parseHtml(voeHtml, "https://voe.sx/e/abc123")
+        assertEquals(2, voeRes.size)
+        assertEquals("https://cdn.voe.test/master.m3u8?k=1", voeRes[0].source)
+        assertEquals("application/x-mpegURL", voeRes[0].mimeType)
+        assertTrue(VoeExtractor.isDecoyUrl("https://cdn.test/big_buck_bunny_720p.mp4"))
+        assertFalse(VoeExtractor.isDecoyUrl("https://cdn.voe.test/master.m3u8"))
+
+        // streamAll respects immediate cancellation without hanging
+        val cancelNow = java.util.concurrent.atomic.AtomicBoolean(true)
+        val batchCount = java.util.concurrent.atomic.AtomicInteger(0)
+        NodeProviders.streamAll("home", "", "all", 4, cancelNow, object : NodeStreamCallback {
+            override fun onBatch(providerName: String, items: List<NodeMediaItem>, completed: Int, total: Int) {
+                batchCount.incrementAndGet()
+            }
+            override fun onComplete(totalItems: Int, completed: Int, total: Int) { }
+        })
+        assertEquals(0, batchCount.get())
+
+        assertTrue(NodeProviders.all().size >= 7)
+    }
+
+    // --- 6. NewPipe PR #13883 / #13922 audio track selection & queue persistence ---
+
+    @Test
+    fun youTubeAudio_selectsSpanishOriginal_excludesDubbedAndDescriptive_andPersistsAcrossPauseResume() {
+        val ptDub = YouTubeEngine.AudioTrackOption().apply {
+            trackId = "pt-BR.3"
+            langCode = "pt-BR"
+            label = "Portugués (Auto-doblaje YouTube)"
+            url = "https://googlevideo.test/pt_dub"
+            ext = "m4a"
+            bitrateBps = 192_000
+            isOriginal = false
+            isDubbed = true
+            trackType = YouTubeEngine.TRACK_TYPE_DUBBED
+        }
+        val esDesc = YouTubeEngine.AudioTrackOption().apply {
+            trackId = "es.2"
+            langCode = "es"
+            label = "Español (Descriptivo)"
+            url = "https://googlevideo.test/es_desc"
+            ext = "m4a"
+            bitrateBps = 160_000
+            isOriginal = false
+            isDescriptive = true
+            trackType = YouTubeEngine.TRACK_TYPE_DESCRIPTIVE
+        }
+        val esOrig = YouTubeEngine.AudioTrackOption().apply {
+            trackId = "es.4"
+            langCode = "es"
+            label = "Español (Original)"
+            url = "https://googlevideo.test/es_orig"
+            ext = "m4a"
+            bitrateBps = 128_000
+            isOriginal = true
+            isDubbed = false
+            trackType = YouTubeEngine.TRACK_TYPE_ORIGINAL
+        }
+        // Put Portuguese auto-dub at index 0 to prove we never blindly pick list.get(0)
+        val tracks = listOf(ptDub, esDesc, esOrig)
+
+        val picked = YouTubeEngine.selectAudioTrackForDownload(
+            tracks, "es", "es.4", YouTubeEngine.TRACK_TYPE_ORIGINAL, "m4a"
+        )
+        assertNotNull(picked)
+        assertEquals("es.4", picked!!.trackId)
+        assertEquals("https://googlevideo.test/es_orig", picked.url)
+        assertEquals(YouTubeEngine.TRACK_TYPE_ORIGINAL, picked.trackType)
+
+        // When ORIGINAL is requested without explicit locale, dubbed and descriptive must be excluded
+        val onlyBad = listOf(ptDub, esDesc)
+        assertEquals(
+            null,
+            YouTubeEngine.selectAudioTrackForDownload(onlyBad, "", "", YouTubeEngine.TRACK_TYPE_ORIGINAL, "m4a")
+        )
+
+        // Even with preferred track selection, ORIGINAL beats DUBBED regardless of bitrate
+        val pref = YouTubeEngine.pickPreferredAudioTrack(tracks, "m4a")
+        assertNotNull(pref)
+        assertEquals("es.4", pref!!.trackId)
+
+        // Queue persistence across pause/resume (save + reload simulation via Downloads JSON)
+        val item = Downloads.Item().apply {
+            id = "test_yt_audio_1"
+            name = "Video Prueba"
+            url = "https://googlevideo.test/video_1080"
+            audioUrl = picked.url
+            kind = "av"
+            ext = "mp4"
+            status = "running"
+        }
+        Downloads.applyYouTubeAudioMeta(item, "dQw4w9WgXcQ", picked.trackId, picked.langCode, picked.trackType, picked.label)
+        Downloads.pause(item)
+        assertEquals("es.4", item.audioTrackId)
+        assertEquals("es", item.audioTrackLocale)
+        assertEquals(YouTubeEngine.TRACK_TYPE_ORIGINAL, item.audioTrackType)
+        assertEquals("dQw4w9WgXcQ", item.ytVideoId)
+
+        // Save to SharedPreferences and verify JSON retains all 5 fields
+        Downloads.items.add(0, item)
+        Downloads.save()
+        val raw = App.prefs.getString("downloads", "[]")!!
+        assertTrue(raw.contains("\"audioTrackId\":\"es.4\""))
+        assertTrue(raw.contains("\"audioTrackLocale\":\"es\""))
+        assertTrue(raw.contains("\"audioTrackType\":\"ORIGINAL\""))
+        assertTrue(raw.contains("\"ytVideoId\":\"dQw4w9WgXcQ\""))
+
+        // Resume keeps the exact persisted audio track without drifting to Portuguese auto-dub
+        Downloads.resume(item)
+        assertEquals("es.4", item.audioTrackId)
+        assertEquals("es", item.audioTrackLocale)
+        assertEquals(YouTubeEngine.TRACK_TYPE_ORIGINAL, item.audioTrackType)
+        assertEquals("https://googlevideo.test/es_orig", item.audioUrl)
+        Downloads.items.remove(item)
+        Downloads.save()
+    }
+
+    @Test
+    fun newPipeAudioStream_filtersByAudioTrackTypeOriginal_andExcludesAutoDubs() {
+        val ptDub = org.schabi.newpipe.extractor.stream.AudioStream.Builder()
+            .setId("251-pt")
+            .setContent("https://googlevideo.test/np_pt", true)
+            .setMediaFormat(org.schabi.newpipe.extractor.MediaFormat.WEBMA_OPUS)
+            .setAverageBitrate(160)
+            .setAudioTrackId("pt-BR.3")
+            .setAudioLocale(java.util.Locale("pt", "BR"))
+            .setAudioTrackType(org.schabi.newpipe.extractor.stream.AudioTrackType.DUBBED)
+            .build()
+        val esDesc = org.schabi.newpipe.extractor.stream.AudioStream.Builder()
+            .setId("140-es-desc")
+            .setContent("https://googlevideo.test/np_es_desc", true)
+            .setMediaFormat(org.schabi.newpipe.extractor.MediaFormat.M4A)
+            .setAverageBitrate(144)
+            .setAudioTrackId("es.2")
+            .setAudioLocale(java.util.Locale("es"))
+            .setAudioTrackType(org.schabi.newpipe.extractor.stream.AudioTrackType.DESCRIPTIVE)
+            .build()
+        val esOrig = org.schabi.newpipe.extractor.stream.AudioStream.Builder()
+            .setId("140-es-orig")
+            .setContent("https://googlevideo.test/np_es_orig", true)
+            .setMediaFormat(org.schabi.newpipe.extractor.MediaFormat.M4A)
+            .setAverageBitrate(128)
+            .setAudioTrackId("es.4")
+            .setAudioLocale(java.util.Locale("es"))
+            .setAudioTrackType(org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL)
+            .build()
+
+        val selected = YouTubeEngine.selectNewPipeAudioStream(listOf(ptDub, esDesc, esOrig), "es", "es.4", true)
+        assertNotNull(selected)
+        assertEquals("es.4", selected!!.audioTrackId)
+        assertEquals("https://googlevideo.test/np_es_orig", selected.content)
+        assertEquals(org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL, selected.audioTrackType)
+
+        // When requireOriginal is true and only DUBBED/DESCRIPTIVE exist, return null instead of auto-dub
+        assertEquals(null, YouTubeEngine.selectNewPipeAudioStream(listOf(ptDub, esDesc), "es", "", true))
     }
 }

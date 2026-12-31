@@ -40,8 +40,13 @@ final class NodeUi {
     private static String activeProviderId = "all";
     private static String activeSection = "home"; // home, movies, tv
     private static String lastQuery = "";
+    private static java.util.concurrent.atomic.AtomicBoolean activeStreamCancel = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private NodeUi() { }
+
+    private static boolean isDead(Activity act) {
+        return act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed());
+    }
 
     static void buildNodosTab(final Home home, final LinearLayout col) {
         final int buildId = home.built;
@@ -117,67 +122,78 @@ final class NodeUi {
         gridHost.setPadding(home.dp(16), home.dp(4), home.dp(16), home.dp(24));
 
         final Runnable loadContent = () -> {
+            // Cancel any previous streaming query so stale results never mix in
+            activeStreamCancel.set(true);
+            final java.util.concurrent.atomic.AtomicBoolean myCancel = new java.util.concurrent.atomic.AtomicBoolean(false);
+            activeStreamCancel = myCancel;
+
             gridHost.removeAllViews();
-            TextView loading = home.text("Cargando Nodos…", home.sp(13, 12), MUTED, false);
-            loading.setPadding(home.dp(4), home.dp(12), home.dp(4), home.dp(12));
-            gridHost.addView(loading);
             final String q = lastQuery.trim();
             final String prov = activeProviderId;
             final String sec = activeSection;
+            final int totalProviders = "all".equals(prov) ? NodeProviders.all().size() : 1;
+
+            final TextView statusTv = home.text(
+                q.length() >= 2
+                    ? "Buscando \"" + q + "\" en " + totalProviders + " nodos…"
+                    : "Cargando " + totalProviders + " nodos…",
+                home.sp(12.5f, 11.5f), MUTED, false
+            );
+            statusTv.setPadding(home.dp(4), home.dp(6), home.dp(4), home.dp(8));
+            gridHost.addView(statusTv);
+
+            final LinearLayout cardsContainer = new LinearLayout(home);
+            cardsContainer.setOrientation(LinearLayout.VERTICAL);
+            gridHost.addView(cardsContainer);
+
+            final int cols = App.tv ? 5 : 2;
+            final int[] itemCount = {0};
+            final LinearLayout[] currentRow = {null};
+            final java.util.Set<String> shownUrls = new java.util.HashSet<>();
 
             App.io.execute(() -> {
-                List<NodeMediaItem> items;
-                try {
-                    if (q.length() >= 2) {
-                        if ("all".equals(prov)) {
-                            items = NodeProviders.searchAll(q, 14);
-                        } else {
-                            NodeProvider p = NodeProviders.byId(prov);
-                            items = p != null ? p.search(q) : Collections.emptyList();
-                        }
-                    } else if ("all".equals(prov)) {
-                        if ("movies".equals(sec)) {
-                            items = new ArrayList<>();
-                            for (NodeProvider p : NodeProviders.all()) {
-                                try { items.addAll(p.movies()); } catch (Throwable ignored) { }
+                NodeProviders.streamAll(sec, q, prov, 14, myCancel, new NodeStreamCallback() {
+                    @Override
+                    public void onBatch(final String providerName, final List<NodeMediaItem> items, final int completed, final int total) {
+                        if (myCancel.get()) return;
+                        home.runOnUiThread(() -> {
+                            if (myCancel.get() || isDead(home) || home.built != buildId) return;
+                            int added = 0;
+                            for (NodeMediaItem item : items) {
+                                if (item == null || item.url == null || !shownUrls.add(item.url)) continue;
+                                appendCardToGrid(home, cardsContainer, currentRow, itemCount, cols, item);
+                                added++;
                             }
-                        } else if ("tv".equals(sec)) {
-                            items = new ArrayList<>();
-                            for (NodeProvider p : NodeProviders.all()) {
-                                try { items.addAll(p.tvShows()); } catch (Throwable ignored) { }
+                            if (itemCount[0] > 0) {
+                                statusTv.setText(
+                                    completed < total
+                                        ? "Mostrando " + itemCount[0] + " resultados · " + completed + "/" + total + " nodos listos (" + providerName + ")…"
+                                        : itemCount[0] + " resultados · " + total + "/" + total + " nodos"
+                                );
+                            } else if (completed < total) {
+                                statusTv.setText("Buscando… " + completed + "/" + total + " nodos revisados (" + providerName + ")…");
                             }
-                        } else {
-                            items = NodeProviders.homeAll(12);
-                        }
-                    } else {
-                        NodeProvider p = NodeProviders.byId(prov);
-                        if (p == null) items = Collections.emptyList();
-                        else if ("movies".equals(sec)) items = p.movies();
-                        else if ("tv".equals(sec)) items = p.tvShows();
-                        else items = p.home();
+                        });
                     }
-                } catch (Throwable t) {
-                    items = Collections.emptyList();
-                }
 
-                final List<NodeMediaItem> finalItems = items;
-                home.runOnUiThread(() -> {
-                    if (home.isFinishing() || home.built != buildId) return;
-                    gridHost.removeAllViews();
-                    if (finalItems.isEmpty()) {
-                        TextView empty = home.text(
-                            q.length() >= 2
-                                ? "Sin resultados para \"" + q + "\" en los nodos seleccionados."
-                                : "No se pudo obtener catálogo ahora. Prueba otro proveedor o usa \"Probar enlace\".",
-                            home.sp(13, 12), MUTED, false
-                        );
-                        empty.setPadding(home.dp(8), home.dp(16), home.dp(8), home.dp(12));
-                        gridHost.addView(empty);
-                        TextView retry = chip(home, "↻ Reintentar", CARD, TEXT, () -> home.build());
-                        gridHost.addView(retry);
-                        return;
+                    @Override
+                    public void onComplete(final int totalItems, final int completed, final int total) {
+                        if (myCancel.get()) return;
+                        home.runOnUiThread(() -> {
+                            if (myCancel.get() || isDead(home) || home.built != buildId) return;
+                            if (itemCount[0] == 0) {
+                                statusTv.setText(
+                                    q.length() >= 2
+                                        ? "Sin resultados para \"" + q + "\" en los nodos seleccionados."
+                                        : "No se pudo obtener catálogo ahora. Prueba otro proveedor o usa \"Probar enlace\"."
+                                );
+                                TextView retry = chip(home, "↻ Reintentar", CARD, TEXT, () -> home.build());
+                                cardsContainer.addView(retry);
+                            } else {
+                                statusTv.setText(itemCount[0] + " resultados de " + completed + " nodos");
+                            }
+                        });
                     }
-                    renderGrid(home, gridHost, finalItems);
                 });
             });
         };
@@ -250,30 +266,30 @@ final class NodeUi {
         loadContent.run();
     }
 
-    private static void renderGrid(Home home, LinearLayout host, List<NodeMediaItem> items) {
-        int cols = App.tv ? 5 : 2;
-        LinearLayout row = null;
-        for (int i = 0; i < items.size(); i++) {
-            if (i % cols == 0) {
-                row = new LinearLayout(home);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                rlp.bottomMargin = home.dp(10);
-                host.addView(row, rlp);
-            }
-            View card = nodeCard(home, items.get(i));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
-            clp.rightMargin = (i % cols == cols - 1) ? 0 : home.dp(8);
-            row.addView(card, clp);
-            if (home.firstCard == null) home.firstCard = card;
+    private static void appendCardToGrid(
+        Home home,
+        LinearLayout host,
+        LinearLayout[] currentRow,
+        int[] itemCount,
+        int cols,
+        NodeMediaItem item
+    ) {
+        int idx = itemCount[0];
+        if (idx % cols == 0 || currentRow[0] == null) {
+            LinearLayout row = new LinearLayout(home);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setWeightSum(cols);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.bottomMargin = home.dp(10);
+            host.addView(row, rlp);
+            currentRow[0] = row;
         }
-        int rem = items.size() % cols;
-        if (rem != 0 && row != null) {
-            for (int k = rem; k < cols; k++) {
-                View spacer = new View(home);
-                row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-            }
-        }
+        View card = nodeCard(home, item);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+        clp.rightMargin = (idx % cols == cols - 1) ? 0 : home.dp(8);
+        currentRow[0].addView(card, clp);
+        if (home.firstCard == null) home.firstCard = card;
+        itemCount[0] = idx + 1;
     }
 
     private static View nodeCard(Home home, NodeMediaItem item) {
@@ -389,24 +405,36 @@ final class NodeUi {
         dlg.show();
 
         App.io.execute(() -> {
-            final NodeProvider provider = NodeProviders.byId(item.providerId);
-            final NodeDetail detail = provider != null ? provider.details(item.url) : null;
+            NodeProvider provider = null;
+            NodeDetail detail = null;
+            try {
+                provider = NodeProviders.byId(item.providerId);
+                if (provider != null) {
+                    detail = provider.details(item.url);
+                }
+            } catch (Throwable ignored) {
+                detail = null;
+            }
+            final NodeProvider fProvider = provider;
+            final NodeDetail fDetail = detail;
             act.runOnUiThread(() -> {
-                if (act.isFinishing() || !dlg.isShowing()) return;
-                if (detail == null || provider == null) {
+                if (isDead(act) || !dlg.isShowing()) return;
+                if (fDetail == null || fProvider == null) {
                     status.setText("No se pudo cargar la ficha. Puedes abrirla en el navegador integrado.");
                     TextView webBtn = makeBtn(act, "Abrir en navegador", ACCENT);
                     webBtn.setOnClickListener(v -> {
-                        dlg.dismiss();
-                        act.startActivity(new Intent(act, WebActivity.class).putExtra("url", item.url));
+                        try { dlg.dismiss(); } catch (Throwable ignored) { }
+                        safeOpenWeb(act, item.url);
                     });
                     root.addView(webBtn);
                     return;
                 }
                 root.removeView(status);
+                final NodeDetail detailSafe = fDetail;
+                final NodeProvider providerSafe = fProvider;
 
-                if (!detail.overview.isEmpty()) {
-                    final String original = detail.overview;
+                if (!detailSafe.overview.isEmpty()) {
+                    final String original = detailSafe.overview;
                     final TextView ov = makeText(act, original, 13, 0xFFCBD5E1, false);
                     root.addView(ov);
                     final boolean[] showingTranslated = {false};
@@ -436,6 +464,7 @@ final class NodeUi {
                             }
                             final String out = res;
                             act.runOnUiThread(() -> {
+                                if (isDead(act)) return;
                                 if (out != null && !out.trim().isEmpty()) {
                                     cachedTranslated[0] = out;
                                     ov.setText(out);
@@ -458,7 +487,7 @@ final class NodeUi {
                 epTitle.setPadding(0, dp(act, 6), 0, dp(act, 6));
                 root.addView(epTitle);
 
-                List<NodeEpisode> eps = detail.seasons.isEmpty() ? Collections.emptyList() : detail.seasons.get(0).episodes;
+                List<NodeEpisode> eps = detailSafe.seasons.isEmpty() ? Collections.emptyList() : detailSafe.seasons.get(0).episodes;
                 if (eps.isEmpty()) {
                     root.addView(makeText(act, "Sin episodios listados.", 12, MUTED, false));
                 } else {
@@ -471,7 +500,7 @@ final class NodeUi {
                         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
                         elp.bottomMargin = dp(act, 6);
                         row.setLayoutParams(elp);
-                        row.setOnClickListener(v -> pickServerAndPlay(act, provider, detail.title + " · " + ep.title, ep.url));
+                        row.setOnClickListener(v -> pickServerAndPlay(act, providerSafe, detailSafe.title + " · " + ep.title, ep.url, item.url));
                         root.addView(row);
                     }
                 }
@@ -479,57 +508,137 @@ final class NodeUi {
         });
     }
 
-    private static void pickServerAndPlay(final Activity act, final NodeProvider provider, final String playTitle, final String episodeUrl) {
+    private static void pickServerAndPlay(final Activity act, final NodeProvider provider, final String playTitle, final String episodeUrl, final String fallbackPageUrl) {
+        if (isDead(act) || provider == null) return;
         Toast.makeText(act, "Buscando servidores…", Toast.LENGTH_SHORT).show();
         App.io.execute(() -> {
-            final List<NodeServer> servers = provider.servers(episodeUrl);
+            List<NodeServer> servers;
+            try {
+                List<NodeServer> found = provider.servers(episodeUrl);
+                servers = found != null ? found : Collections.emptyList();
+            } catch (Throwable t) {
+                android.util.Log.w("NodeUi", "servers failed for " + episodeUrl, t);
+                servers = Collections.emptyList();
+            }
+            final List<NodeServer> finalServers = servers;
             act.runOnUiThread(() -> {
-                if (act.isFinishing()) return;
-                if (servers.isEmpty()) {
+                if (isDead(act)) return;
+                if (finalServers.isEmpty()) {
                     Toast.makeText(act, "No se encontraron servidores. Abriendo página…", Toast.LENGTH_SHORT).show();
-                    act.startActivity(new Intent(act, WebActivity.class).putExtra("url", episodeUrl));
+                    safeOpenWeb(act, NodeProviders.safeWebUrl(null, episodeUrl.contains("/__ajax_ep__/") ? fallbackPageUrl : episodeUrl));
                     return;
                 }
-                String[] labels = new String[servers.size()];
-                for (int i = 0; i < servers.size(); i++) {
-                    NodeServer s = servers.get(i);
-                    labels[i] = s.name + (s.lang.isEmpty() ? "" : " · " + s.lang);
+                String[] labels = new String[finalServers.size()];
+                for (int i = 0; i < finalServers.size(); i++) {
+                    NodeServer s = finalServers.get(i);
+                    String nm = s.name != null && !s.name.isEmpty() ? s.name : "Servidor " + (i + 1);
+                    labels[i] = nm + (s.lang == null || s.lang.isEmpty() ? "" : " · " + s.lang);
                 }
-                new AlertDialog.Builder(act)
-                    .setTitle("Elige servidor")
-                    .setItems(labels, (d, idx) -> {
-                        final NodeServer chosen = servers.get(idx);
-                        Toast.makeText(act, "Extrayendo con " + chosen.name + "…", Toast.LENGTH_SHORT).show();
-                        App.io.execute(() -> {
-                            final NodeVideo video = provider.extractVideo(chosen);
-                            act.runOnUiThread(() -> {
-                                if (act.isFinishing()) return;
-                                if (video == null || video.source.isEmpty()) {
-                                    Toast.makeText(act, "El extractor no devolvió video. Abriendo en navegador…", Toast.LENGTH_SHORT).show();
-                                    act.startActivity(new Intent(act, WebActivity.class).putExtra("url", chosen.src));
-                                    return;
+                try {
+                    new AlertDialog.Builder(act)
+                        .setTitle("Elige servidor")
+                        .setItems(labels, (d, idx) -> {
+                            if (idx < 0 || idx >= finalServers.size()) return;
+                            final NodeServer chosen = finalServers.get(idx);
+                            Toast.makeText(act, "Extrayendo con " + chosen.name + "…", Toast.LENGTH_SHORT).show();
+                            App.io.execute(() -> {
+                                NodeVideo video;
+                                try {
+                                    video = provider.extractVideo(chosen);
+                                } catch (Throwable t) {
+                                    android.util.Log.w("NodeUi", "extractVideo failed for " + chosen.src, t);
+                                    video = null;
                                 }
-                                playNodeVideo(act, video, playTitle);
+                                final NodeVideo fVideo = video;
+                                act.runOnUiThread(() -> {
+                                    if (isDead(act)) return;
+                                    if (fVideo == null || fVideo.source == null || !fVideo.source.startsWith("http")) {
+                                        Toast.makeText(act, "El extractor no devolvió video. Abriendo en navegador…", Toast.LENGTH_SHORT).show();
+                                        safeOpenWeb(act, NodeProviders.safeWebUrl(chosen, fallbackPageUrl));
+                                        return;
+                                    }
+                                    playNodeVideo(act, fVideo, playTitle, chosen, fallbackPageUrl);
+                                });
                             });
-                        });
-                    })
-                    .setNegativeButton("Cancelar", null)
-                    .show();
+                        })
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+                } catch (Throwable t) {
+                    android.util.Log.w("NodeUi", "dialog failed", t);
+                }
             });
         });
     }
 
+    private static void safeOpenWeb(Activity act, String url) {
+        if (isDead(act) || url == null) return;
+        String trimmed = url.trim();
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            Toast.makeText(act, "Enlace no compatible para abrir en navegador.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            act.startActivity(new Intent(act, WebActivity.class).putExtra("url", trimmed));
+        } catch (Throwable t) {
+            android.util.Log.w("NodeUi", "open web failed", t);
+            Toast.makeText(act, "No se pudo abrir el enlace.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static void playNodeVideo(Activity act, NodeVideo video, String title, NodeServer chosen, String fallbackPageUrl) {
+        if (isDead(act) || video == null || video.source == null) return;
+        String src = video.source.trim();
+        if (!src.startsWith("http://") && !src.startsWith("https://")) {
+            Toast.makeText(act, "Enlace de video inválido.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            boolean isDash = src.toLowerCase(Locale.ROOT).contains(".mpd");
+            java.util.Map<String, String> safeHeaders = new java.util.HashMap<>();
+            if (video.headers != null) {
+                for (java.util.Map.Entry<String, String> e : video.headers.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null && !e.getKey().isEmpty() && !e.getValue().isEmpty()) {
+                        safeHeaders.put(e.getKey(), e.getValue());
+                    }
+                }
+            }
+            ArrayList<String> subUrls = new ArrayList<>();
+            ArrayList<String> subLabels = new ArrayList<>();
+            ArrayList<String> subLangs = new ArrayList<>();
+            if (video.subtitles != null) {
+                for (NodeSubtitle sub : video.subtitles) {
+                    if (sub != null && sub.file != null && sub.file.startsWith("http")) {
+                        subUrls.add(sub.file);
+                        subLabels.add(sub.label != null ? sub.label : "");
+                        subLangs.add(sub.lang != null ? sub.lang : "");
+                    }
+                }
+            }
+            Intent intent = PlayerActivity.open(
+                act,
+                src,
+                isDash,
+                safeHeaders,
+                subUrls,
+                title != null ? title : "Nodo"
+            );
+            if (video.mimeType != null && !video.mimeType.isEmpty()) {
+                intent.putExtra("mime", video.mimeType);
+            }
+            if (!subLabels.isEmpty()) intent.putStringArrayListExtra("subLabels", subLabels);
+            if (!subLangs.isEmpty()) intent.putStringArrayListExtra("subLangs", subLangs);
+            String pageUrl = NodeProviders.safeWebUrl(chosen, fallbackPageUrl);
+            if (pageUrl.startsWith("http")) intent.putExtra("pageUrl", pageUrl);
+            act.startActivity(intent);
+        } catch (Throwable t) {
+            android.util.Log.w("NodeUi", "playNodeVideo failed", t);
+            Toast.makeText(act, "No se pudo abrir el reproductor. Abriendo en navegador…", Toast.LENGTH_SHORT).show();
+            safeOpenWeb(act, NodeProviders.safeWebUrl(chosen, fallbackPageUrl));
+        }
+    }
+
     private static void playNodeVideo(Activity act, NodeVideo video, String title) {
-        boolean isDash = video.source.toLowerCase(Locale.ROOT).contains(".mpd");
-        Intent intent = PlayerActivity.open(
-            act,
-            video.source,
-            isDash,
-            video.headers,
-            Collections.emptyList(),
-            title
-        );
-        act.startActivity(intent);
+        playNodeVideo(act, video, title, null, video != null ? video.source : "");
     }
 
     private static View filterChip(Home home, String label, boolean active, Runnable onClick) {
