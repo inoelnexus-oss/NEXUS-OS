@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/nexus-icon.png" alt="Logo Nexus OS" width="120" />
+<img src="./assets/nexus-icon.jpg" alt="Logo Nexus OS" width="130" />
 
 # ⚡ NEXUS OS — EL ECOSISTEMA MULTIMEDIA DEFINITIVO ⚡
 
@@ -50,7 +50,11 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 
 | Inicio y Catálogo | TV Mundial / IPTV | Addons y Extensiones |
 | :---: | :---: | :---: |
-| <img src="./assets/screen-home.png" alt="Inicio Nexus OS" width="240" /> | <img src="./assets/screen-iptv.png" alt="IPTV Nexus OS" width="240" /> | <img src="./assets/screen-addons.png" alt="Addons Nexus OS" width="240" /> |
+| <img src="./assets/screen-home.jpg" alt="Inicio Nexus OS" width="240" /> | <img src="./assets/screen-iptv.jpg" alt="IPTV Nexus OS" width="240" /> | <img src="./assets/screen-addons.jpg" alt="Addons Nexus OS" width="240" /> |
+
+<br />
+
+<img src="./assets/mascot-inoel-nexus.png" alt="Inoel Nexus - Mascota Oficial de Nexus OS" width="220" />
 
 </div>
 
@@ -164,8 +168,14 @@ Configura los secretos en **Nhost → Settings → Environment Variables**:
 
 ## 👤 Creador y Comunidad Oficial
 
+<div align="center">
+
+<img src="./assets/nexus-icon.jpg" alt="Icono Nexus OS" width="64" />
+
 Desarrollado por **Inoel Nexus**.  
 📺 **Canal Oficial de YouTube:** [@InoelNexus](https://www.youtube.com/@InoelNexus)
+
+</div>
 
 ---
 

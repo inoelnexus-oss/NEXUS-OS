@@ -56,8 +56,11 @@ internal object NodeHttp {
                 if (origin.isNotEmpty()) header("Origin", origin)
                 if (effectiveReferer.isNotEmpty()) header("Referer", effectiveReferer)
                 for ((k, v) in extraHeaders) {
-                    val clean = sanitizeHeaderValue(v)
-                    if (k.isNotBlank() && clean.isNotEmpty()) header(k, clean)
+                    val cleanKey = sanitizeHeaderValue(k)
+                    val cleanVal = sanitizeHeaderValue(v)
+                    if (cleanKey.isNotEmpty() && cleanVal.isNotEmpty()) {
+                        header(cleanKey, cleanVal)
+                    }
                 }
             }
             .build()
@@ -85,15 +88,19 @@ internal object NodeHttp {
                 .apply {
                     if (cleanRef.isNotEmpty()) header("Referer", cleanRef)
                     for ((k, v) in extraHeaders) {
-                        val clean = sanitizeHeaderValue(v)
-                        if (k.isNotBlank() && clean.isNotEmpty()) header(k, clean)
+                        val cleanKey = sanitizeHeaderValue(k)
+                        val cleanVal = sanitizeHeaderValue(v)
+                        if (cleanKey.isNotEmpty() && cleanVal.isNotEmpty()) {
+                            header(cleanKey, cleanVal)
+                        }
                     }
                 }
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) null else resp.body?.string()
             }
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            android.util.Log.w("NodeHttp", "GET failed for $url", e)
             null
         }
     }
@@ -103,12 +110,17 @@ internal object NodeHttp {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", DEFAULT_UA)
-                .apply { if (!referer.isNullOrBlank()) header("Referer", referer) }
+                .apply {
+                    val cleanRef = referer?.let { sanitizeHeaderValue(it) }.orEmpty()
+                    if (cleanRef.isNotEmpty()) header("Referer", cleanRef)
+                }
                 .build()
             client.newCall(req).execute().use { resp ->
+                resp.body?.close()
                 resp.request.url.toString()
             }
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            android.util.Log.w("NodeHttp", "getFinalUrl failed for $url", e)
             null
         }
     }
@@ -117,7 +129,7 @@ internal object NodeHttp {
         return try {
             val u = URI(url)
             if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else fallback
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             fallback
         }
     }
@@ -167,6 +179,11 @@ internal object NodeHttp {
             .replace("&#038;", "&")
             .replace("&nbsp;", " ")
             .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u002f", "/")
+            .replace("&#x2F;", "/")
+            .replace("&#x2f;", "/")
+            .replace("&apos;", "'")
             .trim()
     }
 
@@ -195,7 +212,7 @@ internal object NodeHttp {
             if (bytes != null && bytes.isNotEmpty()) {
                 return String(bytes, StandardCharsets.UTF_8)
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Fall through
         }
         // 2) Try Android DEFAULT
@@ -204,7 +221,7 @@ internal object NodeHttp {
             if (bytes != null && bytes.isNotEmpty()) {
                 return String(bytes, StandardCharsets.UTF_8)
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Fall through
         }
         // 3) Pure-JVM fallback accepting both standard and URL-safe alphabets
@@ -232,7 +249,7 @@ internal object NodeHttp {
                 }
             }
             if (out.size() == 0) null else String(out.toByteArray(), StandardCharsets.UTF_8)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -291,7 +308,18 @@ internal object NodeHttp {
 class JKPlayerExtractor : NodeExtractor {
     override val name = "JKPlayer"
     override val mainUrl = "https://jkanime.net/jkplayer/"
-    override val domains = listOf("jkanime.net/jkplayer", "jkplayer/", "jkanime.net/um.php", "jkanime.net/jkokru")
+    override val domains = listOf(
+        "jkanime.net/jkplayer",
+        "jkanime.net/um.php",
+        "jkanime.net/jkokru"
+    )
+
+    override fun canHandle(url: String): Boolean {
+        val host = NodeHttp.originOf(url, "").lowercase()
+        if (host.isBlank() || !host.contains("jkanime.net")) return false
+        val lower = url.lowercase()
+        return domains.any { lower.contains(it.lowercase()) }
+    }
 
     /**
      * Strict extraction throwing descriptive [IllegalStateException] with URL & HTTP status code.
@@ -320,7 +348,8 @@ class JKPlayerExtractor : NodeExtractor {
                 originFallback = "https://jkanime.net"
             )
             parseHtml(html, normalizedLink, referer.orEmpty())
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            android.util.Log.w("JKPlayerExtractor", "Extraction failed for $link", e)
             emptyList()
         }
     }
@@ -333,7 +362,9 @@ class JKPlayerExtractor : NodeExtractor {
     }
 
     fun parseHtml(html: String, sourceLink: String, referer: String = "https://jkanime.net/"): List<NodeVideo> {
-        val normalizedPage = NodeHttp.toAbsoluteUrl(sourceLink, mainUrl).ifBlank { sourceLink }
+        val normalizedPage = NodeHttp.toAbsoluteUrl(sourceLink, mainUrl)
+            .ifBlank { sourceLink }
+            .ifBlank { mainUrl }
         val results = mutableListOf<NodeVideo>()
 
         // Layer 1: Extract <script> contents and apply tolerant atob(...) and url:/loadSource(...) regexes
@@ -656,7 +687,7 @@ class OkRuExtractor : NodeExtractor {
                     }
                 }
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             return emptyList()
         }
         return out.distinctBy { it.source }
@@ -891,19 +922,27 @@ object NodeExtractors {
     fun findForUrl(url: String): NodeExtractor? = registry.firstOrNull { it.canHandle(url) }
 
     @JvmStatic
+    fun find(url: String): NodeExtractor? = findForUrl(url)
+
+    @JvmStatic
     @JvmOverloads
     fun extractAll(url: String, referer: String? = null): List<NodeVideo> {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return emptyList()
         val decoded = if (trimmed.startsWith("http%3A", true) || trimmed.startsWith("https%3A", true)) {
-            try { URLDecoder.decode(trimmed, "UTF-8") } catch (_: Throwable) { trimmed }
+            try { URLDecoder.decode(trimmed, "UTF-8") } catch (_: Exception) { trimmed }
         } else trimmed
         if (!decoded.startsWith("http://", true) && !decoded.startsWith("https://", true)) {
             return emptyList()
         }
         val matched = findForUrl(decoded)
         if (matched != null) {
-            val res = try { matched.extract(decoded, referer) } catch (_: Throwable) { emptyList() }
+            val res = try {
+                matched.extract(decoded, referer)
+            } catch (e: Exception) {
+                android.util.Log.w("NodeExtractors", "Extraction failed for $decoded", e)
+                emptyList()
+            }
             if (res.isNotEmpty()) return res
         }
         // Fallback chain for rotated mirror domains: try real HTML parsers across known extractors
@@ -923,7 +962,12 @@ object NodeExtractors {
             { GenericHlsExtractor.extractFromText(unpacked, decoded, fallbackLabel) }
         )
         for (fn in candidates) {
-            val found = try { fn() } catch (_: Throwable) { emptyList() }
+            val found = try {
+                fn()
+            } catch (e: Exception) {
+                android.util.Log.w("NodeExtractors", "Fallback extraction failed for $decoded", e)
+                emptyList()
+            }
             if (found.isNotEmpty()) return found.distinctBy { it.source }
         }
         return emptyList()
@@ -939,7 +983,12 @@ object NodeExtractors {
     @JvmStatic
     fun extractAsync(url: String, referer: String?, callback: NodeVideoCallback) {
         App.io.execute {
-            val res = try { extract(url, referer) } catch (_: Throwable) { null }
+            val res = try {
+                extract(url, referer)
+            } catch (e: Exception) {
+                android.util.Log.w("NodeExtractors", "Async extraction failed for $url", e)
+                null
+            }
             App.main.post { callback.onResult(res) }
         }
     }
