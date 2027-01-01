@@ -245,6 +245,7 @@ public class YouTubeActivity extends Home {
     @Override
     public void onBackPressed() {
         if (watchOverlay != null && watchOverlay.isExpanded()) {
+            if (watchOverlay.closeCommentsIfOpen()) return;
             watchOverlay.minimize();
             return;
         }

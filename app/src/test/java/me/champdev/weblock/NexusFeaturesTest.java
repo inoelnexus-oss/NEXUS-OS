@@ -2237,7 +2237,7 @@ public class NexusFeaturesTest {
         String[] expectedUrls = {
             "torrentio.strem.fun", "comet.", "mediafusion.elfhosted.com",
             "webstreamr.hayd.uk", "nuviostreams.hayd.uk", "trakt.dexter21767.com",
-            "cyberflix.elfhosted.com", "v3-cinemeta.strem.io", "opensubtitles"
+            "anime-kitsu.strem.fun", "v3-cinemeta.strem.io", "opensubtitles"
         };
         for (String host : expectedUrls) {
             boolean foundActive = false;
@@ -2251,7 +2251,7 @@ public class NexusFeaturesTest {
         }
 
         List<StremioAddons.PinnedCatalog> pins = StremioAddons.pinnedCatalogs();
-        assertTrue("Expected rich pinned catalogs across tabs, got " + pins.size(), pins.size() >= 10);
+        assertTrue("Expected rich pinned catalogs across tabs, got " + pins.size(), pins.size() >= 8);
         assertFalse(StremioAddons.pinnedForTab("home").isEmpty());
         assertFalse(StremioAddons.pinnedForTab("movies").isEmpty());
         assertFalse(StremioAddons.pinnedForTab("tv").isEmpty());

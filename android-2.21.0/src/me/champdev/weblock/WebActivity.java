@@ -215,6 +215,22 @@ public class WebActivity extends Activity {
         });
     };
 
+    private static volatile Boolean widevineSupported;
+    private static final java.util.UUID WIDEVINE_UUID = new java.util.UUID(0xEDEF8BA979D64ACEL, 0xA3C827DCD51D21EDL);
+
+    private static boolean isWidevineSupported() {
+        Boolean cached = widevineSupported;
+        if (cached != null) return cached;
+        boolean ok = false;
+        try {
+            ok = android.media.MediaDrm.isCryptoSchemeSupported(WIDEVINE_UUID);
+        } catch (Throwable ignored) {
+            ok = false;
+        }
+        widevineSupported = ok;
+        return ok;
+    }
+
     final WebChromeClient chrome = new WebChromeClient() {
         @Override public void onProgressChanged(WebView v, int p) {
             progress.setProgress(p);
@@ -239,9 +255,12 @@ public class WebActivity extends Activity {
         }
 
         @Override public void onPermissionRequest(PermissionRequest r) {
-            List<String> ok = new ArrayList<>();   // what needs no device permission, such as protected (DRM) video
-            for (String res : r.getResources())
-                if (!res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && !res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ok.add(res);
+            List<String> ok = new ArrayList<>();   // what needs no device permission, such as protected (DRM) video when supported
+            for (String res : r.getResources()) {
+                if (res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) || res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) continue;
+                if (res.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID) && !isWidevineSupported()) continue;
+                ok.add(res);
+            }
             if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
         }
 
@@ -362,6 +381,12 @@ public class WebActivity extends Activity {
         active = this;
         site = getIntent().getStringExtra("site");
         siteUrl = getIntent().getStringExtra("siteUrl");
+        String initialUrl = getIntent().getStringExtra("url");
+        if (siteUrl == null || siteUrl.trim().isEmpty()) siteUrl = initialUrl;
+        if (site == null || site.trim().isEmpty()) {
+            String host = safeHost(siteUrl);
+            site = host.isEmpty() ? "Web" : host;
+        }
         pendingQuery = getIntent().getStringExtra("q");
         pendingPick = pendingQuery;
         playAfterLoad = getIntent().getBooleanExtra("play", false);   // the title's own page, opened from the catalog
@@ -566,8 +591,9 @@ public class WebActivity extends Activity {
             Toast.makeText(this, App.t(R.string.web_cursor_hint), Toast.LENGTH_LONG).show();
         }
 
-        // Only in the emulator test build (it is marked debuggable): lets Chrome DevTools attach to the page
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
+        // Enable WebView DevTools only in debuggable builds; explicitly disabled in release builds
+        boolean isDebuggable = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        WebView.setWebContentsDebuggingEnabled(isDebuggable);
         configureWebView(web);
 
         // Don't let the first request leak out before the WARP tunnel is in place
@@ -578,11 +604,17 @@ public class WebActivity extends Activity {
             if (opening.getVisibility() == View.VISIBLE) step("load", App.t(R.string.web_step_loading), null);
             if (Warp.state == Warp.State.FAILED) toast(App.t(R.string.web_warp_failed));
             // The page loads once the route is really set (it is set here, not at app start)
-            Warp.route(!Warp.bypassed(siteOf(String.valueOf(Uri.parse(siteUrl).getHost()))), () -> {
+            String routeHost = safeHost(siteUrl != null && !siteUrl.isEmpty() ? siteUrl : url);
+            Warp.route(!Warp.bypassed(siteOf(routeHost)), () -> {
                 if (isFinishing() || isDestroyed() || web == null) return;
                 int sn = getIntent().getIntExtra("season", 0), en = getIntent().getIntExtra("episode", 0);
                 if (show != null && show.series() && en > 0) openEpisode(Math.max(1, sn), en, url);
-                else web.loadUrl(url);
+                else if (url != null && !url.trim().isEmpty()) web.loadUrl(url);
+                else {
+                    toast(App.t(R.string.web_blocked_link, "URL"));
+                    finish();
+                    return;
+                }
                 web.requestFocus();
             });
         });
@@ -1015,8 +1047,24 @@ public class WebActivity extends Activity {
     }
 
     static String originOf(String url) {
-        Uri u = Uri.parse(url);
-        return u.getScheme() + "://" + u.getAuthority();
+        if (url == null || url.trim().isEmpty()) return "";
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme(), auth = u.getAuthority();
+            return (scheme != null && auth != null) ? scheme + "://" + auth : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static String safeHost(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        try {
+            String host = Uri.parse(url).getHost();
+            return host == null ? "" : host;
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     long mainNavAt;   // when this view last started or changed page
@@ -1036,6 +1084,7 @@ public class WebActivity extends Activity {
      * their ad on any tap), its host is on the ad blocklist, or this page moved on after the same tap.
      */
     boolean popupIsAd(String url, long asked, String link) {
+        if (url == null || url.trim().isEmpty()) return true;
         Uri u = Uri.parse(url);
         if (!String.valueOf(u.getScheme()).matches("https?") || u.getHost() == null) return true;
         if (link != null && !sameSite(url, link)) return true;
@@ -1051,12 +1100,13 @@ public class WebActivity extends Activity {
 
     // ponytail: "site" = last two host labels, so example.co.uk counts every *.co.uk as one site
     static boolean sameSite(String a, String b) {
-        if (a == null || b == null) return false;
-        String ha = Uri.parse(a).getHost(), hb = Uri.parse(b).getHost();
-        return ha != null && hb != null && siteOf(ha).equals(siteOf(hb));
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        String ha = safeHost(a), hb = safeHost(b);
+        return !ha.isEmpty() && !hb.isEmpty() && siteOf(ha).equals(siteOf(hb));
     }
 
     static String siteOf(String host) {
+        if (host == null || host.isEmpty()) return "";
         if (host.matches("[\\d.:\\[\\]]+")) return host;
         String[] p = host.split("\\.");
         return p.length < 2 ? host : p[p.length - 2] + "." + p[p.length - 1];
@@ -1369,7 +1419,7 @@ public class WebActivity extends Activity {
     }
 
     String siteKey() {
-        return siteOf(String.valueOf(Uri.parse(siteUrl).getHost()));
+        return siteOf(safeHost(siteUrl));
     }
 
     static boolean isCaptchaSupportHost(String urlOrHost) {
@@ -1849,7 +1899,42 @@ public class WebActivity extends Activity {
         if (web != null && web.canGoBack()) web.goBack(); else finish();
     }
 
+    private android.view.ActionMode activeFloatingActionMode;
+
+    @Override public void onActionModeStarted(android.view.ActionMode mode) {
+        if (mode != null && mode.getType() == android.view.ActionMode.TYPE_FLOATING) {
+            if (activeFloatingActionMode != null && activeFloatingActionMode != mode) {
+                android.view.ActionMode prev = activeFloatingActionMode;
+                activeFloatingActionMode = null;
+                try { prev.finish(); } catch (Throwable ignored) { }
+            }
+            activeFloatingActionMode = mode;
+        }
+        super.onActionModeStarted(mode);
+    }
+
+    @Override public void onActionModeFinished(android.view.ActionMode mode) {
+        if (mode == activeFloatingActionMode) {
+            activeFloatingActionMode = null;
+        }
+        super.onActionModeFinished(mode);
+    }
+
+    private void dismissFloatingActionMode() {
+        android.view.ActionMode mode = activeFloatingActionMode;
+        activeFloatingActionMode = null;
+        if (mode != null) {
+            try { mode.finish(); } catch (Throwable ignored) { }
+        }
+    }
+
+    @Override public void finish() {
+        dismissFloatingActionMode();
+        super.finish();
+    }
+
     @Override protected void onStop() {
+        dismissFloatingActionMode();
         hideOpening();   // the player is on screen now: the page is what you find when you come back
         try {
             CookieManager.getInstance().flush();
@@ -1859,6 +1944,7 @@ public class WebActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        dismissFloatingActionMode();
         resumed = false;
         App.main.removeCallbacks(capture);
         capture.run();
@@ -1897,6 +1983,7 @@ public class WebActivity extends Activity {
     // A WebView still attached to the window can't be destroyed: Chromium keeps it, and with it this activity.
     // Detach first, drop every callback that points back here, then destroy.
     @Override protected void onDestroy() {
+        dismissFloatingActionMode();
         activityDestroyed = true;
         if (active == this) active = null;
         Warp.route(true);

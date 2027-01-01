@@ -28,6 +28,7 @@ class VipPaymentSimulationTest {
         ctx = ApplicationProvider.getApplicationContext()
         ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("nexus_nhost_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("nexus_nhost_secure_tokens", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("nexus_vip_custom_prefs", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -35,6 +36,7 @@ class VipPaymentSimulationTest {
     fun tearDown() {
         ctx.getSharedPreferences("nexus_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("nexus_nhost_vip_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("nexus_nhost_secure_tokens", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("nexus_vip_custom_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         NexusVipEntitlements.resetVisualCustomization(ctx)
     }

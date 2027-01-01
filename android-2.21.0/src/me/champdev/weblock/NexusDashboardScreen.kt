@@ -164,6 +164,7 @@ fun NexusDashboardScreen(
             item {
                 StaggeredMotionItem(delayMs = 35) {
                     Surface(
+                        modifier = Modifier.nexusHoverFocusCard(shape = MaterialTheme.shapes.large),
                         shape = MaterialTheme.shapes.large,
                         color = NexusPalette.CardDark,
                         border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
@@ -255,6 +256,10 @@ fun NexusDashboardScreen(
                     ElevatedCard(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .nexusHoverFocusCard(
+                                shape = CardDefaults.elevatedShape,
+                                focusColor = if (isVip) NexusPalette.EmeraldOk else NexusPalette.AmberWarn
+                            )
                             .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy)),
                         colors = CardDefaults.elevatedCardColors(containerColor = cardBg)
                     ) {
@@ -328,6 +333,10 @@ fun NexusDashboardScreen(
                     ElevatedCard(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .nexusHoverFocusCard(
+                                shape = CardDefaults.elevatedShape,
+                                focusColor = if (active) NexusPalette.EmeraldOk else NexusPalette.CyberCyan
+                            )
                             .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy)),
                         colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardDark)
                     ) {
@@ -401,6 +410,10 @@ fun NexusDashboardScreen(
                     OutlinedCard(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .nexusHoverFocusCard(
+                                shape = CardDefaults.outlinedShape,
+                                focusColor = slowTint
+                            )
                             .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy)),
                         colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),
                         border = BorderStroke(1.dp, NexusPalette.OutlineSubtle)
@@ -478,7 +491,12 @@ fun NexusDashboardScreen(
             item {
                 StaggeredMotionItem(delayMs = 175) {
                     ElevatedCard(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .nexusHoverFocusCard(
+                                shape = CardDefaults.elevatedShape,
+                                focusColor = NexusPalette.IndigoGlow
+                            ),
                         colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardElevated)
                     ) {
                         Column(

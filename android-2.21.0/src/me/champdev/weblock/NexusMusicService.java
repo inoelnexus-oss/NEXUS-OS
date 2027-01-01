@@ -1105,7 +1105,7 @@ public class NexusMusicService extends Service {
         } catch (RuntimeException e) {
             Log.w(TAG, "startForeground failed", e);
         }
-        return START_NOT_STICKY;
+        return isPlaying() ? START_STICKY : START_NOT_STICKY;
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {

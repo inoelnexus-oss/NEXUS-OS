@@ -2056,6 +2056,7 @@ public class PlayerActivity extends Activity {
 
             @Override public void onPlayerError(PlaybackException e) {
                 Log.w(TAG, "playback error", e);
+                boolean drmError = isDrmPlaybackError(e);
                 long curPos = posMs();
                 if (curPos > lastValidPositionMs) lastValidPositionMs = curPos;
                 boolean terminalHttp = false;
@@ -2072,7 +2073,7 @@ public class PlayerActivity extends Activity {
                         Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + activeUrl);
                     }
                 }
-                if (terminalHttp && !isIptvIntent()) {
+                if ((terminalHttp || drmError) && !isIptvIntent()) {
                     if (attemptProviderFailover(e.getErrorCodeName())) return;
                 }
                 if (!isIptvIntent() && attemptProviderFailover(e.getErrorCodeName())) {
@@ -2082,7 +2083,9 @@ public class PlayerActivity extends Activity {
                 if (isIptv) {
                     Iptv.mark(channel(), false);
                     Iptv.saveHealth();
-                    Toast.makeText(PlayerActivity.this, App.t(R.string.player_channel_offline, e.getErrorCodeName()),
+                    Toast.makeText(PlayerActivity.this,
+                        drmError ? "Este canal requiere DRM no soportado (" + e.getErrorCodeName() + ")"
+                            : App.t(R.string.player_channel_offline, e.getErrorCodeName()),
                         Toast.LENGTH_LONG).show();
                     setResult(RESULT_CANCELED);
                     finish();
@@ -2090,9 +2093,17 @@ public class PlayerActivity extends Activity {
                 }
                 spinner.setVisibility(View.GONE);
                 if (loadingEscapeBar != null) loadingEscapeBar.setVisibility(View.VISIBLE);
+                String errName = e.getErrorCodeName();
+                if (drmError) {
+                    if (loadingStatusTv != null) loadingStatusTv.setText("Contenido protegido con DRM no soportado en este dispositivo");
+                    externalPromptShownForError = true;
+                    Toast.makeText(PlayerActivity.this,
+                        "Este video requiere DRM no soportado en este dispositivo (" + errName + ")",
+                        Toast.LENGTH_LONG).show();
+                    return;
+                }
                 if (loadingStatusTv != null) loadingStatusTv.setText("Error de formato/códec · prueba otro reproductor");
                 externalPromptShownForError = true;
-                String errName = e.getErrorCodeName();
                 String reason = ExternalPlayers.isRareCodecOrExtension(activeUrl)
                     ? "Este archivo usa un formato/códec poco común (" + errName + "). Usa el módulo integrado VLC o FFmpeg:"
                     : "ExoPlayer no pudo reproducir este video (" + errName + "). Prueba el módulo integrado VLC:";
@@ -2112,6 +2123,13 @@ public class PlayerActivity extends Activity {
         }
         player.prepare();
         player.play();
+        try {
+            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                String hdrJson = getIntent().getStringExtra("headers");
+                String titleExtra = getIntent().getStringExtra("name");
+                FloatingDownloadService.reportUrl(this, url, titleExtra, url.toLowerCase(Locale.ROOT).contains(".mpd"), false, hdrJson);
+            }
+        } catch (Throwable ignored) { }
     }
 
 
@@ -2216,6 +2234,24 @@ public class PlayerActivity extends Activity {
      * The emulator's software H.264 decoder (c2.goldfish) does not report the new picture size when the quality changes mid-stream, so
      * the picture comes out zoomed. There the decoder is restarted on a size change instead; real devices keep seamless switching.
      */
+    static boolean isDrmPlaybackError(PlaybackException e) {
+        if (e == null) return false;
+        switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_DRM_UNSPECIFIED:
+            case PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED:
+            case PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED:
+            case PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR:
+            case PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED:
+            case PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION:
+            case PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR:
+            case PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED:
+            case PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     static java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> decoders(String mime, boolean secure, boolean tunneling)
         throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
         java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> in = androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling);
@@ -3930,9 +3966,26 @@ public class PlayerActivity extends Activity {
         List<String> names = new ArrayList<>();
         for (Subs.Sub f : files) names.add(f.release + (f.hearingImpaired ? "  \u00B7  CC" : "") + (f.source.equals("OpenSubtitles") ? "" : "  \u00B7  " + f.source));
         sheet(App.t(R.string.player_pick_release, Subs.language(lang)), names.toArray(new String[0]), (d, j) -> {
-                for (String k : subKeys(false)) { Subs.remember(k, files.get(j)); Subs.rememberTrack(k, null, "", 0); }   // the file replaces a track picked before
-                addSubtitle(files.get(j));
+            Subs.Sub chosen = files.get(j);
+            String titleHint = String.valueOf(getIntent().hasExtra("pageTitle") ? getIntent().getStringExtra("pageTitle") : getIntent().getStringExtra("title"));
+            sheet(chosen.release, new String[]{
+                "▶ Usar ahora y guardar offline",
+                "⬇ Solo descargar subtítulo (." + (chosen.url != null && chosen.url.toLowerCase(Locale.ROOT).contains(".vtt") ? "vtt" : "srt") + ")"
+            }, (d2, act) -> {
+                if (act == 0) {
+                    for (String k : subKeys(false)) { Subs.remember(k, chosen); Subs.rememberTrack(k, null, "", 0); }
+                    addSubtitle(chosen);
+                }
+                App.io.execute(() -> {
+                    try {
+                        Subs.SavedSub saved = Subs.saveSubtitleLocally(chosen, titleHint);
+                        runOnUiThread(() -> say("✓ Subtítulo guardado offline: " + saved.title + " (" + Subs.language(saved.lang) + ")"));
+                    } catch (Exception ex) {
+                        runOnUiThread(() -> say("No se pudo guardar el subtítulo: " + (ex.getMessage() == null ? "error" : ex.getMessage())));
+                    }
+                });
             });
+        });
     }
 
     /** Which movie or episode is playing, to remember its subtitle file: IMDb id (else the page's title), plus season and episode. Null for an episode we can't tell. */

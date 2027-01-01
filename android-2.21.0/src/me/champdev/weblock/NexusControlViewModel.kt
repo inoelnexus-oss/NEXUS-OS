@@ -43,7 +43,9 @@ data class NexusControlUiState(
     val adminTarget: AdminVipTarget? = null,
     val adminUsers: List<AdminVipTarget> = emptyList(),
     val tasteGenres: List<LocalTasteEngine.TasteLabel> = emptyList(),
-    val tasteTags: List<LocalTasteEngine.TasteLabel> = emptyList()
+    val tasteTags: List<LocalTasteEngine.TasteLabel> = emptyList(),
+    val savedAccounts: List<NhostVipManager.SavedAccount> = emptyList(),
+    val maxAccountsAllowed: Int = NexusVipEntitlements.FREE_MAX_ACCOUNTS
 )
 
 class NexusControlViewModel(application: Application) : AndroidViewModel(application) {
@@ -124,6 +126,9 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             }
             val topGenres = runCatching { LocalTasteEngine.topGenreProfile(ctx, 6) }.getOrDefault(emptyList())
             val topTags = runCatching { LocalTasteEngine.topTagProfile(ctx, 6) }.getOrDefault(emptyList())
+            val savedList = NhostVipManager.listSavedAccounts(ctx)
+            val maxAcc = NhostVipManager.maxAccountsAllowed(ctx)
+            val offlineFallback = NhostVipManager.cachedAccountForOffline(ctx)
             _uiState.update {
                 it.copy(
                     nhostAuthUrl = cfg.authUrl,
@@ -131,13 +136,15 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     nhostFunctionsUrl = cfg.functionsUrl,
                     vipState = loadedState ?: when {
                         !cfg.isConfigured -> VipStatusState.Unconfigured
-                        !NhostVipManager.hasSession(ctx) -> VipStatusState.SignedOut
+                        !NhostVipManager.hasSession(ctx) -> offlineFallback ?: VipStatusState.SignedOut
                         it.vipState is VipStatusState.Loaded -> it.vipState
-                        else -> VipStatusState.SignedOut
+                        else -> offlineFallback ?: VipStatusState.SignedOut
                     },
                     adminUsers = adminList,
                     tasteGenres = topGenres,
-                    tasteTags = topTags
+                    tasteTags = topTags,
+                    savedAccounts = savedList,
+                    maxAccountsAllowed = maxAcc
                 )
             }
         }
@@ -345,7 +352,9 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                             vipBusy = false,
                             vipState = state,
                             vipMessage = feedback.ifEmpty { it.vipMessage },
-                            adminUsers = adminRows
+                            adminUsers = adminRows,
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
                         )
                     }
                     if (showFeedback && feedback.isNotEmpty()) postMessage(feedback)
@@ -388,7 +397,9 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                             vipMessage = okMsg,
                             adminUsers = adminRows,
                             tasteGenres = topGenres,
-                            tasteTags = topTags
+                            tasteTags = topTags,
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
                         )
                     }
                     postMessage(okMsg)
@@ -411,7 +422,15 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
             res.fold(
                 onSuccess = { state ->
                     val msg = "✓ Cuenta Nexus OS creada y sesión iniciada."
-                    _uiState.update { it.copy(vipBusy = false, vipState = state, vipMessage = msg) }
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipState = state,
+                            vipMessage = msg,
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
+                        )
+                    }
                     postMessage(msg)
                 },
                 onFailure = { err ->
@@ -484,6 +503,8 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(vipBusy = true) }
         viewModelScope.launch(Dispatchers.IO) {
             val state = NhostVipManager.signOut(ctx).getOrDefault(VipStatusState.SignedOut)
+            val remainingAccounts = NhostVipManager.listSavedAccounts(ctx)
+            val maxAcc = NhostVipManager.maxAccountsAllowed(ctx)
             _uiState.update {
                 it.copy(
                     vipBusy = false,
@@ -491,12 +512,89 @@ class NexusControlViewModel(application: Application) : AndroidViewModel(applica
                     adminTarget = null,
                     adminUsers = emptyList(),
                     adminMessage = "",
-                    vipMessage = "Sesión de Nexus OS cerrada.",
+                    vipMessage = if (state is VipStatusState.Loaded) "Cambiaste a ${state.account.email}" else "Sesión de Nexus OS cerrada.",
                     tasteGenres = emptyList(),
-                    tasteTags = emptyList()
+                    tasteTags = emptyList(),
+                    savedAccounts = remainingAccounts,
+                    maxAccountsAllowed = maxAcc
                 )
             }
-            postMessage("Sesión cerrada")
+            postMessage(if (state is VipStatusState.Loaded) "Cuenta activa: ${state.account.email}" else "Sesión cerrada")
+        }
+    }
+
+    fun switchAccount(userId: String) {
+        val ctx = getApplication<Application>()
+        if (_uiState.value.vipBusy) return
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Cambiando de cuenta…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = NhostVipManager.switchToAccount(ctx, userId)
+            res.fold(
+                onSuccess = { state ->
+                    val adminRows = if ((state as? VipStatusState.Loaded)?.account?.isGodMode == true) {
+                        NhostVipManager.adminListProfiles(ctx).getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    runCatching { LocalTasteEngine.syncFromNhost(ctx) }
+                    val topGenres = runCatching { LocalTasteEngine.topGenreProfile(ctx, 6) }.getOrDefault(emptyList())
+                    val topTags = runCatching { LocalTasteEngine.topTagProfile(ctx, 6) }.getOrDefault(emptyList())
+                    val label = (state as? VipStatusState.Loaded)?.account?.email.orEmpty()
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipState = state,
+                            vipMessage = "✓ Cuenta activa: $label",
+                            adminUsers = adminRows,
+                            tasteGenres = topGenres,
+                            tasteTags = topTags,
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
+                        )
+                    }
+                    postMessage("Cuenta activa: $label")
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "No se pudo cambiar de cuenta."
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipMessage = msg,
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
+                        )
+                    }
+                    postMessage(msg)
+                }
+            )
+        }
+    }
+
+    fun removeAccount(userId: String) {
+        val ctx = getApplication<Application>()
+        if (_uiState.value.vipBusy) return
+        _uiState.update { it.copy(vipBusy = true, vipMessage = "Quitando cuenta guardada…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = NhostVipManager.removeSavedAccount(ctx, userId)
+            res.fold(
+                onSuccess = { state ->
+                    _uiState.update {
+                        it.copy(
+                            vipBusy = false,
+                            vipState = state,
+                            vipMessage = "Cuenta quitada de este dispositivo.",
+                            savedAccounts = NhostVipManager.listSavedAccounts(ctx),
+                            maxAccountsAllowed = NhostVipManager.maxAccountsAllowed(ctx)
+                        )
+                    }
+                    postMessage("Cuenta quitada")
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "No se pudo quitar la cuenta."
+                    _uiState.update { it.copy(vipBusy = false, vipMessage = msg) }
+                    postMessage(msg)
+                }
+            )
         }
     }
 

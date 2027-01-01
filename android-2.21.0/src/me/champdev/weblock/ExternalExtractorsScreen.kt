@@ -94,7 +94,9 @@ fun ExternalExtractorsScreen(
         ) {
             item {
                 ElevatedCard(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .nexusHoverFocusCard(shape = CardDefaults.elevatedShape, focusColor = NexusPalette.RoseDorama),
                     colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardElevated)
                 ) {
                     Column(
@@ -289,6 +291,10 @@ fun ExternalExtractorsScreen(
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .nexusHoverFocusCard(
+                            shape = CardDefaults.outlinedShape,
+                            focusColor = if (ext.nsfw) NexusPalette.CoralRed else NexusPalette.CyberCyan
+                        )
                         .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy))
                         .testTag("extractor_card_${ext.id}"),
                     colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),

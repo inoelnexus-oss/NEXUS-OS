@@ -51,12 +51,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -64,6 +68,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -129,6 +134,8 @@ fun VipMembershipScreen(
     onSignIn: (String, String) -> Unit,
     onSignUp: (String, String, String) -> Unit,
     onSignOut: () -> Unit,
+    onSwitchAccount: (String) -> Unit = {},
+    onRemoveAccount: (String) -> Unit = {},
     onVerifyPayment: (String) -> Unit,
     onUpdateProfile: (ProfileEditInput) -> Unit = {},
     onAdminLoadProfiles: () -> Unit = {},
@@ -283,6 +290,20 @@ fun VipMembershipScreen(
                             onSignUp = onSignUp
                         )
                     }
+                    if (state.savedAccounts.isNotEmpty()) {
+                        item {
+                            SavedAccountsManagerCard(
+                                accounts = state.savedAccounts,
+                                activeUserId = "",
+                                maxAccountsAllowed = state.maxAccountsAllowed,
+                                busy = state.vipBusy,
+                                onSwitchAccount = onSwitchAccount,
+                                onRemoveAccount = onRemoveAccount,
+                                onSignIn = onSignIn,
+                                onSignUp = onSignUp
+                            )
+                        }
+                    }
                     item {
                         VipPurchaseActionCard(
                             busy = state.vipBusy,
@@ -306,6 +327,19 @@ fun VipMembershipScreen(
                             busy = state.vipBusy,
                             onRefresh = onRefreshStatus,
                             onSignOut = onSignOut
+                        )
+                    }
+
+                    item {
+                        SavedAccountsManagerCard(
+                            accounts = state.savedAccounts,
+                            activeUserId = vipState.account.userId,
+                            maxAccountsAllowed = state.maxAccountsAllowed,
+                            busy = state.vipBusy,
+                            onSwitchAccount = onSwitchAccount,
+                            onRemoveAccount = onRemoveAccount,
+                            onSignIn = onSignIn,
+                            onSignUp = onSignUp
                         )
                     }
 
@@ -553,6 +587,7 @@ private fun VipHeroStatusCard(
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
+            .nexusHoverFocusCard(shape = RoundedCornerShape(16.dp), focusedScale = 1.015f, focusedElevation = 8.dp)
             .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
@@ -655,6 +690,7 @@ private fun VipHeroStatusCard(
                     "⚡ Hasta 12 descargas a la vez (Gratis: máximo 2).",
                     "🎬 Videos y torrents en 4K (Gratis: hasta HD 1080p).",
                     "🛡️ Bloqueo con Patrón o Huella para perfiles de adultos.",
+                    "👥 Hasta 5 cuentas guardadas (Free: 1) · sesión persistente.",
                     "👑 Insignias exclusivas y temas de colores personalizados."
                 )
                 benefits.forEach { line ->
@@ -1231,6 +1267,246 @@ private fun VipAuthCard(
 }
 
 @Composable
+private fun SavedAccountsManagerCard(
+    accounts: List<NhostVipManager.SavedAccount>,
+    activeUserId: String,
+    maxAccountsAllowed: Int,
+    busy: Boolean,
+    onSwitchAccount: (String) -> Unit,
+    onRemoveAccount: (String) -> Unit,
+    onSignIn: (String, String) -> Unit,
+    onSignUp: (String, String, String) -> Unit
+) {
+    val context = LocalContext.current
+    var showAddForm by rememberSaveable { mutableStateOf(false) }
+    val canAdd = accounts.size < maxAccountsAllowed
+
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .nexusHoverFocusCard(shape = RoundedCornerShape(16.dp), focusedScale = 1.01f, focusedElevation = 4.dp)
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy)),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Groups,
+                        contentDescription = "Cuentas guardadas",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Cuentas en este dispositivo (${accounts.size} / $maxAccountsAllowed)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Sesión persistente · No se cierra automáticamente",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            accounts.forEach { acc ->
+                val isActive = acc.userId == activeUserId
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isActive) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (acc.isGodMode) Color(0x33C084FC)
+                                else if (acc.esVip) Color(0x33FBBF24)
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = acc.name.firstOrNull()?.uppercaseChar()?.toString() ?: "N",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (acc.isGodMode) Color(0xFFC084FC)
+                                        else if (acc.esVip) NexusPalette.AmberWarn
+                                        else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            val badge = when {
+                                acc.isGodMode -> " · ∞"
+                                acc.esVip -> " · VIP"
+                                else -> " · Free"
+                            }
+                            Text(
+                                text = acc.name.ifBlank { acc.email.substringBefore('@') } + badge,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = when {
+                                    isActive -> "${acc.email} · Activa"
+                                    acc.needsReauth -> "${acc.email} · Toca para revalidar"
+                                    else -> acc.email
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (acc.needsReauth) NexusPalette.AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (!isActive) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (acc.needsReauth) {
+                                        showAddForm = true
+                                        Toast.makeText(
+                                            context,
+                                            "Inicia sesión de nuevo con ${acc.email} para revalidar.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        onSwitchAccount(acc.userId)
+                                    }
+                                },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("switch_account_btn_${acc.userId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = "Cambiar cuenta",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (acc.needsReauth) "Entrar" else "Usar")
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { onRemoveAccount(acc.userId) },
+                            enabled = !busy,
+                            modifier = Modifier.testTag("remove_account_btn_${acc.userId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Quitar cuenta ${acc.email}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showAddForm) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Añadir o revalidar cuenta",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(onClick = { showAddForm = false }) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Cerrar formulario"
+                        )
+                    }
+                }
+                VipAuthCard(
+                    busy = busy,
+                    onSignIn = { e, p ->
+                        onSignIn(e, p)
+                        showAddForm = false
+                    },
+                    onSignUp = { n, e, p ->
+                        onSignUp(n, e, p)
+                        showAddForm = false
+                    }
+                )
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        if (canAdd) {
+                            showAddForm = true
+                        } else {
+                            val msg = if (maxAccountsAllowed >= NexusVipEntitlements.VIP_MAX_ACCOUNTS) {
+                                "Límite máximo de 5 cuentas alcanzado. Quita una para añadir otra."
+                            } else {
+                                "Plan Gratis permite 1 cuenta. Activa Nexus VIP para guardar hasta 5 cuentas."
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("vip_add_account_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (canAdd) {
+                            "Añadir cuenta (${accounts.size}/$maxAccountsAllowed)"
+                        } else if (maxAccountsAllowed >= NexusVipEntitlements.VIP_MAX_ACCOUNTS) {
+                            "Límite de 5 cuentas alcanzado"
+                        } else {
+                            "Límite Gratis (1/1) · VIP permite 5"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun VipAccountSummaryCard(
     account: VipAccountInfo,
     localProfileCode: String,
@@ -1265,7 +1541,9 @@ private fun VipAccountSummaryCard(
     }
 
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .nexusHoverFocusCard(shape = RoundedCornerShape(16.dp), focusedScale = 1.015f, focusedElevation = 6.dp),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(
             1.dp,

@@ -150,6 +150,121 @@ final class Subs {
         return SubFetch.fetch(HTTP, s.url, s.encoding, s.lang, dir);
     }
 
+    /** Saved offline subtitle entry shown in DownloadsActivity under "Subtítulos guardados". */
+    static final class SavedSub {
+        String id = "", title = "", lang = "", source = "", path = "", ext = "srt";
+        long sizeBytes = 0L, savedAtMs = 0L;
+    }
+
+    static java.io.File savedSubtitlesDir() {
+        java.io.File dir = new java.io.File(App.app.getFilesDir(), "subtitles");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    /** Downloads and saves a subtitle durably to app storage (.srt/.vtt/.ass). Call off main thread. */
+    static SavedSub saveSubtitleLocally(Sub s, String titleHint) throws java.io.IOException {
+        if (s == null || s.url == null || s.url.trim().isEmpty()) {
+            throw new java.io.IOException("Subtítulo inválido");
+        }
+        SubFetch.Fetched fetched = fetch(s);
+        if (fetched == null || fetched.file == null || !fetched.file.exists() || fetched.file.length() == 0L) {
+            throw new java.io.IOException("No se pudo descargar el subtítulo");
+        }
+        String srcName = fetched.file.getName().toLowerCase(Locale.ROOT);
+        String ext = srcName.endsWith(".vtt") ? "vtt" : (srcName.endsWith(".ass") ? "ass" : "srt");
+        String baseTitle = (titleHint != null && !titleHint.trim().isEmpty())
+            ? titleHint.trim()
+            : (s.release != null && !s.release.trim().isEmpty() ? s.release.trim() : "Subtitulo");
+        String safe = baseTitle.replaceAll("[\\\\/:*?\"<>|]+", " ").replaceAll("\\s+", " ").trim();
+        if (safe.length() > 64) safe = safe.substring(0, 64).trim();
+        String langCode = (s.lang == null || s.lang.trim().isEmpty()) ? "und" : s.lang.trim().toLowerCase(Locale.ROOT);
+        String id = Integer.toHexString((s.url + "|" + safe + "|" + langCode).hashCode());
+        java.io.File dst = new java.io.File(savedSubtitlesDir(), safe.replace(' ', '_') + "_" + langCode + "_" + id + "." + ext);
+        try (java.io.FileInputStream in = new java.io.FileInputStream(fetched.file);
+             java.io.FileOutputStream out = new java.io.FileOutputStream(dst)) {
+            byte[] buf = new byte[32 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+        }
+        SavedSub saved = new SavedSub();
+        saved.id = id;
+        saved.title = safe;
+        saved.lang = langCode;
+        saved.source = s.source == null ? "OpenSubtitles" : s.source;
+        saved.path = dst.getAbsolutePath();
+        saved.ext = ext;
+        saved.sizeBytes = dst.length();
+        saved.savedAtMs = System.currentTimeMillis();
+        saveSavedSubRecord(saved);
+        return saved;
+    }
+
+    private static void saveSavedSubRecord(SavedSub item) {
+        try {
+            JSONArray arr = new JSONArray(App.prefs.getString("savedSubsList", "[]"));
+            JSONArray next = new JSONArray();
+            JSONObject obj = new JSONObject()
+                .put("id", item.id)
+                .put("title", item.title)
+                .put("lang", item.lang)
+                .put("source", item.source)
+                .put("path", item.path)
+                .put("ext", item.ext)
+                .put("sizeBytes", item.sizeBytes)
+                .put("savedAtMs", item.savedAtMs);
+            next.put(obj);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject prev = arr.optJSONObject(i);
+                if (prev == null || item.id.equals(prev.optString("id"))) continue;
+                next.put(prev);
+            }
+            App.prefs.edit().putString("savedSubsList", next.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    static List<SavedSub> listSavedSubtitles() {
+        List<SavedSub> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(App.prefs.getString("savedSubsList", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String p = o.optString("path", "");
+                if (p.isEmpty()) continue;
+                java.io.File f = new java.io.File(p);
+                if (!f.exists() || f.length() == 0L) continue;
+                SavedSub s = new SavedSub();
+                s.id = o.optString("id", "");
+                s.title = o.optString("title", f.getName());
+                s.lang = o.optString("lang", "und");
+                s.source = o.optString("source", "OpenSubtitles");
+                s.path = p;
+                s.ext = o.optString("ext", "srt");
+                s.sizeBytes = f.length();
+                s.savedAtMs = o.optLong("savedAtMs", f.lastModified());
+                out.add(s);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    static void deleteSavedSubtitle(SavedSub item) {
+        if (item == null) return;
+        try {
+            if (item.path != null && !item.path.isEmpty()) new java.io.File(item.path).delete();
+            JSONArray arr = new JSONArray(App.prefs.getString("savedSubsList", "[]"));
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || item.id.equals(o.optString("id"))) continue;
+                next.put(o);
+            }
+            App.prefs.edit().putString("savedSubsList", next.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
     /** How far (dp) subtitles sit above the default spot (20 dp from the bottom); negative = lower. Kept across videos. */
     static int offset() {
         if (!App.prefs.getBoolean("subBase20", false)) {
@@ -201,9 +316,9 @@ final class Subs {
         return background() == 0 ? App.t(R.string.player_off) : background() + "%";
     }
 
-    /** Movies and episodes start with subtitles in your language (stream's own, else OpenSubtitles). Off by default. */
+    /** Movies and episodes start with subtitles in your language (stream's own, else OpenSubtitles). ON by default. */
     static boolean auto() {
-        return App.prefs.getBoolean("subAuto", false);
+        return App.prefs.getBoolean("subAuto", true);
     }
 
     /** Manual live subtitle translation to device/app language. Strictly OFF by default until user enables it. */

@@ -76,6 +76,22 @@ object NhostVipManager {
     private const val MIN_REFRESH_DELAY_MS = 10_000L
     private const val RETRY_AFTER_NET_ERROR_MS = 30_000L
 
+    const val FREE_MAX_ACCOUNTS = NexusVipEntitlements.FREE_MAX_ACCOUNTS
+    const val VIP_MAX_ACCOUNTS = NexusVipEntitlements.VIP_MAX_ACCOUNTS
+
+    data class SavedAccount(
+        val userId: String,
+        val email: String,
+        val name: String,
+        val avatarUrl: String,
+        val esVip: Boolean,
+        val isGodMode: Boolean,
+        val accessToken: String,
+        val refreshToken: String,
+        val expiresAtMs: Long,
+        val needsReauth: Boolean = false
+    )
+
     private val TX_HASH_REGEX = Regex("^0x[a-fA-F0-9]{64}$")
 
     private val refreshLock = Any()
@@ -254,6 +270,177 @@ object NhostVipManager {
             .getString(KEY_USER_ID, "").orEmpty().trim()
         if (fromPrefs.isNotBlank()) return fromPrefs
         return SecureTokenStore.read(context).userId
+    }
+
+    @JvmStatic
+    fun listSavedAccounts(context: Context): List<SavedAccount> {
+        val raw = SecureTokenStore.readAccountsJson(context)
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<SavedAccount>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uid = o.optString("userId", "").trim()
+                if (uid.isEmpty()) continue
+                out.add(
+                    SavedAccount(
+                        userId = uid,
+                        email = o.optString("email", ""),
+                        name = o.optString("name", "Usuario Nexus"),
+                        avatarUrl = o.optString("avatarUrl", ""),
+                        esVip = o.optBoolean("esVip", false),
+                        isGodMode = o.optBoolean("isGodMode", false),
+                        accessToken = o.optString("accessToken", ""),
+                        refreshToken = o.optString("refreshToken", ""),
+                        expiresAtMs = o.optLong("expiresAtMs", 0L),
+                        needsReauth = o.optBoolean("needsReauth", false)
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    private fun persistSavedAccounts(context: Context, list: List<SavedAccount>) {
+        val arr = JSONArray()
+        for (a in list) {
+            arr.put(
+                JSONObject()
+                    .put("userId", a.userId)
+                    .put("email", a.email)
+                    .put("name", a.name)
+                    .put("avatarUrl", a.avatarUrl)
+                    .put("esVip", a.esVip)
+                    .put("isGodMode", a.isGodMode)
+                    .put("accessToken", a.accessToken)
+                    .put("refreshToken", a.refreshToken)
+                    .put("expiresAtMs", a.expiresAtMs)
+                    .put("needsReauth", a.needsReauth)
+            )
+        }
+        SecureTokenStore.saveAccountsJson(context, arr.toString())
+    }
+
+    @Synchronized
+    private fun upsertSavedAccount(context: Context, account: SavedAccount) {
+        if (account.userId.isBlank()) return
+        val current = listSavedAccounts(context).toMutableList()
+        val idx = current.indexOfFirst { it.userId == account.userId }
+        if (idx >= 0) {
+            current[idx] = account
+        } else {
+            current.add(account)
+        }
+        persistSavedAccounts(context, current)
+    }
+
+    @Synchronized
+    private fun markAccountNeedsReauth(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        val current = listSavedAccounts(context).toMutableList()
+        val idx = current.indexOfFirst { it.userId == userId }
+        if (idx >= 0) {
+            val prev = current[idx]
+            current[idx] = prev.copy(
+                accessToken = "",
+                refreshToken = "",
+                expiresAtMs = 0L,
+                needsReauth = true
+            )
+            persistSavedAccounts(context, current)
+        }
+    }
+
+    @JvmStatic
+    fun maxAccountsAllowed(context: Context): Int {
+        val hasAnyVip = isVipCached(context) ||
+            isGodModeCached(context) ||
+            listSavedAccounts(context).any { it.esVip || it.isGodMode }
+        return if (hasAnyVip) VIP_MAX_ACCOUNTS else FREE_MAX_ACCOUNTS
+    }
+
+    @JvmStatic
+    fun canAddAnotherAccount(context: Context): Boolean {
+        return listSavedAccounts(context).size < maxAccountsAllowed(context)
+    }
+
+    @JvmStatic
+    fun cachedAccountForOffline(context: Context): VipStatusState.Loaded? {
+        val activeUid = currentUserId(context)
+        if (activeUid.isBlank()) return null
+        val saved = listSavedAccounts(context)
+        val pick = saved.firstOrNull { it.userId == activeUid } ?: return null
+        if (pick.needsReauth && !hasSession(context)) return null
+        return VipStatusState.Loaded(
+            VipAccountInfo(
+                userId = pick.userId,
+                name = pick.name.ifBlank { pick.email.substringBefore('@').ifBlank { "Usuario Nexus" } },
+                email = pick.email,
+                esVip = pick.esVip,
+                isGodMode = pick.isGodMode,
+                vipPlan = NexusVipEntitlements.PLAN_NAME,
+                avatarUrl = pick.avatarUrl,
+                preferredLanguage = preferredLanguage(context),
+                username = cachedUsername(context),
+                displayName = cachedDisplayName(context).ifBlank { pick.name },
+                nickname = cachedNickname(context)
+            )
+        )
+    }
+
+    fun switchToAccount(context: Context, userId: String): Result<VipStatusState> = runCatching {
+        val target = listSavedAccounts(context).firstOrNull { it.userId == userId }
+            ?: throw IllegalStateException("No se encontró esa cuenta guardada en este dispositivo.")
+        if (target.needsReauth || (target.accessToken.isBlank() && target.refreshToken.isBlank())) {
+            throw IllegalStateException("Esta sesión requiere volver a escribir tu contraseña (${target.email}).")
+        }
+        val remSec = ((target.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(DEFAULT_EXPIRES_IN_SEC)
+        saveTokens(context, target.accessToken, target.refreshToken, remSec, target.userId)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_USER_ID, target.userId)
+            .putString(KEY_USER_NAME, target.name)
+            .putString(KEY_DISPLAY_NAME, target.name)
+            .putString(KEY_USER_EMAIL, target.email)
+            .putString(KEY_AVATAR_URL, target.avatarUrl)
+            .commit()
+        saveCachedState(context, esVip = target.esVip || target.isGodMode, isGodMode = target.isGodMode, lastTx = "")
+        readVipStatus(context).getOrElse {
+            cachedAccountForOffline(context) ?: throw it
+        }
+    }
+
+    fun removeSavedAccount(context: Context, userId: String): Result<VipStatusState> = runCatching {
+        val cleanUid = userId.trim()
+        val currentActive = currentUserId(context)
+        val existing = listSavedAccounts(context)
+        val target = existing.firstOrNull { it.userId == cleanUid }
+        if (target != null && target.refreshToken.isNotBlank()) {
+            val cfg = getConfig(context)
+            runCatching {
+                httpJson(
+                    url = "${cfg.authUrl}/signout",
+                    method = "POST",
+                    token = target.accessToken.ifBlank { null },
+                    bodyJson = JSONObject().put("refreshToken", target.refreshToken).put("all", false).toString()
+                )
+            }
+        }
+        val remaining = existing.filterNot { it.userId == cleanUid }
+        persistSavedAccounts(context, remaining)
+        if (currentActive == cleanUid) {
+            clearTokens(context)
+            val next = remaining.firstOrNull { !it.needsReauth && (it.accessToken.isNotBlank() || it.refreshToken.isNotBlank()) }
+            if (next != null) {
+                return@runCatching switchToAccount(context, next.userId).getOrElse { VipStatusState.SignedOut }
+            }
+            return@runCatching VipStatusState.SignedOut
+        }
+        readVipStatus(context).getOrElse {
+            cachedAccountForOffline(context) ?: VipStatusState.SignedOut
+        }
     }
 
     @JvmStatic
@@ -549,6 +736,8 @@ object NhostVipManager {
         }
 
         if (userResp.code == 401 || userResp.code == 403) {
+            val uid = currentUserId(context)
+            if (uid.isNotBlank()) markAccountNeedsReauth(context, uid)
             clearTokens(context)
             notifySessionExpired()
             return@runCatching VipStatusState.SignedOut
@@ -593,6 +782,8 @@ object NhostVipManager {
             .toString()
         var gqlResp = authorizedHttpJson(context, cfg.graphqlUrl, "POST", fullQuery)
         if (gqlResp.code == 401 || gqlResp.code == 403) {
+            val uid = currentUserId(context)
+            if (uid.isNotBlank()) markAccountNeedsReauth(context, uid)
             clearTokens(context)
             notifySessionExpired()
             return@runCatching VipStatusState.SignedOut
@@ -657,6 +848,25 @@ object NhostVipManager {
         val backendAdminAuthorized = checkAdminAuthorizationWithBackend(cfg, token)
         val effectiveVip = esVip || backendAdminAuthorized
         saveCachedState(context, esVip = effectiveVip, isGodMode = backendAdminAuthorized, lastTx = "")
+
+        val tokenBundle = SecureTokenStore.read(context)
+        if (userId.isNotBlank()) {
+            upsertSavedAccount(
+                context,
+                SavedAccount(
+                    userId = userId,
+                    email = email,
+                    name = effDisplayName,
+                    avatarUrl = effAvatar,
+                    esVip = esVip,
+                    isGodMode = backendAdminAuthorized,
+                    accessToken = tokenBundle.accessToken.ifBlank { token },
+                    refreshToken = tokenBundle.refreshToken,
+                    expiresAtMs = tokenBundle.expiresAtMs,
+                    needsReauth = false
+                )
+            )
+        }
 
         val profileCode = runCatching { Profiles.current()?.userId.orEmpty() }.getOrDefault("")
         VipStatusState.Loaded(
@@ -828,6 +1038,10 @@ object NhostVipManager {
         if (cleanEmail.isEmpty() || password.length < 6) {
             throw IllegalArgumentException("Ingresa correo y contraseña válidos.")
         }
+        val prevBundle = SecureTokenStore.read(context)
+        val prevVip = isVipCached(context)
+        val prevGod = isGodModeCached(context)
+        val existing = listSavedAccounts(context)
         val payload = JSONObject()
             .put("email", cleanEmail)
             .put("password", password)
@@ -841,9 +1055,35 @@ object NhostVipManager {
         if (!resp.isSuccess) {
             throw IOException(extractErrorMessage(resp.body, "Correo o contraseña incorrectos (${resp.code})."))
         }
-        extractAndPersistTokens(context, resp.body)
+        val parsedNew = extractTokenInfo(resp.body)
             ?: throw IOException("El servidor Nexus OS no devolvió un token de sesión válido.")
-        readVipStatus(context).getOrThrow()
+        val newUid = parsedNew.userId
+        val alreadySaved = newUid.isNotBlank() && existing.any { it.userId == newUid }
+
+        val safeExpSec = if (parsedNew.expiresInSec > 60L) parsedNew.expiresInSec else DEFAULT_EXPIRES_IN_SEC
+        saveTokens(context, parsedNew.accessToken, parsedNew.refreshToken, safeExpSec, newUid)
+        val loaded = readVipStatus(context).getOrThrow()
+
+        if (!alreadySaved && loaded is VipStatusState.Loaded) {
+            val acc = loaded.account
+            val hasAnyVip = prevVip || prevGod || acc.esVip || acc.isGodMode ||
+                existing.any { it.esVip || it.isGodMode }
+            val limit = if (hasAnyVip) VIP_MAX_ACCOUNTS else FREE_MAX_ACCOUNTS
+            if (existing.size >= limit) {
+                // Revert newly added account and restore previous active session intact
+                val withoutNew = listSavedAccounts(context).filterNot { it.userId == acc.userId }
+                persistSavedAccounts(context, withoutNew)
+                restorePreviousSession(context, prevBundle, prevVip, prevGod)
+                throw IllegalStateException(
+                    if (hasAnyVip) {
+                        "Has alcanzado el límite de 5 cuentas en este dispositivo. Quita una cuenta antes de añadir otra."
+                    } else {
+                        "El Plan Gratis permite 1 cuenta en este dispositivo. Activa Nexus VIP para guardar hasta 5 cuentas."
+                    }
+                )
+            }
+        }
+        loaded
     }
 
     fun signUp(context: Context, name: String, email: String, password: String): Result<VipStatusState> = runCatching {
@@ -855,6 +1095,17 @@ object NhostVipManager {
         }
         if (password.length < 8) {
             throw IllegalArgumentException("La contraseña debe tener al menos 8 caracteres.")
+        }
+        val existing = listSavedAccounts(context)
+        val limit = maxAccountsAllowed(context)
+        if (existing.size >= limit) {
+            throw IllegalStateException(
+                if (limit >= VIP_MAX_ACCOUNTS) {
+                    "Has alcanzado el límite de 5 cuentas en este dispositivo. Quita una cuenta antes de crear otra."
+                } else {
+                    "El Plan Gratis permite 1 cuenta en este dispositivo. Activa Nexus VIP para guardar hasta 5 cuentas."
+                }
+            )
         }
         val payload = JSONObject()
             .put("email", cleanEmail)
@@ -872,7 +1123,6 @@ object NhostVipManager {
         }
         val token = extractAndPersistTokens(context, resp.body)
         if (token == null || token.first.isBlank()) {
-            // Si Nhost requiere verificación de correo antes de emitir sesión, intentar sign-in directo
             return@runCatching signIn(context, cleanEmail, password).getOrElse {
                 throw IOException("Cuenta creada. Verifica tu correo electrónico y luego inicia sesión.")
             }
@@ -881,6 +1131,7 @@ object NhostVipManager {
     }
 
     fun signOut(context: Context): Result<VipStatusState> = runCatching {
+        val activeUid = currentUserId(context)
         val cfg = getConfig(context)
         val bundle = SecureTokenStore.read(context)
         if (bundle.refreshToken.isNotBlank()) {
@@ -893,8 +1144,38 @@ object NhostVipManager {
                 )
             }
         }
+        if (activeUid.isNotBlank()) {
+            val remaining = listSavedAccounts(context).filterNot { it.userId == activeUid }
+            persistSavedAccounts(context, remaining)
+        }
         clearTokens(context)
         VipStatusState.SignedOut
+    }
+
+    private fun restorePreviousSession(
+        context: Context,
+        prevBundle: SecureTokenStore.TokenBundle,
+        prevVip: Boolean,
+        prevGod: Boolean
+    ) {
+        if (prevBundle.accessToken.isNotBlank() || prevBundle.refreshToken.isNotBlank()) {
+            val remSec = ((prevBundle.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(DEFAULT_EXPIRES_IN_SEC)
+            saveTokens(context, prevBundle.accessToken, prevBundle.refreshToken, remSec, prevBundle.userId)
+            val prevSaved = listSavedAccounts(context).firstOrNull { it.userId == prevBundle.userId }
+            if (prevSaved != null) {
+                context.applicationContext.getSharedPreferences(PREFS_NHOST, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_USER_ID, prevSaved.userId)
+                    .putString(KEY_USER_NAME, prevSaved.name)
+                    .putString(KEY_DISPLAY_NAME, prevSaved.name)
+                    .putString(KEY_USER_EMAIL, prevSaved.email)
+                    .putString(KEY_AVATAR_URL, prevSaved.avatarUrl)
+                    .commit()
+            }
+            saveCachedState(context, esVip = prevVip, isGodMode = prevGod, lastTx = "")
+        } else {
+            clearTokens(context)
+        }
     }
 
     fun verifyPayment(context: Context, txHash: String): Result<VerifyPaymentResult> = runCatching {
@@ -994,7 +1275,14 @@ object NhostVipManager {
         )
     }
 
-    private fun extractAndPersistTokens(context: Context, rawBody: String): Pair<String, Long>? {
+    private data class ParsedTokenInfo(
+        val accessToken: String,
+        val refreshToken: String,
+        val expiresInSec: Long,
+        val userId: String
+    )
+
+    private fun extractTokenInfo(rawBody: String): ParsedTokenInfo? {
         return try {
             val root = JSONObject(rawBody)
             val session = root.optJSONObject("session") ?: root
@@ -1008,14 +1296,19 @@ object NhostVipManager {
             val userObj = session.optJSONObject("user") ?: root.optJSONObject("user")
             val userId = userObj?.optString("id", "").orEmpty().trim()
             if (access.isNotBlank()) {
-                val expiresAtMs = saveTokens(context, access, refresh, expiresIn, userId)
-                Pair(access, expiresAtMs)
+                ParsedTokenInfo(access, refresh, expiresIn, userId)
             } else {
                 null
             }
         } catch (_: Throwable) {
             null
         }
+    }
+
+    private fun extractAndPersistTokens(context: Context, rawBody: String): Pair<String, Long>? {
+        val parsed = extractTokenInfo(rawBody) ?: return null
+        val expiresAtMs = saveTokens(context, parsed.accessToken, parsed.refreshToken, parsed.expiresInSec, parsed.userId)
+        return Pair(parsed.accessToken, expiresAtMs)
     }
 
     /** Executes an authenticated HTTP call, refreshing and retrying once on HTTP 401/403. */
@@ -1076,12 +1369,29 @@ object NhostVipManager {
                     resp.isSuccess -> {
                         val saved = extractAndPersistTokens(appCtx, resp.body)
                         if (saved != null) {
+                            val newBundle = SecureTokenStore.read(appCtx)
+                            val uid = newBundle.userId.ifBlank { current.userId }
+                            if (uid.isNotBlank()) {
+                                val existingList = listSavedAccounts(appCtx).toMutableList()
+                                val idx = existingList.indexOfFirst { it.userId == uid }
+                                if (idx >= 0) {
+                                    existingList[idx] = existingList[idx].copy(
+                                        accessToken = newBundle.accessToken,
+                                        refreshToken = newBundle.refreshToken,
+                                        expiresAtMs = newBundle.expiresAtMs,
+                                        needsReauth = false
+                                    )
+                                    persistSavedAccounts(appCtx, existingList)
+                                }
+                            }
                             RefreshOutcome.Refreshed(saved.first, saved.second)
                         } else {
                             RefreshOutcome.TransientError("Respuesta inválida al renovar la sesión.")
                         }
                     }
                     resp.code == 401 || resp.code == 403 -> {
+                        val uid = current.userId.ifBlank { currentUserId(appCtx) }
+                        if (uid.isNotBlank()) markAccountNeedsReauth(appCtx, uid)
                         clearTokens(appCtx)
                         notifySessionExpired()
                         RefreshOutcome.InvalidToken

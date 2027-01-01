@@ -40,6 +40,7 @@ internal object SecureTokenStore {
     const val KEY_REFRESH = "nhost_refresh_token"
     const val KEY_EXPIRES_AT = "nhost_token_expiry"
     const val KEY_USER_ID = "nhost_user_id"
+    const val KEY_SAVED_ACCOUNTS = "nhost_saved_accounts_v1"
 
     // Legacy encrypted keys migrated transparently on first read
     private const val OLD_SEC_ACCESS = "sec_access_token"
@@ -165,6 +166,23 @@ internal object SecureTokenStore {
             .remove(KEY_EXPIRES_AT)
             .remove(KEY_USER_ID)
             .commit()
+    }
+
+    @Synchronized
+    fun saveAccountsJson(context: Context, json: String) {
+        val clean = json.trim()
+        val sp = securePrefs(context)
+        if (clean.isEmpty()) {
+            sp.edit().remove(KEY_SAVED_ACCOUNTS).commit()
+        } else {
+            sp.edit().putString(KEY_SAVED_ACCOUNTS, encrypt(clean)).commit()
+        }
+    }
+
+    @Synchronized
+    fun readAccountsJson(context: Context): String {
+        val raw = securePrefs(context).getString(KEY_SAVED_ACCOUNTS, "").orEmpty()
+        return decrypt(raw)
     }
 
     private fun getOrCreateKey(): SecretKey? {

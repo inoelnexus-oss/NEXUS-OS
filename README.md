@@ -41,6 +41,7 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 | **Velocidad de descarga** | Limitada a **50 MB/s** de conexión | **Ilimitada** (máxima velocidad disponible) |
 | **Temas y personalización** | Estándar | **Temas premium + personalización visual de la interfaz** |
 | **Etiquetas y elementos** | Básicos | **Etiquetas e insignias VIP + Patrón/Huella ✅️** |
+| **Cuentas en el dispositivo** | 1 cuenta (sesión persistente) | **Hasta 5 cuentas** (sesión persistente) |
 
 ---
 
@@ -66,9 +67,9 @@ El acceso a la aplicación requiere iniciar sesión o crear tu cuenta gratuita d
 * **Catálogo Unificado:** Películas, series, estrenos en 4K HDR, animes, doramas (*K-Dramas, C-Dramas, J-Dramas y más*), deportes y TV en vivo.
 * **Auto-Recuperación Instantánea (Failover):** Si un servidor o fuente cae durante la reproducción, Nexus OS cambia automáticamente a un espejo activo y **reanuda el video exactamente en el segundo donde te quedaste** sin interrupciones.
 
-### 🧩 2. Ecosistema Modular: Addons, Nodos, Extractores y FFmpeg
+### 🧩 2. Ecosistema Modular: Addons, Extractores y FFmpeg
 * **Addons de Stremio & Extensiones de Seanime:** Instalación directa mediante enlaces `stremio://`, código o repositorios externos, con ejecución local de scripts JavaScript mediante motor **QuickJS**.
-* **Nodos de Anime y Doramas:** Búsqueda progresiva en paralelo en fuentes de anime y doramas (K-Dramas, C-Dramas, J-Dramas) con soporte para identificadores **Kitsu, AniList, MyAnimeList, AniDB, MyDramaList y TMDB**.
+* **Catálogo de Anime y Doramas:** Búsqueda progresiva en paralelo en fuentes de anime y doramas (K-Dramas, C-Dramas, J-Dramas) con soporte para identificadores **Kitsu, AniList, MyAnimeList, AniDB, MyDramaList y TMDB**.
 * **Extractores Actualizables:** Actualiza reglas de extracción web (Anime, Doramas, Manga, Video, +18) sin necesidad de recompilar o reinstalar el APK.
 * **Módulos Bajo Demanda:** Descarga o desinstala el paquete **FFmpeg + FFprobe** específico para la arquitectura ABI de tu dispositivo, ahorrando entre **45 MB y 190 MB** en el tamaño base de la app.
 

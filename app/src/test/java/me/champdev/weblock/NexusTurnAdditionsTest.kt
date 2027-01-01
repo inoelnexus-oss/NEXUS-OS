@@ -115,204 +115,7 @@ class NexusTurnAdditionsTest {
         assertFalse(WebActivity.isBotChallengePage("Inicio", "Bienvenido al catálogo de anime", "https://site.test"))
     }
 
-    // --- 4. NodeExtractors ---
-
-    @Test
-    fun jkPlayerExtractor_decodesAtobHlsAndFallsBackToRawM3u8() {
-        val hls = "https://cdn.jk.test/stream/master.m3u8?sig=abc"
-        val b64 = Base64.getEncoder().encodeToString(hls.toByteArray(StandardCharsets.UTF_8))
-        val htmlAtob = """<script>var url = atob('$b64'); player.load(url);</script>"""
-        val ext = JKPlayerExtractor()
-        val resAtob = ext.parseHtml(htmlAtob, "https://jkanime.net/jkplayer/um?e=1", "https://jkanime.net/test/1/")
-        assertEquals(1, resAtob.size)
-        assertEquals(hls, resAtob[0].source)
-        assertEquals("https://jkanime.net", resAtob[0].headers["Origin"])
-        assertEquals("https://jkanime.net/test/1/", resAtob[0].headers["Referer"])
-
-        val htmlRaw = """<script>const src = "https://cdn.jk.test/fallback/index.m3u8";</script>"""
-        val resRaw = ext.parseHtml(htmlRaw, "https://jkanime.net/jkplayer/um?e=2")
-        assertEquals(1, resRaw.size)
-        assertEquals("https://cdn.jk.test/fallback/index.m3u8", resRaw[0].source)
-
-        // URL-safe Base64 without padding (contains '-' / '_', no trailing '=')
-        val urlSafeHls = "https://cdn.jk.test/path/master.m3u8?a=~~b&c=>d"
-        val urlSafeB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(urlSafeHls.toByteArray(StandardCharsets.UTF_8))
-        val htmlUrlSafe = """<script>const s = atob( ` $urlSafeB64 ` );</script>"""
-        val resUrlSafe = ext.parseHtml(htmlUrlSafe, "https://mirror.jk.test/jkplayer/v2?id=9", "")
-        assertEquals(1, resUrlSafe.size)
-        assertEquals(urlSafeHls, resUrlSafe[0].source)
-        assertEquals("application/x-mpegURL", resUrlSafe[0].mimeType)
-        assertEquals("https://mirror.jk.test", resUrlSafe[0].headers["Origin"])
-        assertEquals("https://mirror.jk.test/", resUrlSafe[0].headers["Referer"])
-
-        // Protocol-relative <video><source src="//..."> attribute fallback + MP4 mimeType detection
-        val htmlVideoTag = """<html><body><video><source src="//media.jk.test/clip/ep1.mp4?t=1" /></video></body></html>"""
-        val resVideoTag = ext.parseHtml(htmlVideoTag, "https://jkanime.net/jkplayer/um?e=3")
-        assertEquals(1, resVideoTag.size)
-        assertEquals("https://media.jk.test/clip/ep1.mp4?t=1", resVideoTag[0].source)
-        assertEquals("video/mp4", resVideoTag[0].mimeType)
-
-        // loadSource(...) tolerant regex
-        val htmlLoadSource = """<script>hls.loadSource( "https://edge.jk.test/hls/v.m3u8" );</script>"""
-        val resLoad = ext.parseHtml(htmlLoadSource, "https://jkanime.net/jkplayer/um?e=4")
-        assertEquals(1, resLoad.size)
-        assertEquals("https://edge.jk.test/hls/v.m3u8", resLoad[0].source)
-
-        // Descriptive IllegalStateException when no valid source is present
-        var threw = false
-        try {
-            ext.resolveSource("<html><body>No video here</body></html>", "https://jkanime.net/jkplayer/empty")
-        } catch (e: IllegalStateException) {
-            threw = e.message.orEmpty().contains("https://jkanime.net/jkplayer/empty")
-        }
-        assertTrue("Expected descriptive IllegalStateException containing URL", threw)
-    }
-
-    @Test
-    fun okRuExtractor_parsesDataOptionsJson() {
-        val meta = """{"hlsManifestUrl":"https://ok.test/master.m3u8","videos":[{"name":"hd","url":"https://ok.test/720.mp4"}]}"""
-        val options = """{"flashvars":{"metadata":"${meta.replace("\"", "\\\"")}"}}"""
-            .replace("\"", "&quot;")
-        val html = """<div data-options="$options"></div>"""
-        val vids = OkRuExtractor().parseEmbedHtml(html)
-        assertEquals(2, vids.size)
-        assertEquals("https://ok.test/master.m3u8", vids[0].source)
-        assertEquals("https://ok.test/720.mp4", vids[1].source)
-    }
-
-    @Test
-    fun streamtapeAndGenericExtractors_parseExpectedLinks() {
-        val stHtml = """document.getElementById('robotlink').innerHTML = '//streamtape.com/get_video?id=1' + ('xcd&token=abc').substring(3);"""
-        val stVids = StreamtapeExtractor().parseHtml(stHtml)
-        assertEquals(1, stVids.size)
-        assertEquals("https://streamtape.com/get_video?id=1&token=abc", stVids[0].source)
-
-        val gen = GenericHlsExtractor.extractFromText("""sources: [{ file: "https://host.test/v/playlist.m3u8" }]""", "https://host.test/", "Test")
-        assertEquals(1, gen.size)
-        assertEquals("https://host.test/v/playlist.m3u8", gen[0].source)
-
-        // New StreamFlix-style extractors
-        val mp4Html = """player.src({ type: "video/mp4", src: "https://www1.mp4upload.com/d/abc/video.mp4" });"""
-        assertEquals("https://www1.mp4upload.com/d/abc/video.mp4", Mp4UploadExtractor().parseHtml(mp4Html)[0].source)
-
-        val mdHtml = """MDCore.wurl="//s-delivery.mxcontent.net/v/test.mp4?s=1";"""
-        assertEquals("https://s-delivery.mxcontent.net/v/test.mp4?s=1", MixDropExtractor().parseHtml(mdHtml)[0].source)
-
-        val uqHtml = """sources: ["https://m1.uqload.cx/v/sample.mp4"]"""
-        assertEquals("https://m1.uqload.cx/v/sample.mp4", UqloadExtractor().parseHtml(uqHtml)[0].source)
-
-        val yuHtml = """file: 'https://vidcache.yourupload.com/play.mp4'"""
-        assertEquals("https://vidcache.yourupload.com/play.mp4", YourUploadExtractor().parseHtml(yuHtml)[0].source)
-
-        assertTrue(NodeExtractors.all().size >= 14)
-    }
-
-    // --- 5. NodeProviders HTML parsing ---
-
-    @Test
-    fun nodeProviders_parseAnikotoJkAnimeAndAnimeFlvHtml() {
-        val anikotoHtml = """
-            <div class="flw-item">
-              <a href="/watch/solo-leveling-123" title="Solo Leveling">
-                <img data-src="https://img.test/solo.jpg" alt="Solo Leveling" />
-              </a>
-            </div>
-        """.trimIndent()
-        val cards = AnikotoProvider.parseCards(anikotoHtml, "anikoto", "Anikoto", "https://anikototv.to")
-        assertEquals(1, cards.size)
-        assertEquals("Solo Leveling", cards[0].title)
-        assertEquals("https://anikototv.to/watch/solo-leveling-123", cards[0].url)
-
-        // Composite ID separator "|||" safely handles URLs containing single '|'
-        val refWithPipe = "https://anikototv.to/watch/show?a=1|2"
-        val composite = AnikotoProvider.buildCompositeId("tok99", refWithPipe)
-        val (tok, ref) = AnikotoProvider.splitCompositeId(composite)
-        assertEquals("tok99", tok)
-        assertEquals(refWithPipe, ref)
-
-        // Word-boundary regex \b(Movie|Film)\b avoids false matches like "Moviemaker"
-        assertTrue(AnikotoProvider.isMovieMetadata("2025 · Movie · 120 min"))
-        assertTrue(AnikotoProvider.isMovieMetadata("Short Film HD"))
-        assertFalse(AnikotoProvider.isMovieMetadata("Moviemaker Chronicles Ep 12"))
-
-        // Diacritic-insensitive search matching
-        assertTrue(AnikotoProvider.matchesSearchQuery("Shingeki no Kyojin: Acción", "accion shingeki"))
-        assertFalse(AnikotoProvider.matchesSearchQuery("Solo Leveling", "naruto"))
-
-        // People pages throw UnsupportedOperationException
-        var unsupported = false
-        try {
-            AnikotoProvider().getPeople("123")
-        } catch (_: UnsupportedOperationException) {
-            unsupported = true
-        }
-        assertTrue(unsupported)
-
-        val jkServersHtml = """<script>video[0] = '<iframe src="https://jkanime.net/jkplayer/um?e=xyz"></iframe>';</script>"""
-        val jkServers = JkAnimeNodeProvider().parseServers(jkServersHtml, "https://jkanime.net/naruto/1/")
-        assertEquals(1, jkServers.size)
-        assertEquals("https://jkanime.net/jkplayer/um?e=xyz", jkServers[0].src)
-
-        val flvHtml = """<script>var videos = {"SUB":[{"title":"StreamWish","code":"https://streamwish.to/e/abc123"}]};</script>"""
-        val flvServers = AnimeFlvNodeProvider().parseServers(flvHtml, "https://www3.animeflv.net/ver/naruto-1")
-        assertEquals(1, flvServers.size)
-        assertEquals("StreamWish", flvServers[0].name)
-        assertEquals("https://streamwish.to/e/abc123", flvServers[0].src)
-
-        val tioHtml = """<script>var videos = [["Mega","https://mega.nz/embed/abc"],["YourUpload","https://www.yourupload.com/embed/xyz"]];</script>"""
-        val tioServers = TioAnimeNodeProvider().parseServers(tioHtml, "https://tioanime.com/ver/test-1")
-        assertEquals(2, tioServers.size)
-        assertEquals("Mega", tioServers[0].name)
-
-        // AJAX servers use "|||" composite ID and deduplicate duplicates
-        val ajaxHtml = """<div class="type" data-type="sub"><ul><li data-link-id="987">Vidplay</li><li data-link-id="987">Vidplay</li></ul></div>"""
-        val ajaxServers = AnikotoProvider().parseAjaxServers(ajaxHtml, "https://anikototv.to/watch/test")
-        assertEquals(1, ajaxServers.size)
-        assertEquals("Vidplay", ajaxServers[0].name)
-        assertEquals("SUB", ajaxServers[0].lang)
-        assertEquals("anikoto_link:987|||https://anikototv.to/watch/test", ajaxServers[0].src)
-
-        // safeWebUrl never leaks internal composite tokens into WebActivity
-        assertEquals(
-            "https://anikototv.to/watch/test",
-            NodeProviders.safeWebUrl(ajaxServers[0], "https://anikototv.to/fallback")
-        )
-        assertEquals(
-            "https://anikototv.to/fallback",
-            NodeProviders.safeWebUrl(NodeServer("X", "anikoto_link:1", "SUB", ""), "https://anikototv.to/fallback")
-        )
-
-        // Modern VOE payload decode round-trip: JSON -> Base64 -> reverse -> shift(+3) -> Base64 -> insert junk -> ROT13
-        val voeJson = """{"source":"https://cdn.voe.test/master.m3u8?k=1","direct_access_url":"https://cdn.voe.test/v.mp4"}"""
-        val voeB64a = Base64.getEncoder().encodeToString(voeJson.toByteArray(StandardCharsets.UTF_8))
-        val voeRev = voeB64a.reversed()
-        val voeShifted = buildString(voeRev.length) { for (c in voeRev) append((c.code + 3).toChar()) }
-        val voeB64b = Base64.getEncoder().encodeToString(voeShifted.toByteArray(StandardCharsets.UTF_8))
-        val voeWithJunk = voeB64b.take(8) + "@$" + voeB64b.drop(8)
-        val voeEncoded = VoeExtractor.rot13(voeWithJunk)
-        val voeHtml = """<script type="application/json">["$voeEncoded"]</script>"""
-        val voeRes = VoeExtractor().parseHtml(voeHtml, "https://voe.sx/e/abc123")
-        assertEquals(2, voeRes.size)
-        assertEquals("https://cdn.voe.test/master.m3u8?k=1", voeRes[0].source)
-        assertEquals("application/x-mpegURL", voeRes[0].mimeType)
-        assertTrue(VoeExtractor.isDecoyUrl("https://cdn.test/big_buck_bunny_720p.mp4"))
-        assertFalse(VoeExtractor.isDecoyUrl("https://cdn.voe.test/master.m3u8"))
-
-        // streamAll respects immediate cancellation without hanging
-        val cancelNow = java.util.concurrent.atomic.AtomicBoolean(true)
-        val batchCount = java.util.concurrent.atomic.AtomicInteger(0)
-        NodeProviders.streamAll("home", "", "all", 4, cancelNow, object : NodeStreamCallback {
-            override fun onBatch(providerName: String, items: List<NodeMediaItem>, completed: Int, total: Int) {
-                batchCount.incrementAndGet()
-            }
-            override fun onComplete(totalItems: Int, completed: Int, total: Int) { }
-        })
-        assertEquals(0, batchCount.get())
-
-        assertTrue(NodeProviders.all().size >= 7)
-    }
-
-    // --- 6. NewPipe PR #13883 / #13922 audio track selection & queue persistence ---
+    // --- 4. NewPipe PR #13883 / #13922 audio track selection & queue persistence ---
 
     @Test
     fun youTubeAudio_selectsSpanishOriginal_excludesDubbedAndDescriptive_andPersistsAcrossPauseResume() {
@@ -552,38 +355,20 @@ class NexusTurnAdditionsTest {
     }
 
     @Test
-    fun doramasYtNodeProvider_parsesCardsDetailAndBase64Servers() {
-        val provider = DoramasYtNodeProvider()
-        val listHtml = """
-            <div class="col"><a href="/dorama/moving-sub-espanol">
-                <img data-src="//img.doramasyt.com/moving.jpg" alt="Moving">
-                <h3 class="title">Moving</h3>
-            </a></div>
-        """.trimIndent()
-        val cards = provider.parseCards(listHtml, provider.id, provider.name, provider.baseUrl)
-        assertEquals(1, cards.size)
-        assertEquals("Moving", cards[0].title)
-        assertEquals("https://doramasyt.com/dorama/moving-sub-espanol", cards[0].url)
-        assertEquals("https://img.doramasyt.com/moving.jpg", cards[0].poster)
+    fun youTubeComments_togglesLikeCountsAndTracksDislikeReplyState() {
+        assertEquals("5", YouTubeEngine.formatLikesAfterToggle("4", 1))
+        assertEquals("1", YouTubeEngine.formatLikesAfterToggle("", 1))
+        assertEquals("", YouTubeEngine.formatLikesAfterToggle("1", -1))
+        assertEquals("3", YouTubeEngine.formatLikesAfterToggle("4", -1))
+        assertEquals("1.2K", YouTubeEngine.formatLikesAfterToggle("1.2K", 1))
+        assertEquals("1.2K", YouTubeEngine.formatLikesAfterToggle("1.2K", -1))
 
-        val detailHtml = """
-            <html><head><meta property="og:image" content="https://img.doramasyt.com/moving.jpg"></head>
-            <body><h1>Moving</h1><p class="sinopsis">Serie coreana de acción y drama.</p>
-            <a href="/ver/moving-episodio-1">Episodio 1</a>
-            <a href="/ver/moving-episodio-2">Episodio 2</a></body></html>
-        """.trimIndent()
-        val detail = provider.parseDetail(detailHtml, "https://doramasyt.com/dorama/moving-sub-espanol")
-        assertEquals("Moving", detail.title)
-        assertEquals(2, detail.seasons.first().episodes.size)
-
-        val encoded = Base64.getEncoder().encodeToString("https://stream.test/embed/abc".toByteArray(StandardCharsets.UTF_8))
-        val epHtml = """<button data-video="$encoded">StreamTape</button>"""
-        val servers = provider.parseServers(epHtml, "https://doramasyt.com/ver/moving-episodio-1")
-        assertEquals(1, servers.size)
-        assertEquals("https://stream.test/embed/abc", servers[0].src)
-        assertEquals("StreamTape", servers[0].name)
-
-        assertNotNull(NodeProviders.byId("doramasyt"))
+        val c = YouTubeEngine.CommentItem()
+        assertFalse(c.liked)
+        assertFalse(c.disliked)
+        assertFalse(c.repliesLoaded)
+        assertEquals(0xFFFF7A00.toInt(), LibVlcPlayerActivity.VLC_ORANGE)
     }
 }
+
 

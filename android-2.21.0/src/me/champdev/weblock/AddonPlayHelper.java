@@ -521,8 +521,7 @@ final class AddonPlayHelper {
             List<SeanimeExtensions.Extension> nuvioExts = pickRelevantNuvioExts(allOnline, isAnime, isDorama);
             List<SeanimeExtensions.Extension> onlineExts = pickRelevantOnlineExts(allOnline, isAnime);
             List<SeanimeExtensions.Extension> torrentExts = pickRelevantTorrentExts(SeanimeExtensions.byType(SeanimeExtensions.TYPE_TORRENT), isAnime, isDorama);
-            final boolean queryNodes = (isAnime || isDorama || StremioAddons.isAnimeOrDoramaId(t.id)) && baseTitle.length() >= 2;
-            int totalJobs = 5 + (nuvioExts.isEmpty() ? 0 : 1) + (queryNodes ? 1 : 0) + onlineExts.size() + torrentExts.size();
+            int totalJobs = 5 + (nuvioExts.isEmpty() ? 0 : 1) + onlineExts.size() + torrentExts.size();
             java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger(totalJobs);
 
             Runnable maybeSaveCache = () -> {
@@ -668,47 +667,6 @@ final class AddonPlayHelper {
                     onStepDone.run();
                 }
             });
-
-            // 1a) Native NodeProviders (anime & dorama HTML/API parsers)
-            if (queryNodes) {
-                App.io.execute(() -> {
-                    try {
-                        List<NodeMediaItem> nodeHits = NodeProviders.searchAll(baseTitle, 3);
-                        List<StremioAddons.StreamItem> mapped = new ArrayList<>();
-                        for (NodeMediaItem item : nodeHits) {
-                            if (item == null || item.url == null || item.url.isEmpty()) continue;
-                            String u = item.url.trim();
-                            if (!u.startsWith("http://") && !u.startsWith("https://")) continue;
-                            if (isDorama && !item.providerId.equals("doramasyt") && !item.providerId.equals("index_sites") && !item.providerId.equals("cuevana")) {
-                                continue;
-                            }
-                            StremioAddons.StreamItem si = new StremioAddons.StreamItem();
-                            si.addonId = "node-" + item.providerId;
-                            si.addonName = "Nodo · " + item.providerName;
-                            si.name = item.providerName;
-                            si.title = item.title + (item.year.isEmpty() ? "" : " (" + item.year + ")");
-                            si.externalUrl = u;
-                            mapped.add(si);
-                        }
-                        if (!mapped.isEmpty()) {
-                            synchronized (loadedStreams) {
-                                for (StremioAddons.StreamItem si : mapped) {
-                                    boolean dup = false;
-                                    for (StremioAddons.StreamItem ex : loadedStreams) {
-                                        if (!si.externalUrl.isEmpty() && si.externalUrl.equals(ex.externalUrl)) { dup = true; break; }
-                                    }
-                                    if (!dup) loadedStreams.add(si);
-                                }
-                            }
-                            liveAdded.set(true);
-                            uiRefresh.run();
-                        }
-                    } catch (Throwable ignored) {
-                    } finally {
-                        onStepDone.run();
-                    }
-                });
-            }
 
             // 1b) Nuvio JS scrapers (TMDB ID direct stream execution: OnlyKDrama, KissKH, HiAnime, 4KHDHub, Showbox, etc.)
             if (!nuvioExts.isEmpty()) {

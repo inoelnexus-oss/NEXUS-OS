@@ -72,8 +72,17 @@ public class DownloadService extends Service {
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Throwable ignored) { }
     }
 
+    static final String ACTION_CANCEL_ALL = "me.champdev.weblock.action.CANCEL_ALL_DOWNLOADS";
+
     @Override public int onStartCommand(Intent i, int flags, int startId) {
         live = this;
+        if (i != null && ACTION_CANCEL_ALL.equals(i.getAction())) {
+            Downloads.pauseAll();
+            releaseLocks();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("downloads", App.t(R.string.dl_title), NotificationManager.IMPORTANCE_LOW));
         Notification n = build(this, -1, App.t(R.string.dl_title), App.t(R.string.dl_starting), "", "");
@@ -86,7 +95,14 @@ public class DownloadService extends Service {
             releaseLocks();
             stopSelf();
         }
-        return START_NOT_STICKY;
+        return Downloads.active() > 0 ? START_STICKY : START_NOT_STICKY;
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        if (Downloads.active() <= 0) {
+            stopSelf();
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override public void onDestroy() {
@@ -98,16 +114,23 @@ public class DownloadService extends Service {
     @Override public IBinder onBind(Intent i) { return null; }
 
     static Notification build(Context c, int pct, String title, String text, String sub, String bigText) {
+        Intent cancelIntent = new Intent(c, DownloadService.class).setAction(ACTION_CANCEL_ALL);
+        PendingIntent cancelPi = PendingIntent.getService(c, 2, cancelIntent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent openPi = PendingIntent.getActivity(c, 0, new Intent(c, DownloadsActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(c, "downloads")
             .setSmallIcon(R.drawable.ic_download)
+            .setColor(0xFF0EA5E9)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText((sub != null && !sub.isEmpty()) ? sub : "NEXUS OS")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, DownloadsActivity.class),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        if (sub != null && !sub.isEmpty()) b.setSubText(sub);
+            .addAction(new Notification.Action.Builder(null, "Abrir", openPi).build())
+            .addAction(new Notification.Action.Builder(null, "Cancelar", cancelPi).build())
+            .setContentIntent(openPi);
         if (bigText != null && !bigText.isEmpty()) {
             b.setStyle(new Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText));
         }
@@ -122,28 +145,60 @@ public class DownloadService extends Service {
         Notification n = build(s != null ? s : App.app, pct, title, text, sub, bigText);
         NotificationManager nm = (s != null ? s : App.app).getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(ID, n);
+        NexusQuickWidgetProvider.refreshAll(s != null ? s : App.app);
     }
 
-    /** A download finished: a dedicated dismissible notification in the shade. */
+    /** A download finished: a polished dismissible notification in the shade. */
     static void finished(String name) {
         Context c = App.app;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         nm.createNotificationChannel(new NotificationChannel("downloads_done", App.t(R.string.dl_done_channel), NotificationManager.IMPORTANCE_DEFAULT));
+        PendingIntent openPi = PendingIntent.getActivity(c, 1, new Intent(c, DownloadsActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(c, "downloads_done")
             .setSmallIcon(R.drawable.ic_download)
+            .setColor(0xFF10B981)
+            .setSubText("NEXUS OS · Completada")
             .setContentTitle(name)
             .setContentText("100% · " + App.t(R.string.dl_done))
+            .setStyle(new Notification.BigTextStyle().bigText("Descarga finalizada: " + name + "\nToca para ver o reproducir offline."))
             .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(c, 1, new Intent(c, DownloadsActivity.class),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+            .addAction(new Notification.Action.Builder(null, "Ver descargas", openPi).build())
+            .setContentIntent(openPi)
             .build();
         nm.notify(1000 + (name.hashCode() & 0xFFFF), n);
+        NexusQuickWidgetProvider.refreshAll(c);
+    }
+
+    /** A download failed: a dismissible error notification reusing the existing done channel. */
+    static void failed(String name, String reason) {
+        Context c = App.app;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        nm.createNotificationChannel(new NotificationChannel("downloads_done", App.t(R.string.dl_done_channel), NotificationManager.IMPORTANCE_DEFAULT));
+        String detail = (reason == null || reason.trim().isEmpty()) ? "Error al descargar" : reason.trim();
+        PendingIntent openPi = PendingIntent.getActivity(c, 3, new Intent(c, DownloadsActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = new Notification.Builder(c, "downloads_done")
+            .setSmallIcon(R.drawable.ic_download)
+            .setColor(0xFFEF4444)
+            .setSubText("NEXUS OS · Error")
+            .setContentTitle(name == null ? App.t(R.string.dl_title) : name)
+            .setContentText("Error · " + detail)
+            .setStyle(new Notification.BigTextStyle().bigText(detail))
+            .setAutoCancel(true)
+            .addAction(new Notification.Action.Builder(null, "Abrir cola", openPi).build())
+            .setContentIntent(openPi)
+            .build();
+        nm.notify(2000 + ((name == null ? "" : name).hashCode() & 0xFFFF), n);
+        NexusQuickWidgetProvider.refreshAll(c);
     }
 
     /** Called when a download ends: stops foreground service if nothing remains active. */
     static void stopIfIdle() {
         DownloadService s = live;
         if (s != null && Downloads.active() == 0) s.stopSelf();
+        NexusQuickWidgetProvider.refreshAll(App.app);
     }
 }

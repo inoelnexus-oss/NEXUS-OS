@@ -244,9 +244,15 @@ public class YouTubeAuthActivity extends Activity {
             PasswordVault.snapshotWebCookies(this, "https://www.youtube.com/");
         } catch (Throwable ignored) { }
         if (web != null) {
-            ViewGroup parent = (ViewGroup) web.getParent();
-            if (parent != null) parent.removeView(web);
-            web.destroy();
+            try {
+                web.stopLoading();
+                web.setWebViewClient(new WebActivity.SafeEmptyWebViewClient());
+                web.setWebChromeClient(null);
+                ViewGroup parent = (ViewGroup) web.getParent();
+                if (parent != null) parent.removeView(web);
+                web.destroy();
+            } catch (Throwable ignored) { }
+            web = null;
         }
         super.onDestroy();
     }

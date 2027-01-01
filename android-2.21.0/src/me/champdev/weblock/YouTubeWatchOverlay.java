@@ -86,6 +86,7 @@ final class YouTubeWatchOverlay {
     private TextView liveBadge;
     private ScrollView bodyScroll;
     private LinearLayout bodyCol;
+    private FrameLayout commentsPanel;
 
     // Floating mini-player docked at bottom-right above bottom nav
     private FrameLayout miniCard;
@@ -141,6 +142,28 @@ final class YouTubeWatchOverlay {
 
     boolean isExpanded() { return active && expanded; }
     boolean isActive() { return active; }
+    boolean isCommentsOpen() { return commentsPanel != null && commentsPanel.getVisibility() == View.VISIBLE; }
+
+    boolean closeCommentsIfOpen() {
+        if (!isCommentsOpen()) return false;
+        hideCommentsPanel();
+        return true;
+    }
+
+    private void hideCommentsPanel() {
+        if (commentsPanel != null) {
+            commentsPanel.setVisibility(View.GONE);
+            commentsPanel.removeAllViews();
+        }
+        if (bodyScroll != null) bodyScroll.setVisibility(View.VISIBLE);
+        try {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (imm != null && act.getCurrentFocus() != null) {
+                imm.hideSoftInputFromWindow(act.getCurrentFocus().getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) { }
+    }
 
     private void buildFullWatchView() {
         fullWrap = new FrameLayout(act);
@@ -255,6 +278,13 @@ final class YouTubeWatchOverlay {
         bodyCol.setPadding(0, dp(10), 0, dp(24));
         bodyScroll.addView(bodyCol);
         col.addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // Docked comments panel sits directly BELOW the pinned 16:9 video so viewing/writing comments never covers it
+        commentsPanel = new FrameLayout(act);
+        commentsPanel.setBackgroundColor(YT_BG);
+        commentsPanel.setClickable(true);
+        commentsPanel.setVisibility(View.GONE);
+        col.addView(commentsPanel, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         fullWrap.addView(col, new FrameLayout.LayoutParams(-1, -1));
         rootParent.addView(fullWrap, new FrameLayout.LayoutParams(-1, -1));
@@ -876,162 +906,567 @@ final class YouTubeWatchOverlay {
     }
 
     private void showCommentsSheet(YouTubeEngine.VideoItem v, YouTubeEngine.VideoDetail d) {
+        if (commentsPanel == null) return;
+        commentsPanel.removeAllViews();
+
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(YT_BG);
-        root.setPadding(dp(14), dp(12), dp(14), dp(12));
 
+        // Top subtle drag handle matching YouTube mobile comments sheet
+        View handle = new View(act);
+        handle.setBackground(roundBg(0xFF4A4A4A, dp(3)));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(36), dp(4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.topMargin = dp(8);
+        hlp.bottomMargin = dp(4);
+        root.addView(handle, hlp);
+
+        // Header: Comentarios + count + info + close
         LinearLayout header = new LinearLayout(act);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(2), dp(4), dp(2));
         TextView h = new TextView(act);
-        h.setText("Comentarios");
+        String cCount = (d != null && !d.commentsCountText.isEmpty()) ? ("  " + d.commentsCountText) : "";
+        h.setText("Comentarios" + cCount);
         h.setTextColor(YT_TEXT);
-        h.setTextSize(17f);
+        h.setTextSize(18f);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(h, new LinearLayout.LayoutParams(0, -2, 1f));
-        final AlertDialog[] dlgRef = new AlertDialog[1];
-        header.addView(svgIconBtn(R.drawable.ic_p_close, "Cerrar", x -> { if (dlgRef[0] != null) dlgRef[0].dismiss(); }));
+
+        header.addView(svgIconBtn(R.drawable.ic_info, "Información de comentarios", x ->
+            new AlertDialog.Builder(act)
+                .setTitle("Comentarios")
+                .setMessage("Puedes dar Me gusta o No me gusta a cada comentario, responder a un comentario específico y desplegar todas sus respuestas sin interrumpir el video.")
+                .setPositiveButton("Entendido", null)
+                .show()));
+        header.addView(svgIconBtn(R.drawable.ic_p_close, "Cerrar comentarios", x -> hideCommentsPanel()));
         root.addView(header);
 
         // Filter pills: Principales | Más recientes
         LinearLayout filters = new LinearLayout(act);
-        filters.setPadding(0, dp(6), 0, dp(10));
+        filters.setPadding(dp(16), dp(2), dp(16), dp(8));
         TextView topPill = filterPill("Principales", true);
         TextView newPill = filterPill("Más recientes", false);
+        topPill.setMinimumHeight(dp(40));
+        topPill.setGravity(Gravity.CENTER);
+        newPill.setMinimumHeight(dp(40));
+        newPill.setGravity(Gravity.CENTER);
         filters.addView(topPill);
         filters.addView(newPill);
         root.addView(filters);
 
+        View dividerTop = new View(act);
+        dividerTop.setBackgroundColor(0xFF262626);
+        root.addView(dividerTop, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+
+        // Scrollable comments list
         ScrollView sv = new ScrollView(act);
+        sv.setFillViewport(true);
         LinearLayout listCol = new LinearLayout(act);
         listCol.setOrientation(LinearLayout.VERTICAL);
+        listCol.setPadding(dp(16), dp(6), dp(16), dp(14));
         sv.addView(listCol);
-        root.addView(sv, new LinearLayout.LayoutParams(-1, dp(360)));
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        List<YouTubeEngine.CommentItem> loaded = d != null ? new ArrayList<>(d.comments) : new ArrayList<>();
-        Runnable populate = () -> {
+        // Divider + Reply target bar + Fixed bottom composer ("Comentar...")
+        View dividerBot = new View(act);
+        dividerBot.setBackgroundColor(0xFF262626);
+        root.addView(dividerBot, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+
+        LinearLayout replyBanner = new LinearLayout(act);
+        replyBanner.setOrientation(LinearLayout.HORIZONTAL);
+        replyBanner.setGravity(Gravity.CENTER_VERTICAL);
+        replyBanner.setBackgroundColor(0xFF1A1A1A);
+        replyBanner.setPadding(dp(16), dp(4), dp(4), dp(4));
+        replyBanner.setVisibility(View.GONE);
+        TextView replyTargetTv = new TextView(act);
+        replyTargetTv.setTextColor(0xFF3EA6FF);
+        replyTargetTv.setTextSize(12.5f);
+        replyTargetTv.setSingleLine(true);
+        replyTargetTv.setEllipsize(TextUtils.TruncateAt.END);
+        replyBanner.addView(replyTargetTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        final YouTubeEngine.CommentItem[] replyTarget = {null};
+        final EditText[] composerEtRef = new EditText[1];
+        Runnable clearReplyTarget = () -> {
+            replyTarget[0] = null;
+            replyBanner.setVisibility(View.GONE);
+            if (composerEtRef[0] != null) composerEtRef[0].setHint("Comentar...");
+        };
+        replyBanner.addView(svgIconBtn(R.drawable.ic_p_close, "Cancelar respuesta", x -> clearReplyTarget.run()));
+        root.addView(replyBanner);
+
+        LinearLayout composerWrap = new LinearLayout(act);
+        composerWrap.setGravity(Gravity.CENTER_VERTICAL);
+        composerWrap.setBackgroundColor(YT_BG);
+        composerWrap.setPadding(dp(12), dp(8), dp(8), dp(10));
+
+        LinearLayout composer = new LinearLayout(act);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(dp(14), dp(2), dp(4), dp(2));
+        composer.setBackground(roundBg(YT_CHIP, dp(24)));
+        composer.setMinimumHeight(dp(48));
+
+        EditText et = new EditText(act);
+        composerEtRef[0] = et;
+        et.setHint("Comentar...");
+        et.setHintTextColor(YT_MUTED);
+        et.setTextColor(YT_TEXT);
+        et.setTextSize(14f);
+        et.setBackground(null);
+        et.setMaxLines(4);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        composer.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        final List<YouTubeEngine.CommentItem> loaded = d != null ? new ArrayList<>(d.comments) : new ArrayList<>();
+        final List<YouTubeEngine.CommentItem> originalOrder = new ArrayList<>(loaded);
+        final java.util.Set<String> expandedIds = new java.util.HashSet<>();
+        final java.util.Set<String> loadingReplyIds = new java.util.HashSet<>();
+
+        final Runnable[] populateRef = new Runnable[1];
+        final java.util.function.Consumer<YouTubeEngine.CommentItem> startReply = target -> {
+            replyTarget[0] = target;
+            String who = target.authorName.isEmpty() ? "@usuario" : target.authorName;
+            replyTargetTv.setText("Respondiendo a " + who);
+            replyBanner.setVisibility(View.VISIBLE);
+            et.setHint("Responder a " + who + "...");
+            et.requestFocus();
+            try {
+                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                    act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            } catch (Throwable ignored) { }
+        };
+
+        populateRef[0] = () -> {
             listCol.removeAllViews();
             if (loaded.isEmpty()) {
                 TextView empty = new TextView(act);
-                empty.setText("Sin comentarios cargados todavía.");
+                empty.setText("Sin comentarios cargados todavía. ¡Sé el primero en comentar!");
                 empty.setTextColor(YT_MUTED);
-                empty.setPadding(0, dp(16), 0, dp(16));
+                empty.setTextSize(13.5f);
+                empty.setPadding(0, dp(24), 0, dp(24));
                 listCol.addView(empty);
             } else {
                 for (YouTubeEngine.CommentItem c : loaded) {
-                    listCol.addView(commentRow(c));
+                    listCol.addView(commentRow(c, null, expandedIds, loadingReplyIds, startReply, populateRef[0]));
                 }
             }
         };
-        populate.run();
+        populateRef[0].run();
 
-        topPill.setOnClickListener(x -> { styleFilterPill(topPill, true); styleFilterPill(newPill, false); populate.run(); });
+        topPill.setOnClickListener(x -> {
+            styleFilterPill(topPill, true);
+            styleFilterPill(newPill, false);
+            loaded.clear();
+            loaded.addAll(originalOrder);
+            populateRef[0].run();
+        });
         newPill.setOnClickListener(x -> {
             styleFilterPill(topPill, false);
             styleFilterPill(newPill, true);
+            loaded.clear();
+            loaded.addAll(originalOrder);
             java.util.Collections.reverse(loaded);
-            populate.run();
+            populateRef[0].run();
         });
 
-        // Bottom composer ("Comenta...") with SVG send button
-        LinearLayout composer = new LinearLayout(act);
-        composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(dp(10), dp(4), dp(4), dp(4));
-        composer.setBackground(roundBg(YT_CHIP, dp(22)));
-        LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(-1, -2);
-        cmlp.topMargin = dp(10);
-        EditText et = new EditText(act);
-        et.setHint("Comenta...");
-        et.setHintTextColor(YT_MUTED);
-        et.setTextColor(YT_TEXT);
-        et.setTextSize(13.5f);
-        et.setBackground(null);
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        composer.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
         String createParams = d != null ? d.createCommentParams : "";
         composer.addView(svgIconBtn(R.drawable.ic_yt_send, "Enviar comentario", x -> {
             String txt = et.getText().toString().trim();
             if (txt.isEmpty()) return;
-            host.onRequireLogin("comentar en YouTube", () -> App.io.execute(() -> {
-                YouTubeEngine.CommentItem posted = YouTubeEngine.postComment(v.videoId, createParams, txt);
-                act.runOnUiThread(() -> {
-                    if (posted != null) {
-                        et.setText("");
-                        loaded.add(0, posted);
-                        populate.run();
-                        Toast.makeText(act, "Comentario publicado", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(act, "No se pudo publicar el comentario", Toast.LENGTH_SHORT).show();
+            final YouTubeEngine.CommentItem target = replyTarget[0];
+            host.onRequireLogin(target != null ? "responder en YouTube" : "comentar en YouTube", () -> App.io.execute(() -> {
+                YouTubeEngine.CommentItem posted;
+                if (target != null) {
+                    posted = YouTubeEngine.postCommentReply(target.createReplyParams, txt);
+                    if (posted == null) {
+                        // Graceful local echo only if InnerTube requires refreshed token? No — report failure clearly.
+                        act.runOnUiThread(() -> Toast.makeText(act, "No se pudo publicar la respuesta", Toast.LENGTH_SHORT).show());
+                        return;
                     }
-                });
+                    act.runOnUiThread(() -> {
+                        target.replies.add(posted);
+                        target.replyCount = Math.max(target.replyCount + 1, target.replies.size());
+                        target.repliesLoaded = true;
+                        expandedIds.add(commentKey(target));
+                        et.setText("");
+                        clearReplyTarget.run();
+                        populateRef[0].run();
+                        Toast.makeText(act, "Respuesta publicada", Toast.LENGTH_SHORT).show();
+                    });
+                } else {
+                    posted = YouTubeEngine.postComment(v.videoId, createParams, txt);
+                    act.runOnUiThread(() -> {
+                        if (posted != null) {
+                            et.setText("");
+                            loaded.add(0, posted);
+                            originalOrder.add(0, posted);
+                            populateRef[0].run();
+                            sv.smoothScrollTo(0, 0);
+                            Toast.makeText(act, "Comentario publicado", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(act, "No se pudo publicar el comentario", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
             }));
         }));
-        root.addView(composer, cmlp);
+        composerWrap.addView(composer, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(composerWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        dlgRef[0] = new AlertDialog.Builder(act).setView(root).create();
-        dlgRef[0].show();
+        commentsPanel.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        if (bodyScroll != null) bodyScroll.setVisibility(View.GONE);
+        commentsPanel.setVisibility(View.VISIBLE);
+        commentsPanel.bringToFront();
+
+        // If comments were empty and we have a continuation token, fetch them automatically
+        if (loaded.isEmpty() && d != null && !d.commentsContinuation.isEmpty()) {
+            App.io.execute(() -> {
+                YouTubeEngine.VideoDetail more = YouTubeEngine.fetchCommentsByContinuation(d.commentsContinuation);
+                if (more != null && !more.comments.isEmpty()) {
+                    act.runOnUiThread(() -> {
+                        if (!isCommentsOpen()) return;
+                        d.comments.addAll(more.comments);
+                        loaded.addAll(more.comments);
+                        originalOrder.addAll(more.comments);
+                        populateRef[0].run();
+                    });
+                }
+            });
+        }
     }
 
-    private LinearLayout commentRow(YouTubeEngine.CommentItem c) {
+    private String commentKey(YouTubeEngine.CommentItem c) {
+        if (c == null) return "";
+        if (c.commentId != null && !c.commentId.isEmpty()) return c.commentId;
+        return c.authorName + "|" + c.publishedText + "|" + c.text.hashCode();
+    }
+
+    private LinearLayout commentRow(YouTubeEngine.CommentItem c,
+                                    YouTubeEngine.CommentItem parentForReply,
+                                    java.util.Set<String> expandedIds,
+                                    java.util.Set<String> loadingReplyIds,
+                                    java.util.function.Consumer<YouTubeEngine.CommentItem> onReply,
+                                    Runnable refreshList) {
+        boolean isReply = parentForReply != null;
+        LinearLayout outer = new LinearLayout(act);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(0, dp(isReply ? 6 : 10), 0, dp(isReply ? 4 : 6));
+
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(8), 0, dp(10));
 
+        // Left column: avatar + optional curved thread connector line for replies
+        LinearLayout leftCol = new LinearLayout(act);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        leftCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        int avSize = dp(isReply ? 24 : 34);
         ImageView av = new ImageView(act);
         av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        av.setBackground(roundBg(YT_CHIP, dp(16)));
+        av.setBackground(roundBg(YT_CHIP, avSize / 2));
         av.setClipToOutline(true);
-        host.onLoadImage(av, c.authorAvatar, 80);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        alp.rightMargin = dp(10);
-        row.addView(av, alp);
+        av.setContentDescription("Avatar de " + (c.authorName.isEmpty() ? "usuario" : c.authorName));
+        host.onLoadImage(av, c.authorAvatar, 96);
+        leftCol.addView(av, new LinearLayout.LayoutParams(avSize, avSize));
 
+        boolean hasThread = !isReply && (c.replyCount > 0 || !c.replies.isEmpty() || !c.repliesContinuation.isEmpty());
+        if (hasThread) {
+            View threadLine = new View(act);
+            threadLine.setBackgroundColor(0xFF3A3A3A);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(1), 0, 1f);
+            tlp.topMargin = dp(6);
+            leftCol.addView(threadLine, tlp);
+        }
+        LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(dp(isReply ? 28 : 36), hasThread ? -1 : -2);
+        lclp.rightMargin = dp(10);
+        row.addView(leftCol, lclp);
+
+        // Right column: author header + text + Read more + Translate + Like/Dislike/Reply/Heart + replies
         LinearLayout txtCol = new LinearLayout(act);
         txtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView head = new TextView(act);
-        head.setText((c.authorName.isEmpty() ? "@usuario" : c.authorName)
-            + (c.publishedText.isEmpty() ? "" : " · " + c.publishedText));
-        head.setTextColor(YT_MUTED);
-        head.setTextSize(11.5f);
-        txtCol.addView(head);
 
-        TextView body = new TextView(act);
+        LinearLayout headRow = new LinearLayout(act);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        String handle = c.authorName.isEmpty() ? "@usuario" : c.authorName;
+        String metaTxt = handle
+            + (c.isVerified ? " ✓" : "")
+            + (c.publishedText.isEmpty() ? "" : " · " + c.publishedText)
+            + (c.isPinned ? " · Fijado" : "");
+        TextView head = new TextView(act);
+        head.setText(metaTxt);
+        head.setTextColor(c.isCreator ? 0xFFFFFFFF : YT_MUTED);
+        head.setTextSize(12f);
+        head.setSingleLine(true);
+        head.setEllipsize(TextUtils.TruncateAt.END);
+        if (c.isCreator) {
+            head.setPadding(dp(6), dp(1), dp(6), dp(1));
+            head.setBackground(roundBg(0xFF555555, dp(8)));
+        }
+        headRow.addView(head, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Overflow menu (...) for Copy / Translate
+        ImageView moreBtn = new ImageView(act);
+        moreBtn.setImageResource(R.drawable.ic_yt_more_vert);
+        moreBtn.setColorFilter(YT_MUTED);
+        moreBtn.setContentDescription("Opciones del comentario");
+        moreBtn.setPadding(dp(12), dp(8), dp(8), dp(8));
+        moreBtn.setMinimumWidth(dp(44));
+        moreBtn.setMinimumHeight(dp(36));
+        headRow.addView(moreBtn);
+        txtCol.addView(headRow);
+
+        // Comment text with Leer más toggle
+        final TextView body = new TextView(act);
         body.setText(c.text);
         body.setTextColor(YT_TEXT);
-        body.setTextSize(13.5f);
-        body.setPadding(0, dp(2), 0, dp(4));
+        body.setTextSize(14f);
+        body.setLineSpacing(dp(2), 1f);
+        body.setPadding(0, dp(2), 0, dp(2));
+        final boolean isLong = c.text.length() > 160 || c.text.contains("\n\n");
+        if (isLong) body.setMaxLines(4);
         txtCol.addView(body);
 
+        if (isLong) {
+            final boolean[] expandedText = {false};
+            TextView readMore = new TextView(act);
+            readMore.setText("Leer más");
+            readMore.setTextColor(YT_MUTED);
+            readMore.setTextSize(13f);
+            readMore.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            readMore.setPadding(0, dp(2), dp(12), dp(4));
+            readMore.setOnClickListener(x -> {
+                expandedText[0] = !expandedText[0];
+                body.setMaxLines(expandedText[0] ? Integer.MAX_VALUE : 4);
+                readMore.setText(expandedText[0] ? "Mostrar menos" : "Leer más");
+            });
+            txtCol.addView(readMore);
+        }
+
+        // Inline "Traducir al español" matching Screenshot 2
+        final String originalText = c.text;
+        final boolean[] translated = {false};
+        final String[] cachedTrans = {null};
+        TextView trTv = new TextView(act);
+        trTv.setText("Traducir al español");
+        trTv.setTextColor(YT_MUTED);
+        trTv.setTextSize(12.5f);
+        trTv.setPadding(0, dp(2), dp(12), dp(4));
+        Runnable doTranslate = () -> {
+            if (translated[0]) {
+                body.setText(originalText);
+                translated[0] = false;
+                trTv.setText("Traducir al español");
+                return;
+            }
+            if (cachedTrans[0] != null) {
+                body.setText(cachedTrans[0]);
+                translated[0] = true;
+                trTv.setText("Ver original");
+                return;
+            }
+            trTv.setText("Traduciendo...");
+            App.io.execute(() -> {
+                String res = TextTranslator.translate(originalText, "auto", "es");
+                act.runOnUiThread(() -> {
+                    if (res != null && !res.trim().isEmpty()) {
+                        cachedTrans[0] = res.trim();
+                        body.setText(cachedTrans[0]);
+                        translated[0] = true;
+                        trTv.setText("Ver original");
+                    } else {
+                        trTv.setText("Traducir al español");
+                        Toast.makeText(act, "No se pudo traducir el comentario", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
+        };
+        trTv.setOnClickListener(x -> doTranslate.run());
+        txtCol.addView(trTv);
+
+        moreBtn.setOnClickListener(x -> new AlertDialog.Builder(act)
+            .setItems(new String[]{"Traducir al español", "Copiar comentario", "Responder"}, (dlg, which) -> {
+                if (which == 0) doTranslate.run();
+                else if (which == 1) {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) act.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Comentario", c.text));
+                    Toast.makeText(act, "Copiado", Toast.LENGTH_SHORT).show();
+                } else {
+                    onReply.accept(isReply ? parentForReply : c);
+                }
+            }).show());
+
+        // Action row: Like + count | Dislike | Reply | Creator Heart
         LinearLayout meta = new LinearLayout(act);
         meta.setGravity(Gravity.CENTER_VERTICAL);
+        meta.setPadding(0, dp(2), 0, dp(2));
+
+        // Like button (min 48dp height touch target)
+        LinearLayout likeWrap = new LinearLayout(act);
+        likeWrap.setGravity(Gravity.CENTER_VERTICAL);
+        likeWrap.setMinimumHeight(dp(44));
+        likeWrap.setMinimumWidth(dp(48));
+        likeWrap.setPadding(0, dp(6), dp(14), dp(6));
         ImageView tu = new ImageView(act);
-        tu.setImageResource(R.drawable.ic_thumb_up_outline);
-        tu.setColorFilter(YT_MUTED);
-        meta.addView(tu, new LinearLayout.LayoutParams(dp(15), dp(15)));
         TextView lk = new TextView(act);
-        lk.setText(c.likesText.isEmpty() ? "" : (" " + c.likesText));
-        lk.setTextColor(YT_MUTED);
-        lk.setTextSize(11.5f);
-        lk.setPadding(0, 0, dp(14), 0);
-        meta.addView(lk);
+        lk.setTextSize(12f);
+        lk.setPadding(dp(5), 0, 0, 0);
+        likeWrap.addView(tu, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        likeWrap.addView(lk);
+
+        // Dislike button
+        LinearLayout disWrap = new LinearLayout(act);
+        disWrap.setGravity(Gravity.CENTER);
+        disWrap.setMinimumHeight(dp(44));
+        disWrap.setMinimumWidth(dp(44));
+        disWrap.setPadding(dp(6), dp(6), dp(10), dp(6));
         ImageView td = new ImageView(act);
-        td.setImageResource(R.drawable.ic_thumb_down_outline);
-        td.setColorFilter(YT_MUTED);
-        meta.addView(td, new LinearLayout.LayoutParams(dp(15), dp(15)));
-        if (c.replyCount > 0) {
-            TextView rep = new TextView(act);
-            rep.setText("   " + c.replyCount + " respuestas");
-            rep.setTextColor(0xFF3EA6FF);
-            rep.setTextSize(11.5f);
-            meta.addView(rep);
+        disWrap.addView(td, new LinearLayout.LayoutParams(dp(17), dp(17)));
+
+        Runnable refreshVotes = () -> {
+            tu.setImageResource(c.liked ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up_outline);
+            tu.setColorFilter(c.liked ? YT_TEXT : YT_MUTED);
+            lk.setText(c.likesText);
+            lk.setTextColor(c.liked ? YT_TEXT : YT_MUTED);
+            td.setImageResource(c.disliked ? R.drawable.ic_thumb_down_filled : R.drawable.ic_thumb_down_outline);
+            td.setColorFilter(c.disliked ? YT_TEXT : YT_MUTED);
+        };
+        refreshVotes.run();
+
+        likeWrap.setOnClickListener(x -> {
+            boolean wasLiked = c.liked;
+            c.liked = !wasLiked;
+            if (c.liked) {
+                c.disliked = false;
+                c.likesText = YouTubeEngine.formatLikesAfterToggle(c.likesText, 1);
+            } else {
+                c.likesText = YouTubeEngine.formatLikesAfterToggle(c.likesText, -1);
+            }
+            refreshVotes.run();
+            String params = c.liked ? c.likeActionParams : c.removeLikeActionParams;
+            if (!params.isEmpty() && YouTubeEngine.isLoggedIn()) {
+                App.io.execute(() -> YouTubeEngine.performCommentAction(params));
+            }
+        });
+        disWrap.setOnClickListener(x -> {
+            boolean wasDis = c.disliked;
+            if (c.liked) {
+                c.liked = false;
+                c.likesText = YouTubeEngine.formatLikesAfterToggle(c.likesText, -1);
+            }
+            c.disliked = !wasDis;
+            refreshVotes.run();
+            if (c.disliked && !c.dislikeActionParams.isEmpty() && YouTubeEngine.isLoggedIn()) {
+                App.io.execute(() -> YouTubeEngine.performCommentAction(c.dislikeActionParams));
+            }
+        });
+        meta.addView(likeWrap);
+        meta.addView(disWrap);
+
+        // Reply icon button
+        LinearLayout replyBtn = new LinearLayout(act);
+        replyBtn.setGravity(Gravity.CENTER_VERTICAL);
+        replyBtn.setMinimumHeight(dp(44));
+        replyBtn.setMinimumWidth(dp(44));
+        replyBtn.setPadding(dp(8), dp(6), dp(12), dp(6));
+        ImageView rIv = new ImageView(act);
+        rIv.setImageResource(R.drawable.ic_yt_comment);
+        rIv.setColorFilter(YT_MUTED);
+        rIv.setContentDescription("Responder comentario");
+        replyBtn.addView(rIv, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        replyBtn.setOnClickListener(x -> onReply.accept(isReply ? parentForReply : c));
+        meta.addView(replyBtn);
+
+        if (c.isHearted) {
+            ImageView ht = new ImageView(act);
+            ht.setImageResource(R.drawable.ic_heart);
+            ht.setColorFilter(YT_RED);
+            ht.setContentDescription("Me encanta del creador");
+            LinearLayout.LayoutParams htp = new LinearLayout.LayoutParams(dp(15), dp(15));
+            htp.leftMargin = dp(4);
+            meta.addView(ht, htp);
         }
         txtCol.addView(meta);
+
+        // Expandable replies section (only on top-level comments)
+        String key = commentKey(c);
+        boolean isExpanded = expandedIds.contains(key);
+        boolean isLoading = loadingReplyIds.contains(key);
+        int shownReplyTotal = Math.max(c.replyCount, c.replies.size());
+        if (!isReply && (shownReplyTotal > 0 || !c.repliesContinuation.isEmpty())) {
+            TextView repToggle = new TextView(act);
+            String label = isLoading
+                ? "Cargando respuestas..."
+                : (isExpanded
+                    ? "Ocultar respuestas ⌃"
+                    : (shownReplyTotal == 1 ? "1 respuesta ⌄" : (shownReplyTotal + " respuestas ⌄")));
+            repToggle.setText(label);
+            repToggle.setTextColor(0xFF3EA6FF);
+            repToggle.setTextSize(13f);
+            repToggle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            repToggle.setMinimumHeight(dp(40));
+            repToggle.setGravity(Gravity.CENTER_VERTICAL);
+            repToggle.setPadding(0, dp(2), dp(12), dp(4));
+            repToggle.setOnClickListener(x -> {
+                if (loadingReplyIds.contains(key)) return;
+                if (expandedIds.contains(key)) {
+                    expandedIds.remove(key);
+                    refreshList.run();
+                    return;
+                }
+                expandedIds.add(key);
+                if (!c.repliesLoaded && !c.repliesContinuation.isEmpty()) {
+                    loadingReplyIds.add(key);
+                    refreshList.run();
+                    App.io.execute(() -> {
+                        List<YouTubeEngine.CommentItem> fetched = YouTubeEngine.fetchAllCommentReplies(c.repliesContinuation, 5);
+                        act.runOnUiThread(() -> {
+                            loadingReplyIds.remove(key);
+                            c.repliesLoaded = true;
+                            for (YouTubeEngine.CommentItem r : fetched) {
+                                boolean dup = false;
+                                for (YouTubeEngine.CommentItem ex : c.replies) {
+                                    if (!r.commentId.isEmpty() && r.commentId.equals(ex.commentId)) { dup = true; break; }
+                                }
+                                if (!dup) c.replies.add(r);
+                            }
+                            if (c.replies.size() > c.replyCount) c.replyCount = c.replies.size();
+                            refreshList.run();
+                        });
+                    });
+                } else {
+                    refreshList.run();
+                }
+            });
+            txtCol.addView(repToggle);
+
+            if (isExpanded && !c.replies.isEmpty()) {
+                LinearLayout repliesCol = new LinearLayout(act);
+                repliesCol.setOrientation(LinearLayout.VERTICAL);
+                repliesCol.setPadding(0, dp(2), 0, dp(4));
+                for (YouTubeEngine.CommentItem rep : c.replies) {
+                    repliesCol.addView(commentRow(rep, c, expandedIds, loadingReplyIds, onReply, refreshList));
+                }
+                txtCol.addView(repliesCol);
+            } else if (isExpanded && !isLoading && c.replies.isEmpty()) {
+                TextView noneRep = new TextView(act);
+                noneRep.setText("No hay más respuestas disponibles.");
+                noneRep.setTextColor(YT_MUTED);
+                noneRep.setTextSize(12f);
+                noneRep.setPadding(0, dp(2), 0, dp(6));
+                txtCol.addView(noneRep);
+            }
+        }
+
         row.addView(txtCol, new LinearLayout.LayoutParams(0, -2, 1f));
-        return row;
+        outer.addView(row);
+        return outer;
     }
 
     void minimize() {
         if (!active) return;
+        hideCommentsPanel();
         expanded = false;
         fullWrap.setVisibility(View.GONE);
         miniCard.setVisibility(View.VISIBLE);
@@ -1067,6 +1502,7 @@ final class YouTubeWatchOverlay {
         watchGen++;
         active = false;
         expanded = false;
+        hideCommentsPanel();
         ui.removeCallbacksAndMessages(null);
         stopExoOnly();
         fullWrap.setVisibility(View.GONE);

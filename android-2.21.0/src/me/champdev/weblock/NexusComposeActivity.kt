@@ -117,6 +117,48 @@ class NexusComposeActivity : ComponentActivity() {
         }
     }
 
+    private var activeFloatingActionMode: android.view.ActionMode? = null
+
+    override fun onActionModeStarted(mode: android.view.ActionMode?) {
+        if (mode != null && mode.type == android.view.ActionMode.TYPE_FLOATING) {
+            val prev = activeFloatingActionMode
+            if (prev != null && prev !== mode) {
+                activeFloatingActionMode = null
+                runCatching { prev.finish() }
+            }
+            activeFloatingActionMode = mode
+        }
+        super.onActionModeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: android.view.ActionMode?) {
+        if (mode === activeFloatingActionMode) {
+            activeFloatingActionMode = null
+        }
+        super.onActionModeFinished(mode)
+    }
+
+    private fun dismissFloatingActionMode() {
+        val mode = activeFloatingActionMode ?: return
+        activeFloatingActionMode = null
+        runCatching { mode.finish() }
+    }
+
+    override fun finish() {
+        dismissFloatingActionMode()
+        super.finish()
+    }
+
+    override fun onPause() {
+        dismissFloatingActionMode()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        dismissFloatingActionMode()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshAll()
@@ -405,6 +447,8 @@ private fun NexusComposeShell(
                         onSignIn = viewModel::signInVip,
                         onSignUp = viewModel::signUpVip,
                         onSignOut = viewModel::signOutVip,
+                        onSwitchAccount = viewModel::switchAccount,
+                        onRemoveAccount = viewModel::removeAccount,
                         onVerifyPayment = viewModel::verifyUsdtPayment,
                         onUpdateProfile = viewModel::updatePublicProfile,
                         onAdminLoadProfiles = viewModel::adminLoadProfiles,

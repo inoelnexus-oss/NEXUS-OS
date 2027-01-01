@@ -341,7 +341,9 @@ public class TitleActivity extends Home {
     }
 
     @Override protected void onPause() {
-        if (col != null) col.removeCallbacks(torrentTick);
+        if (col != null) {
+            col.removeCallbacks(torrentTick);
+        }
         if (trailerExo != null) {
             try { trailerExo.setPlayWhenReady(false); } catch (Throwable ignored) { }
         }
@@ -791,6 +793,7 @@ public class TitleActivity extends Home {
                 v -> AddonPlayHelper.showStreamsForTitle(this, t, e.season, e.number));
             focusable(epAddons, dp(16));
             row.addView(epAddons);
+
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
             rp.bottomMargin = dp(8);
             row.setLayoutParams(rp);
@@ -1167,16 +1170,27 @@ public class TitleActivity extends Home {
         });
     }
 
+    private void destroyTrailerWeb() {
+        WebView dead = trailerWeb;
+        trailerWeb = null;
+        if (dead == null) return;
+        try {
+            dead.stopLoading();
+            dead.setWebViewClient(new WebActivity.SafeEmptyWebViewClient());
+            dead.setWebChromeClient(null);
+            android.view.ViewParent p = dead.getParent();
+            if (p instanceof android.view.ViewGroup) ((android.view.ViewGroup) p).removeView(dead);
+            dead.destroy();
+        } catch (Throwable ignored) { }
+    }
+
     private void loadInlineTrailerWebFallback(FrameLayout stage, ProgressBar spin, String cleanId) {
         if (trailerExo != null) {
             try { trailerExo.release(); } catch (Throwable ignored) { }
             trailerExo = null;
         }
         try {
-            if (trailerWeb != null) {
-                try { trailerWeb.destroy(); } catch (Throwable ignored) { }
-                trailerWeb = null;
-            }
+            destroyTrailerWeb();
             WebView wv = new WebView(new android.view.ContextThemeWrapper(getApplicationContext(), R.style.AppTheme));
             WebSettings ws = wv.getSettings();
             ws.setJavaScriptEnabled(true);
@@ -1186,6 +1200,12 @@ public class TitleActivity extends Home {
             wv.setWebViewClient(new WebViewClient() {
                 @Override public void onPageFinished(WebView view, String url) {
                     spin.setVisibility(View.GONE);
+                }
+                @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    if (view == trailerWeb) destroyTrailerWeb();
+                    spin.setVisibility(View.GONE);
+                    if (inlineTrailerBox != null) inlineTrailerBox.setVisibility(View.GONE);
+                    return true;
                 }
             });
             stage.addView(wv, 0, new FrameLayout.LayoutParams(-1, -1));
@@ -1236,13 +1256,7 @@ public class TitleActivity extends Home {
             try { trailerExo.release(); } catch (Throwable ignored) { }
             trailerExo = null;
         }
-        if (trailerWeb != null) {
-            try {
-                trailerWeb.stopLoading();
-                trailerWeb.destroy();
-            } catch (Throwable ignored) { }
-            trailerWeb = null;
-        }
+        destroyTrailerWeb();
         if (inlineTrailerBox != null) {
             inlineTrailerBox.removeAllViews();
             inlineTrailerBox.setVisibility(View.GONE);

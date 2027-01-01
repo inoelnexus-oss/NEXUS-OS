@@ -138,6 +138,7 @@ final class Downloads {
     static final class Item {
         String id, name, url, audioUrl = "", headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "", infoHash = "", category = "";
         String ytVideoId = "", audioTrackId = "", audioTrackLocale = "", audioTrackType = "", audioTrackLabel = "";
+        String episodeKey = "";
         long total, done, created;
         int segs, segDone, episodeHint;
         int asegs, aSegDone;
@@ -259,6 +260,7 @@ final class Downloads {
                     it.audioTrackLocale = o.optString("audioTrackLocale", "");
                     it.audioTrackType = o.optString("audioTrackType", "");
                     it.audioTrackLabel = o.optString("audioTrackLabel", "");
+                    it.episodeKey = o.optString("episodeKey", "");
                     if (it.active()) it.status = "paused";
                     items.add(it);
                 }
@@ -295,7 +297,8 @@ final class Downloads {
                     .put("audioTrackId", it.audioTrackId == null ? "" : it.audioTrackId)
                     .put("audioTrackLocale", it.audioTrackLocale == null ? "" : it.audioTrackLocale)
                     .put("audioTrackType", it.audioTrackType == null ? "" : it.audioTrackType)
-                    .put("audioTrackLabel", it.audioTrackLabel == null ? "" : it.audioTrackLabel));
+                    .put("audioTrackLabel", it.audioTrackLabel == null ? "" : it.audioTrackLabel)
+                    .put("episodeKey", it.episodeKey == null ? "" : it.episodeKey));
             }
         } catch (JSONException ignored) { }
         App.prefs.edit().putString("downloads", a.toString()).apply();
@@ -691,6 +694,62 @@ final class Downloads {
         return it;
     }
 
+    /** Enqueues a direct episode download tagged with episodeKey so episode rows can track live state. */
+    static Item enqueueWithEpisodeKey(String episodeKey, String url, String headers, String name, boolean dash, Plan plan) {
+        Item it = enqueue(url, headers, name, dash, plan);
+        if (episodeKey != null && !episodeKey.trim().isEmpty()) {
+            it.episodeKey = episodeKey.trim();
+            save();
+        }
+        return it;
+    }
+
+    /** Returns the most recent download item matching episodeKey, or null. */
+    static Item findByEpisodeKey(String episodeKey) {
+        if (episodeKey == null || episodeKey.trim().isEmpty()) return null;
+        String k = episodeKey.trim();
+        for (Item it : list()) {
+            if (k.equals(it.episodeKey)) return it;
+        }
+        return null;
+    }
+
+    /** Pauses all running or queued downloads (used by notification Cancel action). */
+    static void pauseAll() {
+        boolean changed = false;
+        for (Item it : list()) {
+            if (it.status.equals("running") || it.status.equals("queued")) {
+                it.stop = true;
+                if (it.status.equals("queued")) it.status = "paused";
+                changed = true;
+            }
+        }
+        if (changed) {
+            version++;
+            save();
+        }
+    }
+
+    /** Fetches a manifest body using Downloads.connect() so Referer/Origin/User-Agent/Cookie headers match. */
+    static String fetchManifestText(String url, String headersJson) {
+        if (url == null || url.trim().isEmpty()) return null;
+        Item look = new Item();
+        look.url = url.trim();
+        look.headers = (headersJson == null || headersJson.isEmpty()) ? "{}" : headersJson;
+        HttpURLConnection c = null;
+        try {
+            c = connect(look, look.url, -1, -1);
+            int code = c.getResponseCode();
+            if (code != 200 && code != 206) return null;
+            byte[] data = readHead(c, 512 * 1024);
+            return new String(data, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Queues a dual-stream (separate HD video + M4A/Opus audio) download and muxes them into one MP4/WebM file. */
     static Item enqueueAv(String videoUrl, String audioUrl, String headers, String name, int height, String ext) {
         if (audioUrl == null || audioUrl.isEmpty()) {
@@ -962,6 +1021,7 @@ final class Downloads {
             Log.w(TAG, it.name, e);
             it.status = "failed";
             it.error = String.valueOf(e.getMessage());
+            DownloadService.failed(it.name, it.error);
         } finally {
             it.speed = 0;
             it.conns = 0;
@@ -1392,7 +1452,9 @@ final class Downloads {
         it.asegs = aUrls.size();
 
         File vfile = tmp(it, "v");
+        File afile = tmp(it, "a");
         Sink vsink = aUrls.isEmpty() ? Sink.open(it) : Sink.open(vfile);
+        Sink asink = aUrls.isEmpty() ? null : Sink.open(afile);
         int conns = connections();
         ExecutorService pool = Executors.newFixedThreadPool(conns);
         try {
@@ -1403,6 +1465,32 @@ final class Downloads {
                 it.done = 0L;
             }
             long pos = it.segDone > 0 && vSize > 0 ? vSize : 0L;
+
+            long aSize = 0L;
+            if (asink != null) {
+                try { aSize = asink.ch.size(); } catch (IOException ignored) { }
+                if (it.aSegDone > 0 && aSize <= 0L) {
+                    it.aSegDone = 0;
+                    it.aDone = 0L;
+                }
+            }
+            long apos = it.aSegDone > 0 && aSize > 0L ? aSize : 0L;
+
+            Future<Exception> directAudioTask = null;
+            if (asink != null && dp.audio != null && !dp.audio.directUrl.isEmpty() && aUrls.size() == 1 && it.aSegDone == 0) {
+                final Sink audioSinkRef = asink;
+                final String audioUrlRef = dp.audio.directUrl;
+                directAudioTask = pool.submit(() -> {
+                    try {
+                        downloadSingleToSink(it, audioUrlRef, audioSinkRef, false);
+                        it.aSegDone = 1;
+                        return null;
+                    } catch (Exception ex) {
+                        return ex;
+                    }
+                });
+            }
+
             if (!dp.video.directUrl.isEmpty() && vUrls.size() == 1) {
                 if (it.segDone == 0 || vSize <= 0L) {
                     downloadSingleToSink(it, dp.video.directUrl, vsink, true);
@@ -1410,67 +1498,66 @@ final class Downloads {
                 }
             } else {
                 ArrayDeque<Future<byte[]>> ahead = new ArrayDeque<>();
+                ArrayDeque<Future<byte[]>> audioAhead = new ArrayDeque<>();
                 int next = Math.max(0, Math.min(it.segDone, vUrls.size()));
+                int nextA = directAudioTask != null ? aUrls.size() : Math.max(0, Math.min(it.aSegDone, aUrls.size()));
                 if (next == 0) { pos = 0L; it.done = 0L; it.segDone = 0; }
+                if (directAudioTask == null && nextA == 0 && asink != null) { apos = 0L; it.aDone = 0L; it.aSegDone = 0; }
                 int depth = conns * 3;
                 it.conns = conns;
-                while (next < vUrls.size() || !ahead.isEmpty()) {
+                while (next < vUrls.size() || !ahead.isEmpty() || (asink != null && directAudioTask == null && (nextA < aUrls.size() || !audioAhead.isEmpty()))) {
                     if (it.stop) throw new Stopped();
                     while (next < vUrls.size() && ahead.size() < depth) {
                         final String su = vUrls.get(next++);
                         ahead.add(pool.submit(() -> get(it, su)));
                     }
-                    byte[] data;
-                    try { data = ahead.poll().get(); }
-                    catch (ExecutionException e) {
-                        if (it.stop) throw new Stopped();
-                        throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+                    // Keep audio segments slightly ahead of video so partial playback (e.g. 50%) always has audio
+                    if (asink != null && directAudioTask == null) {
+                        double vFrac = (double) next / Math.max(1, vUrls.size());
+                        while (nextA < aUrls.size() && audioAhead.size() < Math.max(2, conns)
+                            && (((double) nextA / Math.max(1, aUrls.size())) <= vFrac + 0.08 || next >= vUrls.size())) {
+                            final String asu = aUrls.get(nextA++);
+                            audioAhead.add(pool.submit(() -> get(it, asu)));
+                        }
                     }
-                    Sink.write(vsink.ch, ByteBuffer.wrap(data), pos);
-                    pos += data.length;
-                    it.done = pos;
-                    it.segDone++;
-                    it.total = Math.max(it.done + it.aDone, it.done * it.segs / Math.max(1, it.segDone));
+                    if (!ahead.isEmpty()) {
+                        byte[] data;
+                        try { data = ahead.poll().get(); }
+                        catch (ExecutionException e) {
+                            if (it.stop) throw new Stopped();
+                            throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+                        }
+                        Sink.write(vsink.ch, ByteBuffer.wrap(data), pos);
+                        pos += data.length;
+                        it.done = pos;
+                        it.segDone++;
+                        it.total = Math.max(it.done + it.aDone, it.done * it.segs / Math.max(1, it.segDone));
+                    }
+                    while (asink != null && !audioAhead.isEmpty() && (ahead.isEmpty() || audioAhead.peek().isDone())) {
+                        byte[] adata;
+                        try { adata = audioAhead.poll().get(); }
+                        catch (ExecutionException e) {
+                            if (it.stop) throw new Stopped();
+                            throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+                        }
+                        Sink.write(asink.ch, ByteBuffer.wrap(adata), apos);
+                        apos += adata.length;
+                        it.aDone = apos;
+                        it.aSegDone++;
+                    }
                 }
             }
-            if (!aUrls.isEmpty()) {
-                File afile = tmp(it, "a");
-                Sink asink = Sink.open(afile);
-                try {
-                    if (!dp.audio.directUrl.isEmpty() && aUrls.size() == 1) {
-                        if (it.aSegDone == 0) {
-                            downloadSingleToSink(it, dp.audio.directUrl, asink, false);
-                            it.aSegDone = 1;
-                        }
-                    } else {
-                        long apos = it.aSegDone > 0 && it.aDone > 0 ? it.aDone : 0L;
-                        int next = Math.max(0, Math.min(it.aSegDone, aUrls.size()));
-                        if (next == 0) { apos = 0L; it.aDone = 0L; it.aSegDone = 0; }
-                        ArrayDeque<Future<byte[]>> ahead = new ArrayDeque<>();
-                        int depth = conns * 3;
-                        while (next < aUrls.size() || !ahead.isEmpty()) {
-                            if (it.stop) throw new Stopped();
-                            while (next < aUrls.size() && ahead.size() < depth) {
-                                final String su = aUrls.get(next++);
-                                ahead.add(pool.submit(() -> get(it, su)));
-                            }
-                            byte[] data;
-                            try { data = ahead.poll().get(); }
-                            catch (ExecutionException e) {
-                                if (it.stop) throw new Stopped();
-                                throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
-                            }
-                            Sink.write(asink.ch, ByteBuffer.wrap(data), apos);
-                            apos += data.length;
-                            it.aDone = apos;
-                            it.aSegDone++;
-                        }
-                    }
-                    asink.finish();
-                } finally {
-                    try { asink.ch.force(false); } catch (IOException ignored) { }
-                    asink.close();
-                }
+
+            if (directAudioTask != null) {
+                Exception audioErr = directAudioTask.get();
+                if (audioErr != null) throw audioErr;
+            }
+
+            if (asink != null) {
+                asink.finish();
+                try { asink.ch.force(false); } catch (IOException ignored) { }
+                asink.close();
+                asink = null;
                 it.total = it.done + it.aDone;
                 try {
                     merge(it, vfile, afile);
@@ -1482,11 +1569,16 @@ final class Downloads {
                 }
                 vfile.delete();
                 afile.delete();
+                tmp(it, "partial.mp4").delete();
             } else {
                 vsink.finish();
             }
         } finally {
             pool.shutdownNow();
+            if (asink != null) {
+                try { asink.ch.force(false); } catch (IOException ignored) { }
+                asink.close();
+            }
             try { vsink.ch.force(false); } catch (IOException ignored) { }
             vsink.close();
             try { save(); } catch (Throwable ignored) { }
@@ -1501,15 +1593,37 @@ final class Downloads {
         }
         File vfile = tmp(it, "v"), afile = tmp(it, "a");
         Sink vsink = Sink.open(vfile), asink = Sink.open(afile);
+        final Throwable[] audioFailure = new Throwable[1];
+        final long[] audioLength = new long[]{0L};
+        Thread audioThread = new Thread(() -> {
+            try {
+                // Download audio contiguously from byte 0 alongside video so partial playback (e.g. 50%) always includes audio.
+                downloadSingleToSink(it, it.audioUrl, asink, false);
+                audioLength[0] = it.aDone;
+            } catch (Throwable t) {
+                audioFailure[0] = t;
+            }
+        }, "nexus-av-audio-" + it.id);
         try {
+            audioThread.start();
             long vLen = downloadTempParallelOrSingle(it, it.url, vsink, true);
-            long aLen = downloadTempParallelOrSingle(it, it.audioUrl, asink, false);
+            audioThread.join();
+            if (it.stop) throw new Stopped();
+            if (audioFailure[0] != null) {
+                if (audioFailure[0] instanceof Exception) throw (Exception) audioFailure[0];
+                throw new IOException(String.valueOf(audioFailure[0]));
+            }
+            long aLen = audioLength[0] > 0L ? audioLength[0] : it.aDone;
             it.done = vLen;
             it.aDone = aLen;
             it.total = vLen + aLen;
             vsink.finish();
             asink.finish();
         } finally {
+            if (audioThread.isAlive()) {
+                try { audioThread.interrupt(); } catch (Throwable ignored) { }
+                try { audioThread.join(1500); } catch (InterruptedException ignored) { }
+            }
             vsink.close();
             asink.close();
         }
@@ -1536,6 +1650,7 @@ final class Downloads {
         }
         vfile.delete();
         afile.delete();
+        tmp(it, "partial.mp4").delete();
     }
 
     private static void copyTempToOutput(Item it, File srcFile) throws IOException {
@@ -2126,6 +2241,10 @@ final class Downloads {
     }
 
     private static void muxFiles(File video, File audio, java.io.FileDescriptor outFd, boolean webm, Item checkStop) throws Exception {
+        muxFiles(video, audio, outFd, webm, checkStop, false);
+    }
+
+    private static void muxFiles(File video, File audio, java.io.FileDescriptor outFd, boolean webm, Item checkStop, boolean allowPartial) throws Exception {
         MediaExtractor v = new MediaExtractor(), a = audio != null && audio.exists() && audio.length() > 0 ? new MediaExtractor() : null;
         MediaMuxer mux = null;
         boolean started = false;
@@ -2178,7 +2297,17 @@ final class Downloads {
                 boolean pic = as < 0 || (vs >= 0 && vs <= as);
                 MediaExtractor e = pic ? v : a;
                 buf.clear();
-                int n = e.readSampleData(buf, 0);
+                int n;
+                try {
+                    n = e.readSampleData(buf, 0);
+                } catch (Throwable readErr) {
+                    if (allowPartial) {
+                        if (pic) break;
+                        hasAudio = false;
+                        continue;
+                    }
+                    throw readErr;
+                }
                 if (n < 0) {
                     if (pic) break;
                     hasAudio = false;
@@ -2186,7 +2315,16 @@ final class Downloads {
                 }
                 long pts = Math.max(0L, e.getSampleTime() - base);
                 info.set(0, n, pts, (e.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0 ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
-                mux.writeSampleData(pic ? vi : ai, buf, info);
+                try {
+                    mux.writeSampleData(pic ? vi : ai, buf, info);
+                } catch (Throwable writeErr) {
+                    if (allowPartial) {
+                        if (pic) break;
+                        hasAudio = false;
+                        continue;
+                    }
+                    throw writeErr;
+                }
                 e.advance();
             }
             mux.stop();
@@ -2858,7 +2996,7 @@ final class Downloads {
                 File partial = tmp(it, "partial.mp4");
                 try (Sink ps = Sink.open(partial)) {
                     ps.ch.truncate(0);
-                    muxFiles(v, a, ps.fd(), "webm".equalsIgnoreCase(it.ext), null);
+                    muxFiles(v, a, ps.fd(), "webm".equalsIgnoreCase(it.ext), null, true);
                     if (partial.exists() && partial.length() >= 8192) {
                         return Uri.fromFile(partial).toString();
                     }

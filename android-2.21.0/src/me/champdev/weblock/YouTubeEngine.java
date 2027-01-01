@@ -184,12 +184,18 @@ final class YouTubeEngine {
         String text = "";
         String likesText = "";
         boolean liked;
+        boolean disliked;
         boolean isPinned;
         boolean isHearted;
         boolean isCreator;
+        boolean isVerified;
         int replyCount;
         String createReplyParams = "";
+        String likeActionParams = "";
+        String dislikeActionParams = "";
+        String removeLikeActionParams = "";
         String repliesContinuation = "";
+        boolean repliesLoaded;
         final List<CommentItem> replies = new ArrayList<>();
     }
 
@@ -1438,6 +1444,50 @@ final class YouTubeEngine {
     static List<CommentItem> fetchCommentReplies(String repliesContinuation) {
         VideoDetail tmp = fetchCommentsByContinuation(repliesContinuation);
         return tmp.comments;
+    }
+
+    /** Fetches all reply pages for a comment thread (up to maxPages) with deduplication. */
+    static List<CommentItem> fetchAllCommentReplies(String repliesContinuation, int maxPages) {
+        List<CommentItem> all = new ArrayList<>();
+        String tok = repliesContinuation == null ? "" : repliesContinuation.trim();
+        int limit = Math.max(1, Math.min(maxPages, 8));
+        for (int p = 0; p < limit && !tok.isEmpty(); p++) {
+            VideoDetail page = fetchCommentsByContinuation(tok);
+            if (page.comments.isEmpty()) break;
+            for (CommentItem r : page.comments) addCommentUnique(all, r);
+            String next = page.commentsContinuation == null ? "" : page.commentsContinuation.trim();
+            if (next.isEmpty() || next.equals(tok)) break;
+            tok = next;
+        }
+        return all;
+    }
+
+    /** Performs comment like/dislike/remove-like via InnerTube when logged in and action params exist. */
+    static boolean performCommentAction(String actionParams) {
+        if (!isLoggedIn() || actionParams == null || actionParams.trim().isEmpty()) return false;
+        try {
+            JSONArray actions = new JSONArray().put(actionParams.trim());
+            JSONObject body = new JSONObject()
+                .put("context", webContext(defaultRegionCode()))
+                .put("actions", actions);
+            JSONObject r = postInnerTube("comment/perform_comment_action", body, true, DESKTOP_UA, null);
+            return r != null && !r.has("error");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Adjusts simple integer comment like counts when toggling a like locally. */
+    static String formatLikesAfterToggle(String currentText, int delta) {
+        String raw = currentText == null ? "" : currentText.trim();
+        if (raw.isEmpty()) return delta > 0 ? String.valueOf(delta) : "";
+        if (!raw.matches("\\d+")) return raw; // keep compact strings like "1.2K" intact
+        try {
+            long val = Long.parseLong(raw) + delta;
+            return val <= 0L ? "" : String.valueOf(val);
+        } catch (Exception ignored) {
+            return raw;
+        }
     }
 
     static boolean likeVideo(String videoId, String mode) {
@@ -4252,13 +4302,37 @@ final class YouTubeEngine {
         c.likesText = readRunsText(cr.opt("voteCount"));
         if (c.likesText.isEmpty()) c.likesText = String.valueOf(cr.optInt("likeCount", 0));
         c.liked = "LIKE".equals(cr.optString("voteStatus", ""));
+        c.disliked = "DISLIKE".equals(cr.optString("voteStatus", ""));
         c.isCreator = cr.optBoolean("authorIsChannelOwner", false);
+        JSONArray badges = cr.optJSONArray("authorBadges");
+        if (badges != null && badges.length() > 0) c.isVerified = true;
         c.replyCount = cr.optInt("replyCount", 0);
         c.isPinned = cr.has("pinnedCommentBadge") || readRunsText(cr.opt("pinnedCommentBadge")).length() > 0;
         JSONObject actionBar = cr.optJSONObject("actionButtons");
         if (actionBar != null) {
             JSONObject chBtn = findFirstObject(actionBar, "creatorHeartRenderer");
             if (chBtn != null) c.isHearted = chBtn.optBoolean("isHearted", false);
+            JSONObject likeBtnObj = findFirstObject(actionBar, "likeButton");
+            if (likeBtnObj != null) {
+                c.likeActionParams = extractPerformActionParam(likeBtnObj.optJSONObject("serviceEndpoint"));
+                if (c.likeActionParams.isEmpty()) {
+                    JSONObject toggle = findFirstObject(likeBtnObj, "toggleButtonRenderer");
+                    if (toggle != null) {
+                        c.likeActionParams = extractPerformActionParam(toggle.optJSONObject("defaultServiceEndpoint"));
+                        c.removeLikeActionParams = extractPerformActionParam(toggle.optJSONObject("toggledServiceEndpoint"));
+                    }
+                }
+            }
+            JSONObject dislikeBtnObj = findFirstObject(actionBar, "dislikeButton");
+            if (dislikeBtnObj != null) {
+                c.dislikeActionParams = extractPerformActionParam(dislikeBtnObj.optJSONObject("serviceEndpoint"));
+                if (c.dislikeActionParams.isEmpty()) {
+                    JSONObject toggle = findFirstObject(dislikeBtnObj, "toggleButtonRenderer");
+                    if (toggle != null) {
+                        c.dislikeActionParams = extractPerformActionParam(toggle.optJSONObject("defaultServiceEndpoint"));
+                    }
+                }
+            }
             JSONObject rep = findFirstObject(actionBar, "createCommentReplyEndpoint");
             if (rep != null) c.createReplyParams = rep.optString("createReplyParams", "");
             if (c.createReplyParams.isEmpty()) {
@@ -4270,6 +4344,17 @@ final class YouTubeEngine {
             }
         }
         return c.text.isEmpty() ? null : c;
+    }
+
+    private static String extractPerformActionParam(JSONObject serviceEndpoint) {
+        if (serviceEndpoint == null) return "";
+        JSONObject p = serviceEndpoint.optJSONObject("performCommentActionEndpoint");
+        if (p == null) return "";
+        String action = p.optString("action", "");
+        if (!action.isEmpty()) return action;
+        JSONArray arr = p.optJSONArray("actions");
+        if (arr != null && arr.length() > 0) return arr.optString(0, "");
+        return "";
     }
 
     private static CommentItem parseCommentViewModel(JSONObject vm, Map<String, JSONObject> entityComments, Map<String, JSONObject> toolbars) {
@@ -4303,6 +4388,7 @@ final class YouTubeEngine {
             c.authorChannelId = author.optString("channelId", "");
             c.authorAvatar = author.optString("avatarThumbnailUrl", "");
             c.isCreator = author.optBoolean("isCreator", false);
+            c.isVerified = author.optBoolean("isVerified", false) || author.optBoolean("isVerifiedArtist", false);
         }
         JSONObject toolbar = payload.optJSONObject("toolbar");
         if (toolbar != null) {
@@ -4319,7 +4405,16 @@ final class YouTubeEngine {
         JSONObject tbState = !tbKey.isEmpty() ? toolbars.get(tbKey) : null;
         if (tbState != null) {
             if ("HEART_STATE_HEARTED".equals(tbState.optString("heartState", ""))) c.isHearted = true;
-            if ("TOOLBAR_LIKE_STATE_LIKED".equals(tbState.optString("likeState", ""))) c.liked = true;
+            String ls = tbState.optString("likeState", "");
+            if ("TOOLBAR_LIKE_STATE_LIKED".equals(ls)) c.liked = true;
+            if ("TOOLBAR_LIKE_STATE_DISLIKED".equals(ls)) c.disliked = true;
+        }
+        if (vm != null && c.likeActionParams.isEmpty()) {
+            try {
+                Matcher lm = Pattern.compile("\"performCommentActionEndpoint\"\\s*:\\s*\\{[^}]*\"action\"\\s*:\\s*\"([^\"]+)\"").matcher(payload.toString());
+                if (lm.find()) c.likeActionParams = lm.group(1);
+                if (lm.find()) c.dislikeActionParams = lm.group(1);
+            } catch (Exception ignored) { }
         }
         if (vm != null && vm.has("pinnedText")) {
             String pt = vm.optString("pinnedText", "");

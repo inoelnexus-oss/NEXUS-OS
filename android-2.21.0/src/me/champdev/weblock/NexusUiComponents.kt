@@ -55,39 +55,134 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 
 /**
- * Visible focus ring + subtle lift for Android TV D-Pad and remote navigation.
+ * Visible focus/hover ring + smooth spring scale & elevation lift for Android TV D-Pad,
+ * remote navigation, and mouse/trackpad hover.
  */
 fun Modifier.nexusTvFocusBorder(
     shape: Shape = RoundedCornerShape(12.dp),
     focusColor: Color = Color(0xFF38BDF8),
     focusedBorderWidth: Dp = 2.5.dp,
-    focusedScale: Float = 1.03f,
+    focusedScale: Float = 1.035f,
+    focusedElevation: Dp = 8.dp,
     matchChildFocus: Boolean = false
 ): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
+    val active = focused || hovered
     val scale by animateFloatAsState(
-        targetValue = if (focused) focusedScale else 1f,
+        targetValue = if (active) focusedScale else 1f,
         animationSpec = spring(
             dampingRatio = 0.72f,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "tv_focus_scale"
     )
+    val elevation by animateDpAsState(
+        targetValue = if (active) focusedElevation else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "tv_focus_elevation"
+    )
     val borderAlpha by animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
+        targetValue = if (active) 1f else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tv_focus_alpha"
     )
     this
-        .scale(scale)
+        .zIndex(if (active) 1f else 0f)
+        .hoverable(interactionSource)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .shadow(
+            elevation = elevation,
+            shape = shape,
+            ambientColor = focusColor.copy(alpha = 0.45f),
+            spotColor = focusColor.copy(alpha = 0.55f),
+            clip = false
+        )
         .onFocusChanged { focused = if (matchChildFocus) it.hasFocus else it.isFocused }
         .then(
             if (borderAlpha > 0.01f) {
                 Modifier
                     .background(focusColor.copy(alpha = 0.10f * borderAlpha), shape)
                     .border(focusedBorderWidth, focusColor.copy(alpha = borderAlpha), shape)
+            } else {
+                Modifier
+            }
+        )
+}
+
+/**
+ * Smooth hover & D-pad focus scale + elevation animation specifically tuned for media cards.
+ * Keeps child buttons clickable & focusable on Android TV without stealing their click action.
+ */
+fun Modifier.nexusHoverFocusCard(
+    shape: Shape = RoundedCornerShape(16.dp),
+    focusColor: Color = Color(0xFF38BDF8),
+    focusedScale: Float = 1.028f,
+    restingElevation: Dp = 2.dp,
+    focusedElevation: Dp = 12.dp,
+    makeFocusable: Boolean = false
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    val active = focused || hovered
+    val scale by animateFloatAsState(
+        targetValue = if (active) focusedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.74f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "media_card_scale"
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (active) focusedElevation else restingElevation,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "media_card_elevation"
+    )
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (active) 0.9f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "media_card_border_alpha"
+    )
+    this
+        .zIndex(if (active) 2f else 0f)
+        .hoverable(interactionSource)
+        .onFocusChanged { focused = it.hasFocus || it.isFocused }
+        .then(if (makeFocusable) Modifier.focusable() else Modifier)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .shadow(
+            elevation = elevation,
+            shape = shape,
+            ambientColor = focusColor.copy(alpha = 0.40f),
+            spotColor = focusColor.copy(alpha = 0.50f),
+            clip = false
+        )
+        .then(
+            if (borderAlpha > 0.01f) {
+                Modifier.border(2.dp, focusColor.copy(alpha = borderAlpha), shape)
             } else {
                 Modifier
             }
@@ -208,6 +303,7 @@ fun NexusCollapsibleCard(
     OutlinedCard(
         modifier = modifier
             .fillMaxWidth()
+            .nexusHoverFocusCard(shape = CardDefaults.outlinedShape, focusColor = accent)
             .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(1.dp, if (expanded) accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))

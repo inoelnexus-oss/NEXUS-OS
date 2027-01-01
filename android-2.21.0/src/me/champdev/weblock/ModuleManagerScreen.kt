@@ -104,7 +104,9 @@ fun ModuleManagerScreen(
         ) {
             item {
                 ElevatedCard(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .nexusHoverFocusCard(shape = CardDefaults.elevatedShape, focusColor = NexusPalette.CyberCyan),
                     colors = CardDefaults.elevatedCardColors(containerColor = NexusPalette.CardElevated)
                 ) {
                     Column(
@@ -195,6 +197,14 @@ fun ModuleManagerScreen(
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .nexusHoverFocusCard(
+                            shape = CardDefaults.outlinedShape,
+                            focusColor = when {
+                                mod.installed -> NexusPalette.EmeraldOk
+                                hasPartial -> NexusPalette.AmberWarn
+                                else -> NexusPalette.CyberCyan
+                            }
+                        )
                         .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy))
                         .testTag("module_card_${mod.id}"),
                     colors = CardDefaults.outlinedCardColors(containerColor = NexusPalette.CardDark),

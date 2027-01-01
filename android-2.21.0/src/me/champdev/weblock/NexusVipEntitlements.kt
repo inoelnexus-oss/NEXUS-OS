@@ -45,6 +45,9 @@ object NexusVipEntitlements {
     const val FREE_MAX_VIDEO_HEIGHT = 1080
     const val VIP_MAX_VIDEO_HEIGHT = 4320
 
+    const val FREE_MAX_ACCOUNTS = 1
+    const val VIP_MAX_ACCOUNTS = 5
+
     @JvmField
     val GOD_MODE_EMAILS: List<String> = listOf(
         "yeusatorres78@gmail.com",
@@ -454,6 +457,11 @@ object NexusVipEntitlements {
     }
 
     @JvmStatic
+    fun maxAllowedAccounts(context: Context?): Int {
+        return if (isVipUnlocked(context)) VIP_MAX_ACCOUNTS else FREE_MAX_ACCOUNTS
+    }
+
+    @JvmStatic
     fun activePreset(context: Context?): ThemePreset {
         val ctx = context ?: App.app
         val vip = isVipUnlocked(ctx)
@@ -680,6 +688,7 @@ object NexusVipEntitlements {
                 "• 🎬 Contenido y torrents en 4K y más (Free: HD 1080p)\n" +
                 "• 🛡️ Bloqueo parental con PIN, Patrón y Huella en perfiles adultos\n" +
                 "• 👑 Insignias exclusivas para tus perfiles y comentarios\n" +
+                "• 👥 Hasta 5 cuentas en este dispositivo con sesión persistente (Free: 1 cuenta)\n" +
                 "• 🎨 Temas futuristas y personalización visual completa de la interfaz"
             setTextColor(Home.MUTED)
             textSize = 12.5f

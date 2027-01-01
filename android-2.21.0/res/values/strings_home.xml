@@ -6,7 +6,6 @@
     <string name="home_tab_sports">Sports</string>
     <string name="home_tab_anime">Anime</string>
     <string name="home_tab_iptv">IPTV</string>
-    <string name="home_tab_nodos">Nodes</string>
     <string name="home_tab_settings">Settings</string>
     <string name="home_continue_watching">Continue watching</string>
     <string name="home_favorites_heart">"♥  Favorites"</string>
@@ -322,4 +321,12 @@
     <string name="inoel_gate_btn">Yes, continue &amp; subscribe</string>
     <string name="inoel_gate_btn_sub">Yes, continue &amp; subscribe</string>
     <string name="inoel_gate_btn_exit">No, exit</string>
+    <string name="shortcut_tube_short">Nexus-Tube</string>
+    <string name="shortcut_tube_long">Open Nexus-Tube</string>
+    <string name="shortcut_dl_short">Downloads</string>
+    <string name="shortcut_dl_long">Open Downloads</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search NEXUS OS</string>
+    <string name="shortcut_float_short">Floating DL</string>
+    <string name="shortcut_float_long">Toggle Floating Download Button</string>
 </resources>

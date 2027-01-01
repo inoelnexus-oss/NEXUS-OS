@@ -219,6 +219,10 @@ final class Cast {
             } catch (Exception e) { Log.w(TAG, e); stopSelf(); }
         }
 
+        @Override public int onStartCommand(Intent intent, int flags, int startId) {
+            return START_STICKY;
+        }
+
         @Override public IBinder onBind(Intent i) { return null; }
     }
 

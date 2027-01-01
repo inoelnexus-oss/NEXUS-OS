@@ -133,6 +133,8 @@ final class YouTubeWebResolver {
                     try {
                         ViewGroup p = (ViewGroup) wv.getParent();
                         if (p != null) p.removeView(wv);
+                        wv.setWebViewClient(new WebActivity.SafeEmptyWebViewClient());
+                        wv.setWebChromeClient(null);
                         wv.removeJavascriptInterface("NexusYt");
                         wv.destroy();
                     } catch (Throwable ignored) { }
@@ -256,6 +258,12 @@ final class YouTubeWebResolver {
                 }, "NexusYt");
 
                 wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                        main.post(cleanupAndReturn);
+                        return true;
+                    }
+
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                         if (done.get() || req == null || req.getUrl() == null) return null;
