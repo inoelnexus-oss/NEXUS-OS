@@ -133,7 +133,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".GamerModeActivity" android:exported="true"
-            android:label="Nexus Gamer"
+            android:label="Nexus Launcher"
             android:launchMode="singleTask"
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
@@ -145,6 +145,11 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
+        <activity android:name=".NexusConsoleGamerActivity" android:exported="false"
+            android:label="Modo Gamer (Consola)"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".AdbHelperActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <activity android:name=".PlayerActivity" android:exported="false" android:screenOrientation="fullUser"

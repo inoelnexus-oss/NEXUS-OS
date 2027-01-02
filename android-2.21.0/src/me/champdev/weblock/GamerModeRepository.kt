@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -17,6 +18,8 @@ import android.os.Build
 import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.File
 import java.util.Locale
 
 enum class GamerTheme(val id: String, val label: String) {
@@ -31,6 +34,11 @@ enum class GamerTab(val label: String) {
     APPS("Apps")
 }
 
+data class IconPackInfo(
+    val packageName: String,
+    val label: String
+)
+
 data class GamerAppItem(
     val packageName: String,
     val activityName: String,
@@ -40,7 +48,10 @@ data class GamerAppItem(
     val isPinnedGame: Boolean,
     val isSystemApp: Boolean,
     val folderName: String,
-    val icon: Bitmap?
+    val icon: Bitmap?,
+    val installTimeMs: Long = 0L,
+    val usageCount: Int = 0,
+    val hasCustomIcon: Boolean = false
 ) {
     val key: String get() = "$packageName/$activityName"
 }
@@ -207,6 +218,7 @@ object GamerModeRepository {
             .putStringSet(KEY_PINNED_GAMES, pinned)
             .putStringSet(KEY_UNPINNED_GAMES, unpinned)
             .apply()
+        NexusLauncherConfigStore.setCustomIconUri(ctx, appKey, "")
     }
 
     fun getRecentSearches(ctx: Context): List<String> {
@@ -244,6 +256,92 @@ object GamerModeRepository {
         prefs(ctx).edit().putString(KEY_RECENTS_LAUNCHED, arr.toString()).apply()
     }
 
+    fun listInstalledIconPacks(ctx: Context): List<IconPackInfo> {
+        val pm = ctx.packageManager
+        val actions = listOf(
+            "org.adw.launcher.THEMES",
+            "com.novalauncher.THEME",
+            "com.anddoes.launcher.THEME",
+            "com.gau.go.launcherex.theme"
+        )
+        val seen = HashSet<String>()
+        val out = ArrayList<IconPackInfo>()
+        for (act in actions) {
+            val res = runCatching { pm.queryIntentActivities(Intent(act), 0) }.getOrDefault(emptyList())
+            for (ri in res) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (!seen.add(pkg)) continue
+                val lbl = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(pkg).trim().ifEmpty { pkg }
+                out.add(IconPackInfo(pkg, lbl))
+            }
+        }
+        out.sortBy { it.label.lowercase(Locale.ROOT) }
+        return out
+    }
+
+    private fun loadIconPackDrawableMap(ctx: Context, iconPackPkg: String): Map<String, String> {
+        if (iconPackPkg.isBlank()) return emptyMap()
+        val out = HashMap<String, String>()
+        runCatching {
+            val pm = ctx.packageManager
+            val res = pm.getResourcesForApplication(iconPackPkg)
+            val xmlId = res.getIdentifier("appfilter", "xml", iconPackPkg)
+            if (xmlId != 0) {
+                val parser = res.getXml(xmlId)
+                while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                    if (parser.eventType == XmlPullParser.START_TAG && parser.name == "item") {
+                        val comp = parser.getAttributeValue(null, "component")
+                        val draw = parser.getAttributeValue(null, "drawable")
+                        if (!comp.isNullOrBlank() && !draw.isNullOrBlank()) {
+                            out[comp] = draw
+                        }
+                    }
+                    parser.next()
+                }
+            }
+        }
+        return out
+    }
+
+    private fun loadBitmapFromIconPack(
+        ctx: Context,
+        iconPackPkg: String,
+        map: Map<String, String>,
+        pkg: String,
+        act: String
+    ): Bitmap? {
+        if (iconPackPkg.isBlank() || map.isEmpty()) return null
+        val comp = "ComponentInfo{$pkg/$act}"
+        val drawName = map[comp] ?: return null
+        return runCatching {
+            val res = ctx.packageManager.getResourcesForApplication(iconPackPkg)
+            val id = res.getIdentifier(drawName, "drawable", iconPackPkg)
+            if (id != 0) drawableToBitmap(res.getDrawable(id, null), 128) else null
+        }.getOrNull()
+    }
+
+    private fun loadCustomIconBitmap(ctx: Context, uriStr: String): Bitmap? {
+        if (uriStr.isBlank()) return null
+        return runCatching {
+            val stream = when {
+                uriStr.startsWith("/") -> File(uriStr).takeIf { it.exists() }?.inputStream()
+                uriStr.startsWith("file://") -> Uri.parse(uriStr).path?.let { File(it) }?.takeIf { it.exists() }?.inputStream()
+                else -> ctx.contentResolver.openInputStream(Uri.parse(uriStr))
+            } ?: return null
+            stream.use { ins ->
+                val raw = BitmapFactory.decodeStream(ins) ?: return null
+                Bitmap.createScaledBitmap(raw, 128, 128, true)
+            }
+        }.getOrNull()
+    }
+
+    private fun getPackageInstallTime(pm: PackageManager, pkg: String): Long {
+        return runCatching {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkg, 0).firstInstallTime
+        }.getOrDefault(0L)
+    }
+
     fun loadInstalledApps(ctx: Context): List<GamerAppItem> {
         val pm = ctx.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -256,6 +354,10 @@ object GamerModeRepository {
         val unpinned = readStringSet(ctx, KEY_UNPINNED_GAMES)
         val labels = readJsonMap(ctx, KEY_CUSTOM_LABELS)
         val folders = readJsonMap(ctx, KEY_FOLDERS)
+        val customIcons = NexusLauncherConfigStore.getCustomIcons(ctx)
+        val usageCounts = NexusLauncherConfigStore.getUsageCounts(ctx)
+        val cfg = NexusLauncherConfigStore.get(ctx)
+        val packMap = loadIconPackDrawableMap(ctx, cfg.iconPackPkg)
         val seen = HashSet<String>()
         val out = ArrayList<GamerAppItem>(resolves.size)
 
@@ -265,7 +367,7 @@ object GamerModeRepository {
             val act = ai.name ?: continue
             val key = "$pkg/$act"
             if (!seen.add(key)) continue
-            if (pkg == ctx.packageName && act.endsWith("GamerModeActivity")) continue
+            if (pkg == ctx.packageName && (act.endsWith("GamerModeActivity") || act.endsWith("NexusConsoleGamerActivity"))) continue
 
             val origLabel = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(pkg).trim().ifEmpty { pkg }
             val appInfo = ai.applicationInfo
@@ -273,7 +375,11 @@ object GamerModeRepository {
             val detectedGame = isLikelyGame(pkg, origLabel, appInfo)
             val isPinnedGame = pinned.contains(key)
             val isGame = (detectedGame && !unpinned.contains(key)) || isPinnedGame
-            val iconBmp = runCatching { drawableToBitmap(ri.loadIcon(pm), 128) }.getOrNull()
+
+            val customUri = customIcons[key].orEmpty()
+            val customBmp = if (customUri.isNotBlank()) loadCustomIconBitmap(ctx, customUri) else null
+            val packBmp = if (customBmp == null) loadBitmapFromIconPack(ctx, cfg.iconPackPkg, packMap, pkg, act) else null
+            val iconBmp = customBmp ?: packBmp ?: runCatching { drawableToBitmap(ri.loadIcon(pm), 128) }.getOrNull()
 
             out.add(
                 GamerAppItem(
@@ -285,7 +391,10 @@ object GamerModeRepository {
                     isPinnedGame = isPinnedGame,
                     isSystemApp = isSys,
                     folderName = folders[key].orEmpty(),
-                    icon = iconBmp
+                    icon = iconBmp,
+                    installTimeMs = getPackageInstallTime(pm, pkg),
+                    usageCount = usageCounts[key] ?: 0,
+                    hasCustomIcon = customBmp != null
                 )
             )
         }
@@ -324,6 +433,7 @@ object GamerModeRepository {
             }
             ctx.startActivity(intent)
             recordLaunch(ctx, item.key)
+            NexusLauncherConfigStore.incrementUsage(ctx, item.key)
             true
         } catch (_: Throwable) {
             try {
@@ -331,6 +441,7 @@ object GamerModeRepository {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(fallback)
                 recordLaunch(ctx, item.key)
+                NexusLauncherConfigStore.incrementUsage(ctx, item.key)
                 true
             } catch (_: Throwable) {
                 false

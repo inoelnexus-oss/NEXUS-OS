@@ -760,7 +760,7 @@ public class Home extends Activity {
             });
         }));
 
-        // 6. VPN DNS · 7. WARP · 8. Modo Gamer · 9. Google · 10. Extractores · 11. Debrid · 12. Compartir cercano
+        // 6. VPN DNS · 7. WARP · 8. Launcher · 9. Google · 10. Extractores · 11. Debrid · 12. Compartir cercano
         multiWarpItem = multiBarItem(
             Warp.state == Warp.State.ON ? R.drawable.ic_shield_check : R.drawable.ic_shield,
             Warp.state == Warp.State.ON ? "WARP ON" : (Warp.isEnabled() ? "WARP..." : "WARP"),
@@ -772,9 +772,9 @@ public class Home extends Activity {
         items.add(multiWarpItem);
 
         items.add(multiBarItem(
-            R.drawable.ic_gamepad,
-            "Modo Gamer",
-            0xFFF97316,
+            R.drawable.ic_launcher_home,
+            "Launcher",
+            0xFF38BDF8,
             v -> {
                 AppAudioEngine.playTap(v);
                 AnimUtil.startWithTransition(this, new Intent(this, GamerModeActivity.class));
@@ -3924,15 +3924,15 @@ public class Home extends Activity {
         folderValue.setText(Downloads.folderPath());
         folderValue.setTextColor(TEXT);
 
-        section("Modo Gamer y Estabilidad (Móvil / TV)", R.drawable.ic_gamepad, true);
+        section("Launcher y Estabilidad (Móvil / TV)", R.drawable.ic_launcher_home, true);
         TextView gamerVal = new TextView(this);
         boolean isGamerHome = GamerModeRepository.isDefaultLauncher(this);
-        secBox.addView(settingRow(R.drawable.ic_gamepad,
-            isGamerHome ? "Modo Gamer (Launcher activo)" : "Modo Gamer (Consola y Launcher opcional)",
-            "Interfaz tipo consola con tus juegos, apps, carpetas, búsqueda rápida y mando D-pad",
+        secBox.addView(settingRow(R.drawable.ic_launcher_home,
+            isGamerHome ? "Launcher (Activo por defecto)" : "Launcher (Inicio, Widgets y Consola)",
+            "Personaliza iconos, fondos/video, widgets, bóveda oculta, enfoque y Modo Gamer PS5",
             gamerVal, v -> AnimUtil.startWithTransition(this, new Intent(this, GamerModeActivity.class))));
         gamerVal.setText(isGamerHome ? "HOME" : "ABRIR");
-        gamerVal.setTextColor(isGamerHome ? GREEN : 0xFFF97316);
+        gamerVal.setTextColor(isGamerHome ? GREEN : 0xFF38BDF8);
 
         secBox.addView(settingRow(R.drawable.ic_shield_check,
             "Optimización ADB y Batería",

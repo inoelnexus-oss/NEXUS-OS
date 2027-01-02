@@ -47,8 +47,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -213,7 +216,7 @@ fun DefaultLauncherPromptModal(
                         }
                         Column {
                             Text(
-                                text = "¿Usar Modo Gamer como launcher?",
+                                text = "¿Usar Nexus Launcher como inicio?",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
@@ -227,7 +230,7 @@ fun DefaultLauncherPromptModal(
                     }
 
                     Text(
-                        text = "Puedes usar Modo Gamer solo dentro de Nexus OS o elegirlo como pantalla de inicio en tu Android o TV Box para acceder rápido a tus juegos, apps y streaming.",
+                        text = "Puedes usar Nexus Launcher solo dentro de Nexus OS o elegirlo como pantalla de inicio en tu Android o TV Box para acceder rápido a tus apps, widgets, fondos 4K y Modo Gamer PS5.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFCBD5E1)
                     )
@@ -462,11 +465,15 @@ fun GamerSearchOverlay(
 fun GamerOptionsDrawer(
     item: GamerAppItem?,
     accent: Color,
+    isPaused: Boolean = false,
     onClose: () -> Unit,
     onLaunch: (GamerAppItem) -> Unit,
     onToggleGame: (GamerAppItem) -> Unit,
     onSetFolder: (GamerAppItem, String) -> Unit,
     onRename: (GamerAppItem, String) -> Unit,
+    onChangeIcon: ((GamerAppItem) -> Unit)? = null,
+    onTogglePause: ((GamerAppItem) -> Unit)? = null,
+    onHideInVault: ((GamerAppItem) -> Unit)? = null,
     onReset: (GamerAppItem) -> Unit,
     onAppInfo: (GamerAppItem) -> Unit,
     onUninstall: (GamerAppItem) -> Unit
@@ -583,6 +590,28 @@ fun GamerOptionsDrawer(
                             DrawerActionRow(Icons.Filled.Edit, "Cambiar nombre", Color.White) {
                                 mode = "rename"
                             }
+                            if (onChangeIcon != null) {
+                                DrawerActionRow(Icons.Filled.Image, "Cambiar icono (galería)", accent) {
+                                    onChangeIcon(item)
+                                    onClose()
+                                }
+                            }
+                            if (onTogglePause != null) {
+                                DrawerActionRow(
+                                    Icons.Filled.PauseCircle,
+                                    if (isPaused) "Quitar pausa (Enfoque)" else "Pausar app (Enfoque)",
+                                    Color(0xFFFBBF24)
+                                ) {
+                                    onTogglePause(item)
+                                    onClose()
+                                }
+                            }
+                            if (onHideInVault != null) {
+                                DrawerActionRow(Icons.Filled.Lock, "Ocultar en bóveda", Color(0xFFC084FC)) {
+                                    onHideInVault(item)
+                                    onClose()
+                                }
+                            }
                             DrawerActionRow(Icons.Filled.Info, "Información de la app", Color.White) {
                                 onAppInfo(item)
                                 onClose()
@@ -676,7 +705,7 @@ fun GamerSettingsDrawer(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Ajustes · Modo Gamer",
+                            text = "Ajustes · Nexus Launcher",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -717,7 +746,7 @@ fun GamerSettingsDrawer(
                     Text("Launcher por defecto (opcional)", color = accent, style = MaterialTheme.typography.labelLarge)
                     DrawerActionRow(
                         Icons.Filled.Home,
-                        if (isDefaultHome) "Cambiar launcher del sistema" else "Poner Modo Gamer como launcher",
+                        if (isDefaultHome) "Cambiar launcher del sistema" else "Poner Nexus Launcher por defecto",
                         if (isDefaultHome) Color(0xFF34D399) else Color.White
                     ) {
                         onRequestSetDefaultHome()

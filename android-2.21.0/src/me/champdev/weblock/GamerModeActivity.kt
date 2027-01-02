@@ -16,10 +16,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 
 /**
- * Modo Gamer: consola de videojuegos y lanzador opcional estilo PS4/PS5/Beacon.
- * - Funciona en horizontal (consola / TV) y vertical (handheld / móvil).
- * - Soporta táctil, control remoto Android TV y mando Bluetooth/USB (L1/R1, X, Y, START, B).
- * - Es completamente opcional elegirlo como launcher por defecto.
+ * Nexus Launcher: lanzador personalizable opcional con temas 4K, fondos de video,
+ * widgets futuristas/apilables/flotantes, bóveda oculta, modo enfoque y acceso al
+ * Modo Gamer PS5 en horizontal.
+ * - Funciona en táctil, control remoto Android TV y mando Bluetooth/USB (L1/R1, X, Y, START, B).
  */
 class GamerModeActivity : ComponentActivity() {
 
@@ -40,7 +40,7 @@ class GamerModeActivity : ComponentActivity() {
         isDefaultHomeState.value = nowDefault
         showHomePromptState.value = false
         if (nowDefault) {
-            Toast.makeText(this, "✓ Modo Gamer configurado como launcher", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "✓ Nexus Launcher configurado como inicio", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -79,6 +79,9 @@ class GamerModeActivity : ComponentActivity() {
                         showHomePromptState.value = false
                     },
                     onOpenNexusTile = { kind -> openNexusTile(kind) },
+                    onOpenConsoleMode = {
+                        AnimUtil.startWithTransition(this, Intent(this, NexusConsoleGamerActivity::class.java))
+                    },
                     onWebSearch = { query ->
                         val url = "https://www.google.com/search?q=" + Uri.encode(query)
                         startActivity(
@@ -131,7 +134,7 @@ class GamerModeActivity : ComponentActivity() {
         } catch (_: Throwable) {
             Toast.makeText(
                 this,
-                "Abre Ajustes → Aplicaciones → Inicio para elegir Nexus Gamer.",
+                "Abre Ajustes → Aplicaciones → Inicio para elegir Nexus Launcher.",
                 Toast.LENGTH_LONG
             ).show()
             showHomePromptState.value = false
