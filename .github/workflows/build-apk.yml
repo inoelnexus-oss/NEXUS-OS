@@ -4,6 +4,14 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag de la release (ej. v0.1.0-beta)"
+        required: true
+        default: "v0.1.0-beta"
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,14 +40,36 @@ jobs:
         run: |
           test -f debug.keystore || keytool -genkeypair -keystore debug.keystore \
             -storepass android -keypass android -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
+            -keyalg RSA -keysize 2028 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Prepare APK without zip
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find app/build/outputs/apk/debug -type f -name "*.apk" | head -n 1)
+          test -n "$APK_PATH"
+          cp "$APK_PATH" dist/NEXUS-OS-debug.apk
+          ls -lh dist/
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            COUNT=$(git rev-list --count HEAD)
+            TAG="beta-${COUNT}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK to Releases
+        uses: softprops/action-gh-release@v3
         with:
-          name: nexus-os-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: NEXUS OS ${{ steps.tag.outputs.tag }}
+          prerelease: true
+          generate_release_notes: true
+          files: dist/NEXUS-OS-debug.apk
